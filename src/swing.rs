@@ -229,7 +229,8 @@ fn splinter(
     for &Happened(event) in happened.read() {
         // A machine has no kind of source, and no crown.
         let (kind, at, splinters, leaves) = match event {
-            Event::Struck(kind, at) => (Some(kind), at, 6, 3),
+            // What is harvested by hand is not chopped into, and loses a few crumbs.
+            Event::Struck(kind, at) if kind.spec().tool.is_some() => (Some(kind), at, 6, 3),
             Event::Broke(kind, at) => (Some(kind), at, 4, 9),
             Event::Knocked(at) => (None, at, 6, 3),
             Event::Dismantled(at) => (None, at, 4, 9),

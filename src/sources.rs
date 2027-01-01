@@ -1,4 +1,4 @@
-// How trees and rocks look: how they shake when hit, break and come back. A machine that is hit
+// How sources look: how they shake when hit, break and come back. A machine that is hit
 // jolts like a rock. Only looks: `Game` decides what stands.
 use super::*;
 use crate::catalog::SourceKind;
@@ -73,6 +73,12 @@ pub fn look(kind: SourceKind, index: usize, at: Point) -> Look {
             splinters: [0xffd896, 0xe38628, STONE[1]],
             leaves: None,
         },
+        SourceKind::Mushroom => Look {
+            art: ("town.png", 5, 2),
+            // Crumbs of the soil it leaves.
+            splinters: [0xbd6c4a, 0x763b36, 0x5a6988],
+            leaves: None,
+        },
     }
 }
 
@@ -89,6 +95,7 @@ struct Animations {
     fall: Sides,
     jolt: Sides,
     crumble: AnimationNodeIndex,
+    pluck: AnimationNodeIndex,
     grow: AnimationNodeIndex,
 }
 
@@ -96,7 +103,8 @@ impl Animations {
     fn hit(&self, kind: SourceKind) -> Sides {
         match kind {
             SourceKind::Tree => self.shake,
-            SourceKind::Rock | SourceKind::BronzeRock => self.jolt,
+            // A find goes with its first hit, so it never shows one.
+            SourceKind::Rock | SourceKind::BronzeRock | SourceKind::Mushroom => self.jolt,
         }
     }
 
@@ -104,6 +112,7 @@ impl Animations {
         match kind {
             SourceKind::Tree => self.fall,
             SourceKind::Rock | SourceKind::BronzeRock => Sides([self.crumble; 2]),
+            SourceKind::Mushroom => Sides([self.pluck; 2]),
         }
     }
 }
@@ -212,6 +221,23 @@ fn crumble(target: AnimationTargetId) -> AnimationClip {
     clip
 }
 
+// Stretches up out of the ground and is gone.
+fn pluck(target: AnimationTargetId) -> AnimationClip {
+    use EaseFunction::*;
+    let squat = Vec3::new(1.2, 0.8, 1.);
+    let long = Vec3::new(0.7, 1.5, 1.);
+    let size = ease(Vec3::ONE, squat, 0.04, QuadraticOut)
+        .chain(ease(squat, long, 0.07, QuadraticOut))
+        .and_then(|c| c.chain(ease(long, Vec3::ZERO, 0.07, QuadraticIn)))
+        .expect("the stretches are bounded");
+    let mut clip = AnimationClip::default();
+    clip.add_curve_to_target(
+        target,
+        AnimatableCurve::new(animated_field!(Transform::scale), size),
+    );
+    clip
+}
+
 fn grow(target: AnimationTargetId) -> AnimationClip {
     let mut clip = AnimationClip::default();
     let size = ease(Vec3::ZERO, Vec3::ONE, 0.5, EaseFunction::BackOut);
@@ -238,6 +264,7 @@ fn load(
             shake(target, -1., 3.),
             shake(target, 1., 3.),
             crumble(target),
+            pluck(target),
             grow(target),
         ]
         .map(|c| clips.add(c)),
@@ -249,7 +276,8 @@ fn load(
         fall: Sides([nodes[2], nodes[3]]),
         jolt: Sides([nodes[4], nodes[5]]),
         crumble: nodes[6],
-        grow: nodes[7],
+        pluck: nodes[7],
+        grow: nodes[8],
     });
 }
 
@@ -447,6 +475,19 @@ mod tests {
         assert!(crumble.iter().all(|t| t.1 == 0.));
         watch(&mut app, rock, 0.);
         assert_eq!(*app.world().get::<Transform>(rock).unwrap(), resting);
+    }
+
+    #[test]
+    fn a_harvested_mushroom_stretches_upwards_and_is_gone() {
+        let (mut app, mushroom) = app(SourceKind::Mushroom);
+        let resting = *app.world().get::<Transform>(mushroom).unwrap();
+        let regrow = SourceKind::Mushroom.spec().regrow;
+        let pull = watch(&mut app, mushroom, regrow);
+        assert!((2..=5).contains(&pull.len()), "{}", pull.len());
+        assert!(pull.iter().any(|t| t.0 > 1.2));
+        assert!(pull.iter().all(|t| t.1 == 0.));
+        watch(&mut app, mushroom, 0.);
+        assert_eq!(*app.world().get::<Transform>(mushroom).unwrap(), resting);
     }
 
     #[test]

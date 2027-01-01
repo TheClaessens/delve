@@ -505,6 +505,26 @@ mod tests {
     }
 
     #[test]
+    fn the_pad_harvests_what_the_right_stick_points_at() {
+        use crate::catalog::SourceKind;
+        let mut game = simulation::test_game();
+        game.put(SourceKind::Mushroom, -1, -2);
+        game.hotbar.add(Item::Axe, 1);
+        let mut stage = Stage::new(game, false).unwrap();
+        let pad = stage.app().world_mut().spawn(Gamepad::default()).id();
+        stage.frame(FRAME, vec![]);
+        let stands = |stage: &Stage| stage.game().sources.last().unwrap().stands();
+        // Without a cursor there is nothing under it.
+        tap(&mut stage, pad, GamepadButton::West);
+        assert!(stands(&stage));
+        point(&mut stage, pad, Point(-1., -2.));
+        tap(&mut stage, pad, GamepadButton::West);
+        assert!(!stands(&stage));
+        run(&mut stage, 120);
+        assert_eq!(stage.game().hotbar.count(Item::Mushroom), 1);
+    }
+
+    #[test]
     fn the_pad_never_lets_go_of_what_the_mouse_holds() {
         let (mut stage, pad) = stage();
         let south = GamepadButton::South;

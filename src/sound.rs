@@ -116,6 +116,9 @@ fn play(
             Event::Struck(SourceKind::Rock | SourceKind::BronzeRock, _) | Event::Knocked(_) => {
                 ("connect", 0.3)
             }
+            // A soft tug. Its loot makes the sound of a pickup when it arrives.
+            Event::Struck(SourceKind::Mushroom, _) => ("load", 0.3),
+            Event::Broke(SourceKind::Mushroom, _) => continue,
             Event::Broke(..) | Event::Dismantled(_) => ("place", 0.4),
             // The miss sound is a whoosh, so it fits every swing.
             Event::Swung(_) => ("miss", 0.4),
@@ -271,6 +274,7 @@ mod tests {
             (Event::Struck(SourceKind::Tree, at), "chop"),
             (Event::Struck(SourceKind::Rock, at), "connect"),
             (Event::Broke(SourceKind::Rock, at), "place"),
+            (Event::Struck(SourceKind::Mushroom, at), "load"),
             (Event::PickedUp(at), "pickup"),
             (Event::Placed(at), "place"),
             (Event::Connected(at), "connect"),
@@ -288,6 +292,13 @@ mod tests {
             assert_eq!(after.len(), before + 1, "{event:?}");
             assert!(after.iter().any(|s| s.0 == name), "{event:?}");
         }
+        // No thump follows the tug of a harvest.
+        let before = sounds(&mut app).len();
+        let broke = Event::Broke(SourceKind::Mushroom, at);
+        game(&mut app).events.push(broke);
+        app.update();
+        app.update();
+        assert_eq!(sounds(&mut app).len(), before);
     }
 
     #[test]

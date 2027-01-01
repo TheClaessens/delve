@@ -209,9 +209,6 @@ fn setup(
     for (i, source) in session.0.sources.iter().enumerate() {
         sources::spawn(&mut commands, i, source, &assets);
     }
-    for (i, patch) in session.0.patches.iter().enumerate() {
-        commands.spawn(forage::bundle(i, patch, &assets));
-    }
     commands
         .spawn((Worker, tile(&factory, 0, 10, 1, 54.), Transform::default()))
         .with_children(|c| {
@@ -271,11 +268,18 @@ fn play(
     time: Res<Time>,
     mut session: ResMut<Session>,
     mut crafting: ResMut<crafting::Crafting>,
+    drag: Res<hud::ItemDrag>,
+    windows: Query<&Window>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
 ) {
     let walk = walking(&keys, &stick);
     session.0.update(time.delta_secs(), Point(walk.x, walk.y));
     if keys.just_pressed(KeyCode::KeyE) {
-        operate(&mut session.0, &mut crafting);
+        // What is under the cursor comes first.
+        let aim = pointed(&drag, &crafting, &windows, &cameras);
+        if !aim.is_some_and(|aim| session.0.harvest(aim)) {
+            operate(&mut session.0, &mut crafting);
+        }
     }
 }
 
@@ -288,6 +292,21 @@ fn operate(game: &mut Game, crafting: &mut crafting::Crafting) {
         Some(id) => crafting.toggle(Workplace::Machine(id)),
         None => game.interact(),
     }
+}
+
+// The spot in tile units under the cursor, while the cursor is on the world.
+fn pointed(
+    drag: &hud::ItemDrag,
+    crafting: &crafting::Crafting,
+    windows: &Query<&Window>,
+    cameras: &Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+) -> Option<Point> {
+    if drag.source().is_some() || drag.over_bar || crafting.covers {
+        return None;
+    }
+    let (camera, transform) = cameras.single().ok()?;
+    let world = placement::cursor_world(windows.single().ok()?, camera, transform)?;
+    Some(Point(world.x / TILE, world.y / TILE))
 }
 
 // Runs after everything that changes the game, so a message leaves in the same frame.
@@ -397,27 +416,26 @@ fn highlight(
     mut selectors: Query<(&Selector, &mut Transform, &mut Visibility)>,
 ) {
     let g = &session.0;
-    let swing_target = windows
-        .single()
-        .ok()
-        .zip(cameras.single().ok())
-        .filter(|_| drag.source().is_none() && !drag.over_bar && !crafting.covers)
-        .and_then(|(window, (camera, t))| placement::cursor_world(window, camera, t))
-        .and_then(|world| placement::swing_aim(g, world))
+    let aim = pointed(&drag, &crafting, &windows, &cameras);
+    let swing_target = aim
+        .and_then(|aim| placement::swing_aim(g, Vec2::new(aim.0, aim.1) * TILE))
         .and_then(|aim| g.target_at(aim));
+    // One marker for what E will do: harvest the find under the cursor, or use a machine.
+    let find = aim.and_then(|aim| g.find_at(aim));
+    let over = |i: usize| {
+        let source = &g.sources[i];
+        pos(source.at) + Vec2::Y * source.kind.spec().rise * TILE
+    };
     for (selector, mut t, mut visible) in &mut selectors {
         let p = match selector {
             Selector::Swing => swing_target.and_then(|target| match target {
-                Target::Source(i) => {
-                    let source = &g.sources[i];
-                    Some(pos(source.at) + Vec2::Y * source.kind.spec().rise * TILE)
-                }
+                Target::Source(i) => Some(over(i)),
                 Target::Machine(id) => g.factory.get(id).map(|m| pos(m.at) + MACHINE_LIFT),
             }),
-            Selector::Interact => g
-                .target()
-                .and_then(|id| g.factory.get(id))
-                .map(|m| pos(m.at) + MACHINE_LIFT),
+            Selector::Interact => find.map(over).or_else(|| {
+                let machine = g.target().and_then(|id| g.factory.get(id));
+                machine.map(|m| pos(m.at) + MACHINE_LIFT)
+            }),
         };
         let Some(p) = p else {
             *visible = Visibility::Hidden;
@@ -826,6 +844,64 @@ mod tests {
         factory(&mut stage, 0);
         factory(&mut stage, 2);
         assert_eq!(shown(&mut stage), (1, 0));
+    }
+
+    // The marker, the key and the drag go through the window as they do in a game.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_marker_and_the_key_go_to_the_find_under_the_cursor() {
+        use catalog::SourceKind;
+        use dev::input::Input;
+        use dev::stage::{FRAME, Stage};
+        use simulation::MACHINE;
+        let mut game = simulation::test_game();
+        game.player = Point(MACHINE.0, MACHINE.1 - 1.);
+        let at = Point(MACHINE.0 - 1., MACHINE.1);
+        game.put(SourceKind::Mushroom, at.0 as i32, at.1 as i32);
+        game.hotbar.add(Item::Wood, 1);
+        let find = game.sources.len() - 1;
+        let mut stage = Stage::new(game, false).unwrap();
+        // Where E says it will act.
+        let marked = |stage: &mut Stage| {
+            let world = stage.app().world_mut();
+            let mut selectors = world.query::<(&Selector, &Transform, &Visibility)>();
+            let shown = selectors.iter(world).find_map(|(selector, t, visible)| {
+                let uses = matches!(selector, Selector::Interact);
+                (uses && *visible == Visibility::Visible).then(|| t.translation.truncate())
+            });
+            shown.unwrap() / TILE
+        };
+        let machine = MACHINE_LIFT / TILE + Vec2::new(MACHINE.0, MACHINE.1);
+        let point = |stage: &mut Stage, at: Vec2| {
+            stage.frame(FRAME, vec![Input::Cursor(Some(at))]);
+            stage.frame(FRAME, vec![]);
+        };
+        stage.frame(FRAME, vec![]);
+        assert_eq!(marked(&mut stage), machine);
+        let spot = stage.screen(at).unwrap();
+        point(&mut stage, spot);
+        assert_eq!(marked(&mut stage), Vec2::new(at.0, at.1));
+
+        // While an item is on the cursor it harvests nothing.
+        let slot = stage.slot(0);
+        point(&mut stage, slot);
+        stage.frame(FRAME, vec![Input::Button(MouseButton::Left, true)]);
+        point(&mut stage, spot);
+        assert_eq!(marked(&mut stage), machine);
+        stage.frame(FRAME, vec![Input::Key(KeyCode::KeyE, true)]);
+        assert!(stage.game().sources[find].stands());
+        stage.frame(
+            FRAME,
+            vec![
+                Input::Key(KeyCode::KeyE, false),
+                Input::Button(MouseButton::Left, false),
+            ],
+        );
+        point(&mut stage, spot);
+        stage.frame(FRAME, vec![Input::Key(KeyCode::KeyE, true)]);
+        assert!(!stage.game().sources[find].stands());
+        stage.frame(FRAME, vec![]);
+        assert_eq!(marked(&mut stage), machine);
     }
 
     // The engine loses a change to a text while no text at all is in view.

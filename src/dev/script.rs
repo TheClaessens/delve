@@ -210,12 +210,6 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
             let found = found.ok_or(format!("there is no {name} here"))?;
             found.stands() == (state == "standing")
         }
-        ["mushrooms", at, state @ ("grown" | "picked")] => {
-            let at = point(at)?;
-            let patch = g.patches.iter().find(|p| p.at == at);
-            let patch = patch.ok_or("no mushrooms grow here")?;
-            (patch.cooldown == 0.) == (state == "grown")
-        }
         // `mill 1` counts the mills in the hotbar.
         [name, ref rest @ ..]
             if let Some(kind) = machine(name)

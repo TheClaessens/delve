@@ -76,7 +76,7 @@ Upgrades later: give `Recipe` and `Machine` a `level`, and let `Game::recipes_at
 7. [[plans/01-first-loop/phase-07-craft-rule]] (done)
 8. [[plans/01-first-loop/phase-08-hand-panel]] (done)
 9. [[plans/01-first-loop/phase-09-station-panel]] (done)
-10. [[plans/01-first-loop/phase-10-harvest-by-hand]]
+10. [[plans/01-first-loop/phase-10-harvest-by-hand]] (done)
 11. [[plans/01-first-loop/phase-11-branches-and-stones]]
 12. [[plans/01-first-loop/phase-12-sword-swing]] (done)
 13. [[plans/01-first-loop/phase-13-empty-start]]

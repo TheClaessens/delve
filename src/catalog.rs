@@ -113,20 +113,22 @@ impl Item {
     }
 }
 
-// Something that stands on the map and breaks into loot under the right tool.
+// Something that stands on the map and breaks into loot, under the right tool or by hand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub enum SourceKind {
     #[default]
     Tree,
     Rock,
     BronzeRock,
+    Mushroom,
 }
 
 pub struct SourceSpec {
     // The name in scenarios.
     #[cfg(any(test, debug_assertions))]
     pub name: &'static str,
-    pub tool: Item,
+    // What breaks it. Without one it is harvested with E.
+    pub tool: Option<Item>,
     // Hits that break it.
     pub hits: u32,
     // What comes out then.
@@ -145,7 +147,7 @@ pub struct SourceSpec {
 const ROCK: SourceSpec = SourceSpec {
     #[cfg(any(test, debug_assertions))]
     name: "rock",
-    tool: Item::Pickaxe,
+    tool: Some(Item::Pickaxe),
     hits: 4,
     drops: &[(Item::Stone, 4)],
     breaks: 0.1,
@@ -157,14 +159,19 @@ const ROCK: SourceSpec = SourceSpec {
 
 impl SourceKind {
     #[cfg(any(test, debug_assertions))]
-    pub const ALL: [SourceKind; 3] = [SourceKind::Tree, SourceKind::Rock, SourceKind::BronzeRock];
+    pub const ALL: [SourceKind; 4] = [
+        SourceKind::Tree,
+        SourceKind::Rock,
+        SourceKind::BronzeRock,
+        SourceKind::Mushroom,
+    ];
 
     pub const fn spec(self) -> &'static SourceSpec {
         match self {
             SourceKind::Tree => &SourceSpec {
                 #[cfg(any(test, debug_assertions))]
                 name: "tree",
-                tool: Item::Axe,
+                tool: Some(Item::Axe),
                 hits: 3,
                 drops: &[(Item::Wood, 3)],
                 breaks: 0.36,
@@ -179,6 +186,18 @@ impl SourceKind {
                 name: "bronze-rock",
                 drops: &[(Item::BronzeOre, 3), (Item::Stone, 1)],
                 ..ROCK
+            },
+            SourceKind::Mushroom => &SourceSpec {
+                #[cfg(any(test, debug_assertions))]
+                name: "mushroom",
+                tool: None,
+                hits: 1,
+                drops: &[(Item::Mushroom, 1)],
+                breaks: 0.1,
+                regrow: 90.,
+                gap: 0.,
+                tall: 1.,
+                rise: 0.,
             },
         }
     }
@@ -457,8 +476,12 @@ mod tests {
         }
         for kind in SourceKind::ALL {
             let spec = kind.spec();
-            assert_eq!(spec.tool.role(), Role::Tool, "{kind:?}");
             assert!(spec.hits > 0 && !spec.drops.is_empty());
+            match spec.tool {
+                Some(tool) => assert_eq!(tool.role(), Role::Tool, "{kind:?}"),
+                // By hand it takes one press, and nobody bumps into it.
+                None => assert_eq!((spec.hits, spec.gap), (1, 0.), "{kind:?}"),
+            }
         }
     }
 }

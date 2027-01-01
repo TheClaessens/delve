@@ -3,7 +3,7 @@
 `src/catalog.rs` has one table each for items, sources and machines. Rules, drawing, scenarios and remote inspection follow from them.
 
 - **Resource or product:** a variant of `Item`, its entry in `ALL`, its row, and its picture in `hud::tile_of`.
-- **Something to harvest:** a variant of `SourceKind` with its tool, hits, loot and size, its look in `sources::look`, its animations and its sound. `Game::new` decides where it stands.
+- **Something to harvest:** a variant of `SourceKind` with its tool, or none to harvest it with E in one go, its hits, loot and size, its look in `sources::look`, its animations and its sound. `Game::new` decides where it stands.
 - **Machine:** a variant of `MachineKind` with its work and recipes, an `Item` to carry it, and what sits on its body in `machines::front`. With `Work::Processes { belt: true }` belts connect to it, without further code. A station with `Work::Crafts` only holds recipes for the player to craft: nothing goes into it. The hotbar counts only the machines that are carried: placing spends one, and the pickaxe gives it back with all that it held, which `Machine::contents` lists.
 - **Recipe:** one row in the list of its machine, or in `HAND_RECIPES`. Crafted recipes take no time.
 - **Tool or weapon:** an `Item` with `Role::Tool` or `Role::Weapon`, and its blade point in `swing::blade_point`. Anything that names a tool as its tool can be hit with it, and a weapon hits nothing. `swing.rs` gives all of them the same motion, and draws them upright with the grip at the bottom centre of their tile.

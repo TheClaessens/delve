@@ -16,9 +16,6 @@ const APPETITE: f32 = STARVING / 300.;
 const PECKISH: f32 = 5.;
 // How fast a starving player walks, as a part of the normal speed.
 const WEAK: f32 = 0.5;
-// Seconds until picked mushrooms are back.
-pub const RESPROUT: f32 = 90.;
-const PICKUP: f32 = 0.5;
 // Seconds that loot is in the air after its source broke.
 pub const TOSS: f32 = 0.35;
 // Loot this close flies to the player,
@@ -124,14 +121,6 @@ impl Source {
     }
 }
 
-// A tile where mushrooms grow.
-#[derive(Default, Reflect)]
-#[reflect(Default)]
-pub struct Patch {
-    pub at: Point,
-    pub cooldown: f32,
-}
-
 // Where the player crafts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Workplace {
@@ -210,7 +199,6 @@ pub struct Game {
     pub factory: Factory,
     // From 0 to `STARVING`.
     pub hunger: f32,
-    pub patches: Vec<Patch>,
     // What happened since somebody last took this list.
     #[reflect(ignore)]
     pub events: Vec<Event>,
@@ -253,10 +241,7 @@ impl Game {
             }
         }
         for p in game.scatter(3, 4) {
-            game.patches.push(Patch {
-                at: p,
-                cooldown: 0.,
-            });
+            game.put(SourceKind::Mushroom, p.0 as i32, p.1 as i32);
         }
         for p in game.scatter(5, 5) {
             let (x, y) = (p.0 as i32, p.1 as i32);
@@ -281,7 +266,8 @@ impl Game {
             .map(|(x, y)| Point(x as f32, y as f32))
             .filter(|&p| {
                 // The crown of a tree hides the tile behind it.
-                let hides = |s: &Source| s.at == p || s.at == Point(p.0, p.1 - 1.);
+                let crown = |s: &Source| s.kind.spec().tall > 1. && s.at == Point(p.0, p.1 - 1.);
+                let hides = |s: &Source| s.at == p || crown(s);
                 !self.sources.iter().any(hides) && self.free(p)
             })
             .collect()
@@ -305,10 +291,6 @@ impl Game {
                     && time(loot.speed)
             })
             && (0. ..=STARVING).contains(&self.hunger)
-            && self
-                .patches
-                .iter()
-                .all(|p| p.at.is_tile() && time(p.cooldown))
             && self.swing.as_ref().is_none_or(|s| {
                 time(s.elapsed)
                     && s.aim.is_finite()
@@ -374,7 +356,6 @@ impl Game {
             && !self.player.overlaps(p)
             && !self.sources.iter().any(|s| s.stands() && s.at == p)
             && !self.drops.iter().any(|loot| loot.at.tile() == p)
-            && !self.patches.iter().any(|m| m.cooldown == 0. && m.at == p)
     }
 
     // From a machine that feeds belts to one that takes them.
@@ -438,7 +419,8 @@ impl Game {
     }
 
     fn fits_hand(&self, source: usize) -> bool {
-        self.hotbar.held() == Some(self.sources[source].kind.spec().tool)
+        let tool = self.sources[source].kind.spec().tool;
+        tool.is_some_and(|tool| self.hotbar.held() == Some(tool))
     }
 
     // The standing source drawn in front at this point, in reach or not.
@@ -446,6 +428,24 @@ impl Game {
         (0..self.sources.len())
             .filter(|&i| self.sources[i].stands() && self.sources[i].drawn_over(aim))
             .min_by(|&a, &b| self.sources[a].at.1.total_cmp(&self.sources[b].at.1))
+    }
+
+    // What E would harvest by hand: the source in front at this point, in reach and in need of
+    // no tool. What is held makes no difference.
+    pub fn find_at(&self, aim: Point) -> Option<usize> {
+        self.front_source(aim).filter(|&i| {
+            let source = &self.sources[i];
+            source.kind.spec().tool.is_none() && self.player.distance(source.at) <= REACH
+        })
+    }
+
+    // Harvests it, and says whether there was something.
+    pub fn harvest(&mut self, aim: Point) -> bool {
+        let find = self.find_at(aim);
+        if let Some(i) = find {
+            self.strike(i);
+        }
+        find.is_some()
     }
 
     // Whether the held tool points at something it fits, drawn in front of this row.
@@ -590,7 +590,8 @@ impl Game {
         }
     }
 
-    // Throws what was in a source over the far side of its own tile.
+    // Throws what was in a source over the far side of its own tile. What is harvested by hand
+    // hops towards the player and then follows from any distance, so it is never left unnoticed.
     fn spill(&mut self, kind: SourceKind, from: Point) {
         let (dx, dy) = (from.0 - self.player.0, from.1 - self.player.1);
         let length = dx.hypot(dy);
@@ -599,6 +600,8 @@ impl Game {
         } else {
             (0., 1.)
         };
+        let by_hand = kind.spec().tool.is_none();
+        let toward = if by_hand { -1. } else { 1. };
         let edge = EDGE as f32;
         let drops = kind.spec().drops.iter();
         let pieces: Vec<Item> = drops
@@ -611,13 +614,16 @@ impl Game {
             } else {
                 0.
             };
-            let (ahead, across) = (0.4 - 0.15 * side.abs(), 0.3 * side);
+            let (ahead, across) = (toward * (0.4 - 0.15 * side.abs()), 0.3 * side);
             let at = Point(
                 (from.0 + dx * ahead - dy * across).clamp(-edge, edge),
                 (from.1 + dy * ahead + dx * across).clamp(-edge, edge),
             );
             let wait = kind.spec().breaks + TOSS + i as f32 * 0.06;
             self.throw(item, 1, from, at, wait);
+            if by_hand && let Some(loot) = self.drops.last_mut() {
+                loot.speed = PULL_SPEED;
+            }
         }
     }
 
@@ -799,17 +805,6 @@ impl Game {
             }
         }
         self.walk(dt, input);
-        for patch in &mut self.patches {
-            let reached = self.player.distance(patch.at) <= PICKUP;
-            if patch.cooldown == 0. {
-                if reached && self.hotbar.add(Item::Mushroom, 1) {
-                    patch.cooldown = RESPROUT;
-                    self.events.push(Event::PickedUp(patch.at));
-                }
-            } else if !reached && !self.factory.covers(patch.at) {
-                patch.cooldown = (patch.cooldown - dt).max(0.);
-            }
-        }
         self.gather(dt);
         self.advance_swing(dt);
     }
@@ -1111,22 +1106,73 @@ mod tests {
     }
 
     #[test]
-    fn mushrooms_are_picked_by_walking_and_come_back() {
-        let mut g = Game::default();
-        let at = Point(2., 0.);
-        g.patches.push(Patch { at, cooldown: 0. });
-        // They are in the way of a machine until they are picked.
-        assert!(!g.can_place(at));
-        g.update(0.5, Point(1., 0.));
-        assert_eq!(g.hotbar.count(Item::Mushroom), 1);
-        assert_eq!(g.events, [Event::PickedUp(at)]);
-        // They wait for the player to leave.
-        g.update(RESPROUT + 1., Point::default());
-        assert_eq!(g.patches[0].cooldown, RESPROUT);
+    fn a_mushroom_is_harvested_by_hand_under_the_cursor_and_comes_back() {
+        let spec = SourceKind::Mushroom.spec();
+        let at = Point(1., 0.);
+        let mut g = beside(SourceKind::Mushroom, Item::Axe);
+        // Walking over it and a swing both leave it.
+        g.player = at;
+        rest(&mut g, 1.);
         g.player = Point::default();
-        assert!(g.can_place(at));
-        g.update(RESPROUT, Point::default());
-        assert_eq!(g.patches[0].cooldown, 0.);
+        assert_eq!(g.target_at(at), None);
+        chop(&mut g, at);
+        assert!(g.sources[0].stands() && g.drops.is_empty());
+        // The cursor beside it, and the player too far from it.
+        assert!(!g.harvest(Point(2., 0.)));
+        g.player = Point(1., -2.);
+        assert!(!g.harvest(at));
+        // Whatever is in the hand.
+        g.player = Point(1., -REACH);
+        g.events.clear();
+        assert!(g.harvest(at));
+        assert_eq!(
+            g.events,
+            [
+                Event::Struck(SourceKind::Mushroom, at),
+                Event::Broke(SourceKind::Mushroom, at)
+            ]
+        );
+        assert!(!g.harvest(at));
+        // The loot follows a player who walks on at once.
+        g.player = Point(-6., 0.);
+        rest(&mut g, 2.);
+        assert_eq!(g.hotbar.count(Item::Mushroom), 1);
+        // It comes back under the player's feet too.
+        g.player = at;
+        g.update(spec.regrow, Point::default());
+        assert!(g.sources[0].stands());
+        assert_eq!(g.hotbar.count(Item::Mushroom), 1);
+    }
+
+    #[test]
+    fn a_mushroom_beside_a_machine_comes_first_only_under_the_cursor() {
+        let mut g = test_game();
+        g.player = Point(MACHINE.0, MACHINE.1 - 1.);
+        let at = Point(MACHINE.0 - 1., MACHINE.1);
+        g.put(SourceKind::Mushroom, at.0 as i32, at.1 as i32);
+        let find = g.sources.len() - 1;
+        assert_eq!(g.find_at(at), Some(find));
+        assert_eq!(g.find_at(MACHINE), None);
+        // The pickaxe does not see the machine through it.
+        g.hotbar.add(Item::Pickaxe, 1);
+        g.hold(Item::Pickaxe);
+        assert_eq!(g.find_at(at), Some(find));
+        assert_eq!(g.target_at(at), None);
+    }
+
+    #[test]
+    fn a_full_bar_leaves_the_harvest_on_the_ground() {
+        let mut g = beside(SourceKind::Mushroom, Item::Axe);
+        g.hotbar.slots.fill(Some(Stack {
+            item: Item::Axe,
+            count: 1,
+        }));
+        assert!(g.harvest(Point(1., 0.)));
+        rest(&mut g, 2.);
+        assert_eq!(lying(&g), [(Item::Mushroom, 1)]);
+        assert!(g.drops[0].at.distance(g.player) <= PULL);
+        g.hotbar.slots[17] = None;
+        rest(&mut g, 2.);
         assert_eq!(g.hotbar.count(Item::Mushroom), 1);
     }
 
@@ -1292,13 +1338,14 @@ mod tests {
     fn a_new_game_has_mushrooms_in_sight_of_the_clearing() {
         let g = Game::new();
         assert!(g.is_sound());
-        let near = |p: &&Patch| p.at.0.abs() <= 12. && p.at.1.abs() <= 8.;
-        let near = g.patches.iter().filter(near).count();
-        assert!(near >= 4, "{near} of {}", g.patches.len());
-        for patch in &g.patches {
-            let behind = Point(patch.at.0, patch.at.1 - 1.);
+        let mushrooms = g.sources.iter().filter(|s| s.kind == SourceKind::Mushroom);
+        let near = |s: &&Source| s.at.0.abs() <= 12. && s.at.1.abs() <= 8.;
+        let near = mushrooms.clone().filter(near).count();
+        assert!(near >= 4, "{near} of {}", mushrooms.count());
+        for mushroom in g.sources.iter().filter(|s| s.kind == SourceKind::Mushroom) {
+            let behind = Point(mushroom.at.0, mushroom.at.1 - 1.);
             let hides = |s: &Source| s.kind == SourceKind::Tree && s.at == behind;
-            assert!(!g.sources.iter().any(|s| s.at == patch.at || hides(s)));
+            assert!(!g.sources.iter().any(hides));
         }
     }
 
@@ -1835,18 +1882,24 @@ mod tests {
         let at = Point(1., 0.);
         for kind in SourceKind::ALL {
             let spec = kind.spec();
-            for tool in Item::ALL.into_iter().filter(|&i| i != spec.tool) {
+            for tool in Item::ALL.into_iter().filter(|&i| Some(i) != spec.tool) {
                 let mut g = beside(kind, tool);
                 assert_eq!(g.target_at(at), None, "{kind:?} {tool:?}");
                 chop(&mut g, at);
                 assert_eq!(g.sources[0].hits, 0, "{kind:?} {tool:?}");
             }
-            let mut g = beside(kind, spec.tool);
-            for _ in 1..spec.hits {
+            let mut g = beside(kind, spec.tool.unwrap_or_default());
+            if spec.tool.is_some() {
+                for _ in 1..spec.hits {
+                    chop(&mut g, at);
+                    assert!(g.sources[0].stands() && g.drops.is_empty(), "{kind:?}");
+                }
                 chop(&mut g, at);
-                assert!(g.sources[0].stands() && g.drops.is_empty(), "{kind:?}");
+            } else {
+                assert!(g.harvest(at), "{kind:?}");
+                // The one wood that was held to swing at it.
+                g.hotbar = Hotbar::default();
             }
-            chop(&mut g, at);
             assert_eq!(g.sources[0].cooldown, spec.regrow, "{kind:?}");
             assert!(g.drops.iter().all(|loot| loot.at.tile() == at));
             assert!(g.is_sound());
@@ -2210,15 +2263,11 @@ mod tests {
         }));
         let at = Point(-1., -0.5);
         g.drop(Item::Stone, at);
-        g.patches.push(Patch {
-            at: g.player,
-            cooldown: 0.,
-        });
         g.factory.machines[1].ready.add(Item::Planks, 4);
         rest(&mut g, 1.);
         g.player = Point(3., -1.);
         g.interact();
-        assert_eq!((g.drops[0].at, g.patches[0].cooldown), (at, 0.));
+        assert_eq!(g.drops[0].at, at);
         assert_eq!((g.mill().ready.count(Item::Planks), g.events.len()), (4, 0));
         g.hotbar.slots[17] = None;
         g.interact();
