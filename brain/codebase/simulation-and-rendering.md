@@ -10,5 +10,6 @@
 - Solid placements are refused on `Game.drops`, otherwise a machine could make a ground item unreachable.
 - `src/placement.rs` converts pointer input to a grid path. A preview may include a temporary endpoint. Committed routes run from feeder to mill regardless of drag direction.
 - `Route` includes the machine centers. Its length counts only the intervening tiles. `Route::pose` measures travel from the feeder exit in tile units.
+- Do not compare a `Route::pose` heading with `PI`. On macOS `atan2(0, -1)` returns the float just below it. Compare tile positions to find the direction.
 - `src/main.rs` projects simulation state into Bevy sprites. Cargo positions, junction visibility and arrow motion come from the line. The horizontal tread is above the tile center because the lower rail occupies part of the sprite.
 - Headless tests exercise input, simulation and sprite transforms. A rendered playtest is still needed to judge apparent movement, occlusion and readability. See [[codebase/build-and-verify]].
