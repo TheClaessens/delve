@@ -3,4 +3,4 @@
 	http://creativecommons.org/publicdomain/zero/1.0/
 
 	From left to right: rock, rock with bronze ore, stone, bronze ore, bronze bar,
-	planks, furnace.
+	planks, furnace, crafting bench, anvil, bronze sword, branch, pebble.
