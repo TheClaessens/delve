@@ -13,3 +13,7 @@ bevy = { version = "=0.16.1", default-features = false, features = [
 
 [profile.dev]
 debug = 1
+
+[lints.clippy]
+# Bevy systems take one argument for each resource and query.
+too_many_arguments = "allow"
