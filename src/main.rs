@@ -479,7 +479,8 @@ fn belt_tile(route: &Route, factory: &Handle<Image>, i: usize) -> (Sprite, Trans
         (false, false, false) => (2, 4),
     };
     let mut sprite = tile(factory, x, y, 1, TILE);
-    sprite.flip_x = heading == std::f32::consts::PI;
+    // Compare positions: atan2 can return a value just below PI for a leftward heading.
+    sprite.flip_x = route.pose(i as f32 + 1.).0.0 < at.0;
     sprite.flip_y = heading < 0.;
     (sprite, Transform::from_translation(pos(at).extend(0.)))
 }
@@ -610,6 +611,30 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn leftward_belts_mirror_rightward_belts() {
+        let right = test_line().route;
+        let left = Route(right.0.iter().map(|p| Point(-p.0, p.1)).collect());
+        for i in 0..BELT_LEN {
+            let (a, at) = belt_tile(&right, &Handle::default(), i);
+            let (b, bt) = belt_tile(&left, &Handle::default(), i);
+            let horizontal = !right.is_junction(i) && i != 3;
+            assert_eq!((a.flip_x, b.flip_x), (false, horizontal), "tile {i}");
+            assert_eq!((a.rect, a.flip_y), (b.rect, b.flip_y));
+            assert_eq!(at.translation * Vec3::new(-1., 1., 1.), bt.translation);
+            let (Some((a, a_sprite, at)), Some((b, b_sprite, bt))) =
+                (arrow_strip(&a, at), arrow_strip(&b, bt))
+            else {
+                assert!(right.is_junction(i));
+                continue;
+            };
+            // A mirrored sprite also mirrors the apparent scroll direction.
+            assert_eq!((a.source, a.direction), (b.source, b.direction));
+            assert_eq!((a_sprite.flip_x, b_sprite.flip_x), (false, horizontal));
+            assert_eq!(at.translation * Vec3::new(-1., 1., 1.), bt.translation);
         }
     }
 
