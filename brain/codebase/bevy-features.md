@@ -15,8 +15,8 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 | System cursors | A cursor that shows what a click will do |
 | States, widgets, settings | Pausing, with volume and fullscreen kept between sessions |
 | Reflection | Saving the factory |
-| Asset hot reloading | Editing a sprite sheet while the game runs. Development only |
-| Diagnostics overlay, remote protocol | Frame times and live inspection. Development only |
+| Asset hot reloading | Editing a sprite sheet while the game runs. The ground is built in and needs a restart. Development only |
+| FPS overlay, remote protocol | Frame times and live inspection. Development only |
 
 ## Does not fit
 

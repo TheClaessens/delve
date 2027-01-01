@@ -8,8 +8,6 @@
 - [[codebase/simulation-and-rendering]]
 
 ## Plans
-- [[plans/01-hotbar/overview]]
-- [[plans/01-hotbar/testing]]
 - [[plans/conveyor-playtest]]
 - [[plans/index]]
 
