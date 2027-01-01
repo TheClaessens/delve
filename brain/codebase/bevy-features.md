@@ -26,6 +26,7 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 - **Bevy's screenshot and video recording.** `src/dev/film.rs` films without a window and gives the same frames every time.
 - **3D, PBR, glTF, Solari, atmosphere, meshlets, DLSS.** The game is flat pixel art.
 - **Web and mobile support.** The target is PC and Mac.
+- **A widget for the hunger meter.** `bevy_ui_widgets` has sliders and buttons, which take input, and no meter. The meter is a row of plain image nodes.
 - **Feathers.** Its look is made for editors.
 - **Accessibility labels, fonts and text input.** They need copy or type choices from the creator.
 

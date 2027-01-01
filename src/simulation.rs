@@ -63,6 +63,18 @@ pub const SOLID_GAP: f32 = 0.8;
 pub const TREE_GAP: f32 = 0.59;
 pub const REGROW: f32 = 40.;
 const SPEED: f32 = 4.5;
+// Hunger runs from 0, which is well fed, to this.
+pub const STARVING: f32 = 100.;
+// Hunger gained each second, so a full stomach lasts five minutes.
+const APPETITE: f32 = STARVING / 300.;
+// With less hunger than this, eating would waste most of even the smallest food.
+const PECKISH: f32 = 5.;
+// How fast a starving player walks, as a part of the normal speed.
+const WEAK: f32 = 0.5;
+// Seconds on the stove for one stew.
+pub const COOK: f32 = 5.;
+// Seconds until picked mushrooms are back.
+pub const RESPROUT: f32 = 90.;
 const PICKUP: f32 = 0.5;
 pub const SWING: f32 = 0.3;
 pub const IMPACT: f32 = SWING / 2.;
@@ -102,6 +114,62 @@ pub struct Tree {
 impl Tree {
     fn covers(&self, p: Point) -> bool {
         (p.0 - self.at.0).abs() <= 0.5 && (p.1 - self.at.1 - TREE_RISE).abs() <= 1.
+    }
+}
+
+// A tile where mushrooms grow.
+#[derive(Default, Reflect)]
+#[reflect(Default)]
+pub struct Patch {
+    pub at: Point,
+    pub cooldown: f32,
+}
+
+// Burns one wood to turn one mushroom into a stew. Both wait in a slot of their own, so either
+// can be brought ahead of the other.
+#[derive(Default, Reflect)]
+#[reflect(Default)]
+pub struct Stove {
+    pub at: Option<Point>,
+    pub wood: u32,
+    pub mushrooms: u32,
+    // Whether a stew is on. Its wood and mushroom have left their slots.
+    pub cooking: bool,
+    pub elapsed: f32,
+    pub ready: u32,
+}
+
+impl Stove {
+    // The slot an item goes in. Whatever fills the stove has to go through here.
+    pub fn slot(&mut self, item: Item) -> Option<&mut u32> {
+        match item {
+            Item::Wood => Some(&mut self.wood),
+            Item::Mushroom => Some(&mut self.mushrooms),
+            _ => None,
+        }
+    }
+
+    fn advance(&mut self, dt: f32) {
+        if self.cooking {
+            self.elapsed += dt;
+        }
+        loop {
+            if !self.cooking {
+                if self.wood == 0 || self.mushrooms == 0 {
+                    self.elapsed = 0.;
+                    return;
+                }
+                self.wood -= 1;
+                self.mushrooms -= 1;
+                self.cooking = true;
+            }
+            if self.elapsed < COOK {
+                return;
+            }
+            self.elapsed -= COOK;
+            self.cooking = false;
+            self.ready += 1;
+        }
     }
 }
 
@@ -208,6 +276,7 @@ impl Line {
 pub enum Target {
     Feeder,
     Mill,
+    Stove,
 }
 
 // Something that happened, for sound and animation to react to.
@@ -222,6 +291,7 @@ pub enum Event {
     Connected(Point),
     Loaded(Point),
     Collected(Point),
+    Ate,
     Equipped,
 }
 
@@ -237,6 +307,10 @@ pub struct Game {
     pub hotbar: Hotbar,
     pub swing: Option<Swing>,
     pub line: Line,
+    // From 0 to `STARVING`.
+    pub hunger: f32,
+    pub patches: Vec<Patch>,
+    pub stove: Stove,
     // What happened since somebody last took this list.
     #[reflect(ignore)]
     pub events: Vec<Event>,
@@ -257,6 +331,7 @@ impl Game {
         game.hotbar.add(Item::Feeder, 1);
         game.hotbar.add(Item::Mill, 1);
         game.drops.push((Item::Axe, Point(2., -2.)));
+        game.drops.push((Item::Stove, Point(-1., -3.)));
         for (x, y) in [(-2, -2), (-5, 1), (-4, -3), (5, 2), (5, -2)] {
             game.plant(x, y);
         }
@@ -268,7 +343,31 @@ impl Game {
                 }
             }
         }
+        game.sprout();
         game
+    }
+
+    // Scatters mushrooms over the free tiles outside the starting clearing.
+    fn sprout(&mut self) {
+        for y in -EDGE..=EDGE {
+            for x in -EDGE..=EDGE {
+                let p = Point(x as f32, y as f32);
+                // The crown of a tree hides the tile behind it.
+                let hidden = |t: &Tree| t.at == p || t.at == Point(p.0, p.1 - 1.);
+                if (x.abs() > 5 || y.abs() > 3)
+                    && x != 0
+                    && y != 0
+                    && noise(x + 3 * EDGE, y - 3 * EDGE) % 100 < 4
+                    && !self.trees.iter().any(hidden)
+                    && self.free(p)
+                {
+                    self.patches.push(Patch {
+                        at: p,
+                        cooldown: 0.,
+                    });
+                }
+            }
+        }
     }
 
     // A save may be old or edited by hand. This refuses what would make the game panic or
@@ -295,6 +394,16 @@ impl Game {
             && line.phase_ticks < TICKS_PER_TILE
             && self.trees.iter().all(|t| t.at.on_map() && time(t.cooldown))
             && self.drops.iter().all(|(_, at)| at.on_map())
+            && (0. ..=STARVING).contains(&self.hunger)
+            && self.patches.iter().all(|p| tile(&p.at) && time(p.cooldown))
+            && self.stove.at.is_none_or(|p| {
+                let apart = |m: &Point| m.distance(p) >= 2.;
+                tile(&p) && !route.contains(&p) && self.machines.iter().flatten().all(apart)
+            })
+            && self.stove.wood <= MOST
+            && self.stove.mushrooms <= MOST
+            && self.stove.ready <= MOST
+            && (0. ..COOK).contains(&self.stove.elapsed)
             && self.swing.as_ref().is_none_or(|s| {
                 time(s.elapsed)
                     && s.aim.is_finite()
@@ -308,18 +417,29 @@ impl Game {
         Some([self.machines[0]?, self.machines[1]?])
     }
 
-    pub fn can_place(&self, slot: usize, p: Point) -> bool {
-        self.allows_belt(p)
-            && !self.line.route.0.contains(&p)
-            && self.machines[1 - slot].is_none_or(|other| p.distance(other) >= 2.)
+    // Every machine, in the order of `Target`.
+    pub fn standing(&self) -> [Option<Point>; 3] {
+        [self.machines[0], self.machines[1], self.stove.at]
     }
 
-    pub fn place(&mut self, slot: usize, p: Point) -> bool {
-        if !self.can_place(slot, p) {
+    pub fn can_place(&self, machine: Target, p: Point) -> bool {
+        let mut others = self.standing();
+        others[machine as usize] = None;
+        self.free(p)
+            && !self.line.route.0.contains(&p)
+            && others.iter().flatten().all(|o| o.distance(p) >= 2.)
+    }
+
+    pub fn place(&mut self, machine: Target, p: Point) -> bool {
+        if !self.can_place(machine, p) {
             return false;
         }
-        self.machines[slot] = Some(p);
-        self.replace_route(Route::default());
+        if machine == Target::Stove {
+            self.stove.at = Some(p);
+        } else {
+            self.machines[machine as usize] = Some(p);
+            self.replace_route(Route::default());
+        }
         self.events.push(Event::Placed(p));
         true
     }
@@ -334,6 +454,12 @@ impl Game {
     }
 
     pub fn allows_belt(&self, p: Point) -> bool {
+        self.free(p) && self.stove.at != Some(p)
+    }
+
+    // A tile on the map without anything that grows, lies or stands there. The machines and
+    // the belt do not count.
+    fn free(&self, p: Point) -> bool {
         p.0.fract() == 0.
             && p.1.fract() == 0.
             && !self.player.overlaps(p)
@@ -344,6 +470,7 @@ impl Game {
                 .iter()
                 .any(|tree| tree.cooldown == 0. && tree.at == p)
             && !self.drops.iter().any(|&(_, at)| at == p)
+            && !self.patches.iter().any(|m| m.cooldown == 0. && m.at == p)
     }
 
     pub fn connect(&mut self, route: Route) -> bool {
@@ -381,10 +508,9 @@ impl Game {
     pub fn target(&self) -> Option<Target> {
         let mut best = REACH;
         let mut target = None;
-        for (slot, kind) in [Target::Feeder, Target::Mill].into_iter().enumerate() {
-            let Some(at) = self.machines[slot] else {
-                continue;
-            };
+        let kinds = [Target::Feeder, Target::Mill, Target::Stove];
+        for (kind, at) in kinds.into_iter().zip(self.standing()) {
+            let Some(at) = at else { continue };
             let distance = self.player.distance(at);
             if distance <= best {
                 best = distance;
@@ -456,7 +582,7 @@ impl Game {
 
     pub fn interact(&mut self) {
         let Some(target) = self.target() else { return };
-        let at = self.machines[target as usize].unwrap();
+        let at = self.standing()[target as usize].unwrap();
         match target {
             Target::Feeder => {
                 let wood = self.hotbar.take(Item::Wood);
@@ -473,12 +599,48 @@ impl Game {
                     self.events.push(Event::Collected(at));
                 }
             }
+            Target::Stove => {
+                let stews = std::mem::take(&mut self.stove.ready);
+                self.hotbar.add(Item::Stew, stews);
+                if stews > 0 {
+                    self.events.push(Event::Collected(at));
+                }
+                // What is held goes in alone. Otherwise everything that fits does.
+                let held = self.hotbar.held();
+                let held = held.filter(|&i| self.stove.slot(i).is_some());
+                let mut loaded = 0;
+                for item in [Item::Wood, Item::Mushroom] {
+                    if held.is_none_or(|h| h == item)
+                        && let Some(slot) = self.stove.slot(item)
+                    {
+                        let count = self.hotbar.take(item);
+                        *slot += count;
+                        loaded += count;
+                    }
+                }
+                if loaded > 0 {
+                    self.events.push(Event::Loaded(at));
+                }
+            }
+        }
+    }
+
+    // Eats one of the held food.
+    pub fn eat(&mut self) {
+        let Some(item) = self.hotbar.held() else {
+            return;
+        };
+        let Some(food) = item.food() else { return };
+        if self.hunger >= PECKISH {
+            self.hotbar.spend(item, 1);
+            self.hunger = (self.hunger - food).max(0.);
+            self.events.push(Event::Ate);
         }
     }
 
     pub fn clear(&self, p: Point) -> bool {
         !self
-            .machines
+            .standing()
             .iter()
             .flatten()
             .chain(&self.line.route.0)
@@ -491,16 +653,34 @@ impl Game {
 
     pub fn update(&mut self, dt: f32, input: Point) {
         self.line.advance(dt);
+        self.stove.advance(dt);
+        self.hunger = (self.hunger + APPETITE * dt).min(STARVING);
+        let standing = self.standing();
         for tree in &mut self.trees {
             if tree.cooldown > 0.
                 && self.player.distance(tree.at) >= TREE_GAP
                 && !self.line.route.0.contains(&tree.at)
-                && !self.machines.contains(&Some(tree.at))
+                && !standing.contains(&Some(tree.at))
             {
                 tree.cooldown = (tree.cooldown - dt).max(0.);
             }
         }
         self.walk(dt, input);
+        for patch in &mut self.patches {
+            let reached = self.player.distance(patch.at) <= PICKUP;
+            if patch.cooldown == 0. {
+                if reached {
+                    patch.cooldown = RESPROUT;
+                    self.hotbar.add(Item::Mushroom, 1);
+                    self.events.push(Event::PickedUp(patch.at));
+                }
+            } else if !reached
+                && !self.line.route.0.contains(&patch.at)
+                && !standing.contains(&Some(patch.at))
+            {
+                patch.cooldown = (patch.cooldown - dt).max(0.);
+            }
+        }
         self.drops.retain(|&(item, at)| {
             let reached = self.player.distance(at) <= PICKUP;
             if reached {
@@ -519,9 +699,11 @@ impl Game {
         }
         // A shorter input walks slower, and a longer one is no faster.
         let length = length.max(1.);
+        let weak = self.hunger >= STARVING;
+        let speed = if weak { SPEED * WEAK } else { SPEED };
         // Substeps keep collisions solid on slow frames. Resolve axes separately to slide.
-        let steps = (SPEED * dt / 0.15).ceil().max(1.);
-        let scale = SPEED * dt / (steps * length);
+        let steps = (speed * dt / 0.15).ceil().max(1.);
+        let scale = speed * dt / (steps * length);
         let edge = EDGE as f32;
         for _ in 0..steps as usize {
             let Point(x, y) = self.player;
@@ -610,9 +792,9 @@ mod tests {
         g.update(SWING, Point::default());
         assert_eq!(happened(&mut g), [Chopped(Point(5., -2.))]);
 
-        assert!(g.place(0, FEEDER));
-        assert!(g.place(1, MACHINE));
-        assert!(!g.place(1, FEEDER));
+        assert!(g.place(Target::Feeder, FEEDER));
+        assert!(g.place(Target::Mill, MACHINE));
+        assert!(!g.place(Target::Mill, FEEDER));
         assert_eq!(happened(&mut g), [Placed(FEEDER), Placed(MACHINE)]);
         assert!(g.connect(test_line().route));
         assert!(g.connect(test_line().route));
@@ -659,6 +841,154 @@ mod tests {
                 .any(|s| s.item == Item::Wood)
         );
         assert_eq!(g.line.stored, 3);
+    }
+
+    // A stove next to the player, nothing else around and some hunger.
+    fn kitchen() -> Game {
+        let mut g = Game {
+            hunger: 60.,
+            ..Game::default()
+        };
+        assert!(g.place(Target::Stove, Point(1., 0.)));
+        g.events.clear();
+        g
+    }
+
+    #[test]
+    fn hunger_grows_and_a_starving_player_walks_slower() {
+        let mut g = Game::default();
+        g.update(1., Point(1., 0.));
+        let normal = g.player.0;
+        assert!(g.hunger > 0.);
+        g.update(299.5, Point::default());
+        assert_eq!(g.hunger, STARVING);
+        g.player = Point::default();
+        g.update(1., Point(1., 0.));
+        assert!((g.player.0 - normal * WEAK).abs() < 0.001);
+        assert!(g.is_sound());
+    }
+
+    #[test]
+    fn mushrooms_are_picked_by_walking_and_come_back() {
+        let mut g = Game::default();
+        let at = Point(2., 0.);
+        g.patches.push(Patch { at, cooldown: 0. });
+        // They are in the way of a machine until they are picked.
+        assert!(!g.can_place(Target::Mill, at));
+        g.update(0.5, Point(1., 0.));
+        assert_eq!(g.hotbar.count(Item::Mushroom), 1);
+        assert_eq!(g.events, [Event::PickedUp(at)]);
+        // They wait for the player to leave.
+        g.update(RESPROUT + 1., Point::default());
+        assert_eq!(g.patches[0].cooldown, RESPROUT);
+        g.player = Point::default();
+        assert!(g.can_place(Target::Mill, at));
+        g.update(RESPROUT, Point::default());
+        assert_eq!(g.patches[0].cooldown, 0.);
+        assert_eq!(g.hotbar.count(Item::Mushroom), 1);
+    }
+
+    #[test]
+    fn eating_takes_one_held_food_and_a_stew_fills_more() {
+        let mut g = kitchen();
+        g.hotbar.add(Item::Wood, 1);
+        g.hotbar.add(Item::Mushroom, 2);
+        g.hotbar.add(Item::Stew, 1);
+        g.equip(0);
+        g.eat();
+        assert_eq!((g.hunger, g.hotbar.count(Item::Wood)), (60., 1));
+        g.equip(1);
+        g.eat();
+        assert_eq!((g.hunger, g.hotbar.count(Item::Mushroom)), (50., 1));
+        g.equip(2);
+        g.eat();
+        assert_eq!((g.hunger, g.hotbar.held()), (10., None));
+        g.equip(1);
+        g.events.clear();
+        g.hunger = PECKISH - 1.;
+        g.eat();
+        assert_eq!(g.hotbar.count(Item::Mushroom), 1);
+        assert_eq!(g.events, []);
+    }
+
+    #[test]
+    fn the_stove_queues_wood_and_mushrooms_apart() {
+        let mut g = kitchen();
+        let at = Point(1., 0.);
+        let inside = |g: &Game| (g.stove.wood, g.stove.mushrooms, g.stove.ready);
+        // Mushrooms wait for wood.
+        g.hotbar.add(Item::Mushroom, 2);
+        g.interact();
+        g.update(COOK * 2., Point::default());
+        assert_eq!((inside(&g), g.stove.cooking), ((0, 2, 0), false));
+        g.hotbar.add(Item::Wood, 5);
+        g.interact();
+        g.interact();
+        assert_eq!(g.events, [Event::Loaded(at), Event::Loaded(at)]);
+        assert_eq!(g.hotbar.count(Item::Wood), 0);
+        g.update(0., Point::default());
+        assert_eq!((inside(&g), g.stove.cooking), ((4, 1, 0), true));
+        g.update(COOK * 0.9, Point::default());
+        assert_eq!(inside(&g), (4, 1, 0));
+        g.update(COOK * 0.2, Point::default());
+        assert_eq!(inside(&g), (3, 0, 1));
+        // Then wood waits for mushrooms.
+        g.update(COOK, Point::default());
+        assert_eq!((inside(&g), g.stove.cooking), ((3, 0, 2), false));
+        assert_eq!(g.stove.elapsed, 0.);
+        g.events.clear();
+        g.interact();
+        g.interact();
+        assert_eq!(g.hotbar.count(Item::Stew), 2);
+        assert_eq!(g.events, [Event::Collected(at)]);
+    }
+
+    #[test]
+    fn a_held_ingredient_goes_into_the_stove_alone() {
+        let mut g = kitchen();
+        g.hotbar.add(Item::Wood, 3);
+        g.hotbar.add(Item::Mushroom, 2);
+        g.hotbar.add(Item::Axe, 1);
+        g.equip(1);
+        g.interact();
+        assert_eq!((g.stove.wood, g.stove.mushrooms), (0, 2));
+        assert_eq!(g.hotbar.count(Item::Wood), 3);
+        // The axe does not fit, so it changes nothing.
+        g.hotbar.add(Item::Mushroom, 1);
+        g.equip(2);
+        g.interact();
+        assert_eq!((g.stove.wood, g.stove.mushrooms), (3, 3));
+    }
+
+    #[test]
+    fn the_stove_is_solid_keeps_its_distance_and_blocks_belts() {
+        let mut g = kitchen();
+        g.hotbar.add(Item::Wood, 1);
+        g.hotbar.add(Item::Mushroom, 1);
+        g.interact();
+        g.update(1., Point(1., 0.));
+        assert!(g.player.0 <= 1. - SOLID_GAP);
+        assert!(!g.allows_belt(Point(1., 0.)));
+        assert!(!g.can_place(Target::Mill, Point(2., 0.)));
+        assert!(g.place(Target::Mill, Point(3., 0.)));
+        assert!(!g.can_place(Target::Stove, Point(2., 0.)));
+        // Moving it keeps what is cooking.
+        assert!(g.place(Target::Stove, Point(1., 2.)));
+        assert_eq!((g.stove.at, g.stove.cooking), (Some(Point(1., 2.)), true));
+        assert!(g.is_sound());
+    }
+
+    #[test]
+    fn a_new_game_has_mushrooms_in_sight_of_the_clearing() {
+        let g = Game::new();
+        assert!(g.is_sound());
+        let near = |p: &&Patch| p.at.0.abs() <= 12. && p.at.1.abs() <= 8.;
+        let near = g.patches.iter().filter(near).count();
+        assert!(near >= 4, "{near} of {}", g.patches.len());
+        for patch in &g.patches {
+            let behind = Point(patch.at.0, patch.at.1 - 1.);
+            assert!(g.trees.iter().all(|t| t.at != patch.at && t.at != behind));
+        }
     }
 
     #[test]
@@ -815,6 +1145,7 @@ mod tests {
     #[test]
     fn walking_over_the_axe_picks_it_up_once() {
         let mut g = Game::new();
+        g.drops.retain(|d| d.0 == Item::Axe);
         g.update(0.2, Point(1., 0.));
         assert_eq!(g.drops.len(), 1);
         g.update(0.2, Point(1., 0.));
@@ -843,10 +1174,10 @@ mod tests {
     fn machines_and_belts_cannot_cover_the_axe() {
         let mut g = Game::new();
         let axe = g.drops[0].1;
-        assert!(!g.place(0, axe));
+        assert!(!g.place(Target::Feeder, axe));
         assert!(!g.allows_belt(axe));
         g.drops.clear();
-        assert!(g.place(0, axe));
+        assert!(g.place(Target::Feeder, axe));
     }
 
     // A player at the origin holding the axe, among the given trees.
@@ -1036,12 +1367,12 @@ mod tests {
     fn placed_machines_have_solid_footprints_and_reachable_interactions() {
         let mut game = Game::new();
         assert_eq!(game.machines, [None, None]);
-        assert!(!game.place(0, game.player));
-        assert!(!game.place(0, game.trees[0].at));
-        assert!(!game.place(0, Point(27., 0.)));
-        assert!(game.place(0, Point(0., 0.)));
-        assert!(!game.place(1, Point(0., 0.)));
-        assert!(game.place(1, Point(2., 0.)));
+        assert!(!game.place(Target::Feeder, game.player));
+        assert!(!game.place(Target::Feeder, game.trees[0].at));
+        assert!(!game.place(Target::Feeder, Point(27., 0.)));
+        assert!(game.place(Target::Feeder, Point(0., 0.)));
+        assert!(!game.place(Target::Mill, Point(0., 0.)));
+        assert!(game.place(Target::Mill, Point(2., 0.)));
         game.update(1., Point(0., 1.));
         assert!(game.player.1 <= -0.8);
         assert_eq!(game.target(), Some(Target::Feeder));
@@ -1053,7 +1384,7 @@ mod tests {
         assert!(!game.connect(route.clone()));
         game.player = Point(1., -1.);
         assert!(game.connect(route));
-        assert!(!game.place(1, Point(1., 0.)));
+        assert!(!game.place(Target::Mill, Point(1., 0.)));
     }
 
     #[test]
@@ -1063,12 +1394,12 @@ mod tests {
         assert!(game.connect(test_line().route));
         game.update(7., Point::default());
         assert!(game.line.running);
-        assert!(game.place(1, Point(4., 0.)));
+        assert!(game.place(Target::Mill, Point(4., 0.)));
         assert_eq!(game.line.route.len(), 0);
         assert_eq!(game.line.stored, 4);
         game.update(2., Point::default());
         assert_eq!(game.line.ready, 4);
-        assert!(game.place(0, Point(2., 0.)));
+        assert!(game.place(Target::Feeder, Point(2., 0.)));
         assert!(game.connect(Route(vec![Point(2., 0.), Point(3., 0.), Point(4., 0.)])));
         game.update(10., Point::default());
         assert_eq!(game.line.ready, 12);

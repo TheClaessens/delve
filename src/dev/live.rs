@@ -57,8 +57,13 @@ pub fn restart(world: &mut World, game: Game) {
         .resource_mut::<NextState<GameState>>()
         .set_if_different(GameState::Playing);
     world.run_schedule(StateTransition);
-    // The bar has no transform, and neither do sounds that play from nowhere.
-    type Placed = Or<(With<Transform>, With<hud::Bar>, With<AudioPlayer>)>;
+    // The bar and the meter have no transform, and neither do sounds that play from nowhere.
+    type Placed = Or<(
+        With<Transform>,
+        With<hud::Bar>,
+        With<hud::Hunger>,
+        With<AudioPlayer>,
+    )>;
     let mut placed = world.query_filtered::<Entity, Placed>();
     let placed: Vec<Entity> = placed.iter(world).collect();
     for entity in placed {
@@ -186,7 +191,7 @@ fn overlay(
     }
 
     let solid = Color::srgb(1., 0.35, 0.3);
-    for &tile in g.machines.iter().flatten().chain(&g.line.route.0) {
+    for &tile in g.standing().iter().flatten().chain(&g.line.route.0) {
         gizmos.rect_2d(pos(tile), Vec2::splat(2. * SOLID_GAP * TILE), solid);
     }
     for tree in g.trees.iter().filter(|t| t.cooldown == 0.) {
@@ -417,6 +422,9 @@ mod tests {
         assert!(!paused(&stage));
         assert!(!clock(&mut stage).is_paused());
         assert!(stage.control(Control::Play, 0.).is_err());
+        let world = stage.app().world_mut();
+        let mut meters = world.query_filtered::<(), With<hud::Hunger>>();
+        assert_eq!(meters.iter(world).count(), 1);
     }
 
     #[test]

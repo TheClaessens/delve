@@ -11,13 +11,15 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 | `empty` | Removes all trees, items and hotbar contents |
 | `clear -4,-1 4,3` | Removes trees and items on the ground between two corners |
 | `player -3,-1` | Moves the player. Fractions are allowed |
-| `feeder -3,0`, `mill 3,2` | Places a machine |
+| `feeder -3,0`, `mill 3,2`, `stove 0,3` | Places a machine |
 | `belt 0,0 0,2` | Connects the machines through these corners. Without corners the belt is straight |
-| `give wood 20`, `give axe` | Adds items to the hotbar: `feeder`, `mill`, `axe`, `wood` or `planks` |
+| `give wood 20`, `give axe` | Adds items to the hotbar: `feeder`, `mill`, `stove`, `axe`, `wood`, `planks`, `mushroom` or `stew` |
 | `hold axe` | Equips an item from the hotbar |
 | `drop axe 2,-2` | Puts an item on the ground |
 | `tree 1,-2 1,-3` | Plants trees |
 | `fell 5,2` | Fells trees, which grow back as usual |
+| `mushrooms 1,-2 1,-3` | Makes mushrooms grow |
+| `hunger 60` | Sets the hunger, from 0 for well fed to 100 for starving |
 | `load 12` | Puts logs in the feeder |
 | `run 7.5` | Lets the factory run for some seconds before play starts |
 
@@ -49,7 +51,7 @@ While such a game runs, saving `assets/town.png` or `assets/factory.png` shows t
 
 ## Reading a running game
 
-`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the seven hotbar slots, where the machines stand, the counters of the line and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
+`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the nine hotbar slots, where the machines stand, the hunger, the counters of the line and the stove and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
 
 ## Recordings
 
@@ -72,7 +74,7 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | Step | Effect |
 | --- | --- |
 | `walk 3,-1 3,1` | Holds the movement keys until the player arrives at each stop. It does not walk around obstacles |
-| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `7`, `Up Down Left Right`, `Escape`, `F11`, and the zoom keys `-`, `=` and `+`, which type that character |
+| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `9`, `Up Down Left Right`, `Escape`, `F11`, and the zoom keys `-`, `=` and `+`, which type that character |
 | `point 5,-2`, `point slot:3` | Moves the cursor to a tile or a hotbar slot |
 | `click play`, `drag volume:1 volume:0.3` | Works the pause menu: `play`, `mute`, `fullscreen` and a volume from 0 to 1 |
 | `click`, `click 5,-2` | Clicks where the cursor is, or points first. `right-click` works only where the cursor is |
@@ -94,9 +96,14 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 - `wood 3`, and the same for the other items: the count in the hotbar
 - `holding axe`, `holding nothing`
 - `stored 4` and `ready 2`: the counters of the feeder and the mill
+- `hunger 60`, give or take 1
+- `stove wood 2` and `stove mushroom 3`: what waits in the two slots of the stove
+- `cooking`, `cold`: whether a stew is on
+- `cooked 2`: the stews ready at the stove
 - `belt 7` and `logs 3`: the length of the belt and the logs on it
 - `player 3,-1`
 - `zoom 3`: the screen pixels for each pixel of the art. Scripts have no Retina screen, so the levels are 1 to 5, and a game starts at 3
-- `mill at 3,2`, `feeder at nowhere`
+- `mill at 3,2`, `feeder at nowhere`, `stove at 0,3`
 - `tree 5,2 standing`, `tree 5,2 felled`
+- `mushrooms 1,-2 grown`, `mushrooms 1,-2 picked`
 - `paused`, `running`, `volume 0.3`, `muted`, `unmuted`, `fullscreen`, `windowed`

@@ -5,19 +5,31 @@ pub struct Installed;
 
 #[derive(Resource, Default)]
 pub struct Drag {
-    // Machine index, cell and validity of the placement ghost.
-    ghost: Option<(usize, Point, bool)>,
+    // Machine, cell and validity of the placement ghost.
+    ghost: Option<(Target, Point, bool)>,
     endpoints: [Point; 2],
     path: Vec<Point>,
     preview: Vec<Entity>,
 }
 
-fn machine_index(item: Item) -> Option<usize> {
+fn machine_of(item: Item) -> Option<Target> {
     match item {
-        Item::Feeder => Some(0),
-        Item::Mill => Some(1),
-        Item::Axe | Item::Wood | Item::Planks => None,
+        Item::Feeder => Some(Target::Feeder),
+        Item::Mill => Some(Target::Mill),
+        Item::Stove => Some(Target::Stove),
+        Item::Axe | Item::Wood | Item::Planks | Item::Mushroom | Item::Stew => None,
     }
+}
+
+// The three machines differ in color, one below the other on the sheet.
+fn machine_tile(machine: Target, factory: &Handle<Image>) -> Sprite {
+    let (x, y) = match machine {
+        Target::Feeder => (3, 8),
+        Target::Mill => (3, 7),
+        // With a mouth for the fire.
+        Target::Stove => (4, 6),
+    };
+    tile(factory, x, y, 1, MACHINE_SIZE)
 }
 
 fn machine_at(world: Vec2, endpoints: [Point; 2]) -> Option<Point> {
@@ -54,7 +66,7 @@ fn extend(path: &mut Vec<Point>, goal: Point, endpoints: [Point; 2]) {
 impl Drag {
     // Whether Escape has something to cancel here: a belt drag or a held machine.
     pub fn can_cancel(&self, held: Option<Item>) -> bool {
-        self.laying_belt() || held.and_then(machine_index).is_some()
+        self.laying_belt() || held.and_then(machine_of).is_some()
     }
 
     // Whether the machine in the ghost can go where it is shown.
@@ -125,23 +137,25 @@ impl Drag {
     }
 }
 
-fn panel_position(at: Point, route: &Route) -> Vec2 {
+// `width` is that of the panel.
+fn panel_position(at: Point, width: f32, occupied: &Route) -> Vec2 {
+    let aside = 53. + width / 2.;
     let offsets = [
         Vec2::new(0., 88.),
         Vec2::new(0., -74.),
-        Vec2::new(-104., 9.),
-        Vec2::new(104., 9.),
+        Vec2::new(-aside, 9.),
+        Vec2::new(aside, 9.),
     ];
     offsets
         .into_iter()
         .map(|offset| pos(at) + offset)
         .min_by_key(|&center| {
-            route
+            occupied
                 .0
                 .iter()
                 .filter(|&&tile| {
                     let d = (pos(tile) - center).abs();
-                    d.x < 75. && d.y < 56.
+                    d.x < 24. + width / 2. && d.y < 56.
                 })
                 .count()
         })
@@ -185,7 +199,7 @@ pub fn pointer(
     let Ok((camera, transform)) = cameras.single() else {
         return;
     };
-    let machine = session.0.hotbar.held().and_then(machine_index);
+    let machine = session.0.hotbar.held().and_then(machine_of);
     // An item on the cursor hides the ghost, and its cancel leaves the machine held.
     if item_drag.blocks_world() {
         drag.clear(&mut commands);
@@ -233,7 +247,7 @@ pub fn pointer(
             }
             drag.clear(&mut commands);
             drag.ghost = Some((slot, at, valid));
-            let mut ghost = tile(&factory, 3, 8 - slot as u32, 1, MACHINE_SIZE);
+            let mut ghost = machine_tile(slot, &factory);
             ghost.color = if valid {
                 Color::srgba(0.65, 1., 0.75, 0.8)
             } else {
@@ -245,7 +259,9 @@ pub fn pointer(
         return;
     }
     if pressed && let Some(aim) = world.and_then(|p| swing_aim(&session.0, p)) {
+        // Only the one that fits what is held does something.
         session.0.swing_at(aim);
+        session.0.eat();
         return;
     }
     if !mouse.pressed(left) && !mouse.just_released(left) {
@@ -315,7 +331,7 @@ fn rebuild(
     let factory = assets.load("factory.png");
     let route = &game.line.route;
     let mut occupied = route.clone();
-    occupied.0.extend(game.machines.iter().flatten().copied());
+    occupied.0.extend(game.standing().iter().flatten().copied());
     for (slot, &machine) in game.machines.iter().enumerate() {
         let Some(at) = machine else { continue };
         let center = pos(at);
@@ -327,7 +343,7 @@ fn rebuild(
         commands
             .spawn((
                 Installed,
-                tile(&factory, 3, 8 - slot as u32, 1, MACHINE_SIZE),
+                machine_tile([Target::Feeder, Target::Mill][slot], &factory),
                 // Ordered by row with trees and the worker, and behind both on its own row.
                 Transform::from_translation((center + Vec2::Y * 9.).extend(49.9 - at.1)),
             ))
@@ -342,7 +358,7 @@ fn rebuild(
         let panel = stock_panel(
             commands,
             &town,
-            panel_position(at, &occupied).extend(100.),
+            panel_position(at, STOCK_WIDTH, &occupied).extend(100.),
             count,
         );
         commands.entity(panel).insert(Installed);
@@ -352,6 +368,19 @@ fn rebuild(
                 c.spawn((Progress, block(96., 4., 0xffc653), Transform::default()));
             });
         }
+    }
+    if let Some(at) = game.stove.at {
+        let machine = pos(at) + Vec2::Y * 9.;
+        commands
+            .spawn((
+                Installed,
+                machine_tile(Target::Stove, &factory),
+                Transform::from_translation(machine.extend(49.9 - at.1)),
+            ))
+            .with_children(stove::flame);
+        let p = panel_position(at, stove::PANEL_WIDTH, &occupied);
+        let panel = stove::panel(commands, assets, p.extend(100.));
+        commands.entity(panel).insert(Installed);
     }
     for i in 0..route.len() {
         let (sprite, t) = belt_tile(route, &factory, i);
@@ -414,7 +443,7 @@ mod tests {
 
     // The world position under the middle of a hotbar slot.
     fn bar(slot: usize) -> Point {
-        Point((slot as f32 * 68. - 204.) / TILE, -258. / TILE)
+        Point((slot as f32 * 68. - 272.) / TILE, -258. / TILE)
     }
 
     fn game(app: &App) -> &Game {
@@ -500,7 +529,7 @@ mod tests {
     fn the_bar_shields_the_world_and_equipping_a_machine_ends_a_drag() {
         let (mut app, window) = app();
         // A feeder hidden behind the first slot.
-        let under = Point(-4., -5.);
+        let under = Point(-6., -5.);
         app.world_mut().resource_mut::<Session>().0.machines = [Some(under), Some(MACHINE)];
         let press = Point(bar(0).0 + 0.25, bar(0).1 + 0.375);
         assert!(machine_at(pos(press), [under, MACHINE]).is_some());
@@ -781,8 +810,8 @@ mod tests {
         arm(&mut app, window);
         // A tree in reach, hidden behind the first slot.
         let g = &mut app.world_mut().resource_mut::<Session>().0;
-        g.trees[0].at = Point(-4., -5.);
-        g.player = Point(-4., -4.);
+        g.trees[0].at = Point(-6., -5.);
+        g.player = Point(-6., -4.);
         assert_eq!(g.tree_at(bar(0)), Some(0));
         step(&mut app, window, bar(0), false);
         assert_eq!(
@@ -859,7 +888,7 @@ mod tests {
         let route = drag.route();
         assert_eq!(route.len(), 7);
         assert!(route.is_junction(1));
-        assert!(panel_position(FEEDER, &route).y < 0.);
+        assert!(panel_position(FEEDER, STOCK_WIDTH, &route).y < 0.);
     }
 
     #[test]

@@ -5,4 +5,5 @@
 - The intended loop links exploration, survival and automation. Boss victories should unlock ways to improve factory efficiency or access new resources and gear. Specific encounters, rewards and progression remain open design questions.
 - Anything the player holds or uses lives in the hotbar. New tools and resources become items there instead of getting their own keys or panels.
 - Tools act on what the cursor points at, within reach of the player. Trees need the axe; E is only for operating machines.
+- Hunger is the first survival stat. Mushrooms feed a little, and a stew from the stove feeds four times as much for one wood. Rates, amounts and walking at half speed while starving are prototype choices. What else starvation should do is an open design question.
 - The current sandbox explores harvesting with an equipped axe, placing machines from the hotbar and connecting them. Its single feeder and mill, production rates and control bindings are prototype choices.

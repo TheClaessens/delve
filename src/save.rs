@@ -17,7 +17,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::{self, JoinHandle};
 
 const NAME: &str = "save.ron";
-const HEADER: &str = "// Delve save 1";
+const HEADER: &str = "// Delve save 2";
 const EVERY: f32 = 30.;
 
 pub struct SavePlugin {
@@ -335,11 +335,11 @@ mod tests {
         };
         let cases = [
             good[..good.len() / 2].into(),
-            good.replacen(HEADER, "// Delve save 2", 1),
+            good.replacen(HEADER, "// Delve save 3", 1),
             good.replacen("item: Axe", "item: Bow", 1),
-            // Six hotbar slots.
+            // Eight hotbar slots.
             good.replacen("None, None, None, None)", "None, None, None)", 1),
-            broken(|g| g.hotbar.equipped = Some(7)),
+            broken(|g| g.hotbar.equipped = Some(9)),
             broken(|g| g.hotbar.slots[4] = g.hotbar.slots[0]),
             broken(|g| g.hotbar.slots[0].as_mut().unwrap().count = MOST + 1),
             broken(|g| g.player = Point(f32::NAN, 0.)),
@@ -352,6 +352,9 @@ mod tests {
             broken(|g| g.line.logs[0] = 100_000),
             broken(|g| g.line.stored = u32::MAX),
             broken(|g| g.trees.truncate(1)),
+            broken(|g| g.hunger = f32::NAN),
+            broken(|g| g.stove.at = Some(Point(FEEDER.0, FEEDER.1 + 1.))),
+            broken(|g| g.stove.elapsed = -1.),
             "\u{0}\u{1}".into(),
         ];
         for (i, case) in cases.iter().enumerate() {

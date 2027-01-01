@@ -221,7 +221,7 @@ mod tests {
         let left = MouseButton::Left;
         let (w, a) = (KeyCode::KeyW, KeyCode::KeyA);
         // The first and the last slot in a window of 900 by 600.
-        let slots = [246., 654.].map(|x| Input::Cursor(Some(Vec2::new(x, 558.))));
+        let slots = [178., 722.].map(|x| Input::Cursor(Some(Vec2::new(x, 558.))));
         let script: Vec<(usize, Vec<Input>)> = vec![
             (3, vec![]),
             (1, vec![Input::Cursor(Some(tree))]),
