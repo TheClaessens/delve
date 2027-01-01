@@ -9,6 +9,20 @@
 - [[codebase/simulation-and-rendering]]
 
 ## Plans
+- [[plans/01-first-loop/overview]]
+- [[plans/01-first-loop/phase-01-kinds-of-work]]
+- [[plans/01-first-loop/phase-02-several-recipes]]
+- [[plans/01-first-loop/phase-03-furnace-by-hand]]
+- [[plans/01-first-loop/phase-04-removable-machines]]
+- [[plans/01-first-loop/phase-05-pickaxe-takes-back]]
+- [[plans/01-first-loop/phase-06-bench-anvil-sword]]
+- [[plans/01-first-loop/phase-07-craft-rule]]
+- [[plans/01-first-loop/phase-08-hand-panel]]
+- [[plans/01-first-loop/phase-09-station-panel]]
+- [[plans/01-first-loop/phase-10-harvest-by-hand]]
+- [[plans/01-first-loop/phase-11-branches-and-stones]]
+- [[plans/01-first-loop/phase-12-sword-swing]]
+- [[plans/01-first-loop/phase-13-empty-start]]
 - [[plans/conveyor-playtest]]
 - [[plans/index]]
 
