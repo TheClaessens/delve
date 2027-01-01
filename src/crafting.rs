@@ -538,6 +538,17 @@ mod tests {
     }
 
     #[test]
+    fn e_harvests_under_the_cursor_before_it_opens_a_station_but_not_through_the_panel() {
+        run("empty\nplayer 0,0\nbench 1,0\nmushroom 0,-1\n---\n\
+             point 0,-1\npress E\nexpect crafting closed\nexpect mushroom 0,-1 felled\n\
+             press E\nexpect crafting open");
+        // At the edge of the map the panel lies over what is in reach.
+        run("empty\nplayer -25,0\nmushroom -26,0\n---\n\
+             press C\nwait 0.1\npoint -26,0\npress E\nexpect mushroom -26,0 standing\n\
+             press C\nwait 0.1\npress E\nexpect mushroom -26,0 felled");
+    }
+
+    #[test]
     fn walking_out_of_reach_closes_the_panel_of_a_station_but_not_of_the_hands() {
         let mut run = run(
             "empty\nplayer 0,0\nbench 1,0\n---\npress E\nexpect crafting open\n\
