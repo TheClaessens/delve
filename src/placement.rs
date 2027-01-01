@@ -376,7 +376,7 @@ mod tests {
             .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<hud::ItemDrag>()
             .init_resource::<Drag>()
-            .insert_resource(Session(Game::new()))
+            .insert_resource(Session(Game::new(), None))
             .add_message::<WindowCreated>()
             .add_message::<WindowResized>()
             .add_message::<WindowScaleFactorChanged>()

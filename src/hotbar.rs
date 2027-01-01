@@ -1,27 +1,45 @@
-pub const SLOTS: usize = 7;
+use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub const SLOTS: usize = 7;
+// Far more than play can reach, and far from overflowing.
+pub const MOST: u32 = 1_000_000_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub enum Item {
     Feeder,
     Mill,
     Axe,
+    #[default]
     Wood,
     Planks,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
 pub struct Stack {
     pub item: Item,
     pub count: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Default)]
 pub struct Hotbar {
     pub slots: [Option<Stack>; SLOTS],
     pub equipped: Option<usize>,
 }
 
 impl Hotbar {
+    // For a saved bar: the equipped slot exists and each item kind has one stack.
+    pub fn is_sound(&self) -> bool {
+        self.equipped.is_none_or(|i| i < SLOTS)
+            && self.slots.iter().enumerate().all(|(i, slot)| {
+                slot.is_none_or(|stack| {
+                    let mut before = self.slots[..i].iter().flatten();
+                    stack.count <= MOST && before.all(|other| other.item != stack.item)
+                })
+            })
+    }
+
     // Five item kinds fit in seven slots, so a new kind always finds a free slot.
     pub fn add(&mut self, item: Item, count: u32) {
         if count == 0 {

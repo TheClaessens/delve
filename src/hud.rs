@@ -329,7 +329,7 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<ItemDrag>()
-            .insert_resource(Session(Game::new()))
+            .insert_resource(Session(Game::new(), None))
             .add_systems(Update, equip);
         let window = app
             .world_mut()
@@ -446,7 +446,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
             .init_resource::<ItemDrag>()
-            .insert_resource(Session(Game::new()))
+            .insert_resource(Session(Game::new(), None))
             .add_systems(Startup, spawn)
             .add_systems(Update, (show, show_drag).chain());
         app.update();

@@ -1,4 +1,5 @@
-use crate::hotbar::{Hotbar, Item};
+use crate::hotbar::{Hotbar, Item, MOST};
+use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
 pub const EDGE: i32 = 26;
 #[cfg(test)]
@@ -7,7 +8,8 @@ pub const FEEDER: Point = Point(-3., 0.);
 pub const MACHINE: Point = Point(3., 2.);
 
 // Both endpoints are machines. An empty route leaves the feeder disconnected.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Default)]
 pub struct Route(pub Vec<Point>);
 
 impl Route {
@@ -67,7 +69,8 @@ pub const IMPACT: f32 = SWING / 2.;
 // Tree art is one tile wide and two tall, raised this far above its tile's centre.
 pub const TREE_RISE: f32 = 23. / 48.;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[reflect(Default)]
 pub struct Point(pub f32, pub f32);
 
 impl Point {
@@ -79,8 +82,18 @@ impl Point {
     fn distance(self, other: Self) -> f32 {
         (self.0 - other.0).hypot(self.1 - other.1)
     }
+
+    fn on_map(self) -> bool {
+        self.0.abs() <= EDGE as f32 && self.1.abs() <= EDGE as f32
+    }
+
+    fn is_finite(self) -> bool {
+        self.0.is_finite() && self.1.is_finite()
+    }
 }
 
+#[derive(Default, Reflect)]
+#[reflect(Default)]
 pub struct Tree {
     pub at: Point,
     pub cooldown: f32,
@@ -92,6 +105,8 @@ impl Tree {
     }
 }
 
+#[derive(Default, Reflect)]
+#[reflect(Default)]
 pub struct Swing {
     pub elapsed: f32,
     // World position in tile units, fixed when the swing starts.
@@ -102,7 +117,8 @@ pub struct Swing {
     pub from: Point,
 }
 
-#[derive(Default)]
+#[derive(Default, Reflect)]
+#[reflect(Default)]
 pub struct Line {
     pub route: Route,
     pub stored: u32,
@@ -193,7 +209,10 @@ pub enum Target {
     Mill,
 }
 
-#[derive(Default)]
+// The save holds all of this. Every struct in it has `reflect(Default)`, so that a field
+// added later gets its default when an older save is read.
+#[derive(Default, Reflect)]
+#[reflect(Default)]
 pub struct Game {
     pub machines: [Option<Point>; 2],
     pub player: Point,
@@ -231,6 +250,39 @@ impl Game {
             }
         }
         game
+    }
+
+    // A save may be old or edited by hand. This refuses what would make the game panic or
+    // hang later, and machines or belts that no player could have placed.
+    pub fn is_sound(&self) -> bool {
+        let tile = |p: &Point| p.on_map() && p.0.fract() == 0. && p.1.fract() == 0.;
+        let time = |t: f32| t >= 0. && t.is_finite();
+        let line = &self.line;
+        let route = &line.route.0;
+        let ends = route.first().zip(route.last()).map(|(&a, &b)| [a, b]);
+        let end = line.route.len() * TICKS_PER_TILE;
+        self.player.on_map()
+            && self.machines.iter().flatten().all(tile)
+            && self.endpoints().is_none_or(|[a, b]| a.distance(b) >= 2.)
+            && (route.is_empty() || ends == self.endpoints())
+            && route.windows(2).all(|p| p[0].distance(p[1]) == 1.)
+            && (0..route.len()).all(|i| tile(&route[i]) && !route[..i].contains(&route[i]))
+            && line.logs.iter().all(|&x| end > 0 && x <= end)
+            && line.stored <= MOST
+            && line.ready <= MOST
+            && time(line.elapsed)
+            // `advance` would take very long to work off a large remainder.
+            && (0. ..1.).contains(&line.remainder)
+            && line.phase_ticks < TICKS_PER_TILE
+            && self.trees.iter().all(|t| t.at.on_map() && time(t.cooldown))
+            && self.drops.iter().all(|(_, at)| at.on_map())
+            && self.swing.as_ref().is_none_or(|s| {
+                time(s.elapsed)
+                    && s.aim.is_finite()
+                    && s.from.is_finite()
+                    && s.target.is_none_or(|i| i < self.trees.len())
+            })
+            && self.hotbar.is_sound()
     }
 
     pub fn endpoints(&self) -> Option<[Point; 2]> {

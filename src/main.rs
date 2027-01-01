@@ -3,6 +3,7 @@ mod dev;
 mod hotbar;
 mod hud;
 mod placement;
+mod save;
 mod simulation;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
@@ -18,8 +19,9 @@ const BELT_LOG_SIZE: f32 = TILE * 8. / 12.;
 const MACHINE_SIZE: f32 = 2. * TILE - BELT_LOG_SIZE;
 const AXE_SIZE: f32 = 42.;
 
+// The second field is there only in the game a player keeps.
 #[derive(Resource)]
-struct Session(Game);
+struct Session(Game, Option<save::SaveFile>);
 
 #[derive(Component)]
 struct Worker;
@@ -60,7 +62,15 @@ fn main() {
     #[cfg(debug_assertions)]
     dev::main();
     #[cfg(not(debug_assertions))]
-    windowed(Game::new()).run();
+    player(std::env::args().nth(1).as_deref() == Some("new"));
+}
+
+// The game as a player gets it, which continues from the save. `new` starts over.
+fn player(new: bool) {
+    let folder = save::folder();
+    windowed(Game::new())
+        .add_plugins(save::SavePlugin { folder, new })
+        .run();
 }
 
 fn window() -> Window {
@@ -91,7 +101,7 @@ fn windowed(game: Game) -> App {
 }
 
 fn install(app: &mut App, game: Game) {
-    app.insert_resource(Session(game))
+    app.insert_resource(Session(game, None))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
@@ -670,7 +680,7 @@ mod tests {
         game.hotbar.add(Item::Wood, 1);
         game.interact();
         let mut app = App::new();
-        app.insert_resource(Session(game))
+        app.insert_resource(Session(game, None))
             .add_systems(Update, animate_belt);
         let mut strips = vec![];
         for i in 0..BELT_LEN {
@@ -715,7 +725,7 @@ mod tests {
         game.hotbar.add(Item::Wood, 1);
         game.interact();
         let mut app = App::new();
-        app.insert_resource(Session(game))
+        app.insert_resource(Session(game, None))
             .add_systems(Update, move_logs);
         let id = app
             .world_mut()
@@ -777,7 +787,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .insert_resource(Session(game))
+            .insert_resource(Session(game, None))
             .add_systems(Update, draw);
         let world = app.world_mut();
         world
@@ -828,7 +838,7 @@ mod tests {
         game.hotbar.add(Item::Wood, 2);
         game.interact();
         let mut app = App::new();
-        app.insert_resource(Session(game))
+        app.insert_resource(Session(game, None))
             .add_systems(Update, (move_logs, counts));
         let log = app
             .world_mut()

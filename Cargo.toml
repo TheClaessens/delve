@@ -10,6 +10,8 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "ui",
     "audio",
 ] }
+# Bevy's own format, used directly to write the save.
+ron = "0.12"
 
 [profile.dev]
 debug = 1
