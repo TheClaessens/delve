@@ -51,7 +51,8 @@ struct Library(HashMap<&'static str, Handle<AudioSource>>);
 
 #[derive(Component)]
 struct Hum {
-    machine: usize,
+    // The id of the machine.
+    machine: u32,
     // From 0 to 1 while it fades in or out.
     fade: f32,
 }
@@ -158,12 +159,9 @@ fn hum(
         Option<&mut SpatialAudioSink>,
     )>,
 ) {
-    let machines = &session.0.factory.machines;
-    for (machine, m) in machines
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.working.is_some())
-    {
+    let factory = &session.0.factory;
+    for m in factory.machines.iter().filter(|m| m.working.is_some()) {
+        let machine = m.id;
         let Some(voice) = voice(m.kind) else { continue };
         if hums.iter().any(|(_, hum, ..)| hum.machine == machine) {
             continue;
@@ -182,7 +180,10 @@ fn hum(
     }
     let step = time.delta_secs() / FADE;
     for (entity, mut hum, mut t, sink) in &mut hums {
-        let m = &machines[hum.machine];
+        let Some(m) = factory.get(hum.machine) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
         if m.working.is_some() {
             t.translation = pos(m.at).extend(0.);
             hum.fade = (hum.fade + step).min(1.);

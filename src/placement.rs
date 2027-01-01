@@ -1,5 +1,6 @@
 use super::*;
 use crate::catalog::MachineKind;
+use crate::factory::Machine;
 
 #[derive(Component)]
 pub struct Installed;
@@ -17,10 +18,11 @@ pub struct Drag {
 }
 
 // The machine drawn at this point, if a belt can start there.
-fn machine_at(game: &Game, world: Vec2) -> Option<usize> {
+fn machine_at(game: &Game, world: Vec2) -> Option<&Machine> {
     let f = &game.factory;
     let drawn = |at| (world - pos(at) - Vec2::Y * 9.).abs().max_element() <= MACHINE_SIZE / 2.;
-    (0..f.machines.len()).find(|&i| drawn(f.machines[i].at) && !f.partners(i).is_empty())
+    let mut machines = f.machines.iter();
+    machines.find(|m| drawn(m.at) && !f.partners(m.id).is_empty())
 }
 
 // Fill skipped cells during fast drags, and erase the tail when retracing.
@@ -169,7 +171,7 @@ pub fn cursor_world(window: &Window, camera: &Camera, transform: &GlobalTransfor
 // unless the held tool points at something it fits in front of it.
 pub fn swing_aim(game: &Game, world: Vec2) -> Option<Point> {
     let aim = Point(world.x / TILE, world.y / TILE);
-    let machine = machine_at(game, world).map(|i| game.factory.machines[i].at.1);
+    let machine = machine_at(game, world).map(|m| m.at.1);
     machine
         .is_none_or(|row| game.aims_before(aim, row))
         .then_some(aim)
@@ -184,7 +186,6 @@ pub fn pointer(
     item_drag: Res<hud::ItemDrag>,
     windows: Query<&Window>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
-    installed: Query<Entity, With<Installed>>,
     assets: Res<AssetServer>,
 ) {
     let left = MouseButton::Left;
@@ -232,7 +233,6 @@ pub fn pointer(
         if pressed && session.0.place(kind, at) {
             drag.clear(&mut commands);
             session.0.hotbar.unequip();
-            rebuild(&mut commands, &session.0, &installed, &assets);
         } else {
             let valid = session.0.can_place(kind, at);
             if drag.ghost == Some((kind, at, valid)) {
@@ -250,8 +250,9 @@ pub fn pointer(
             let color = ghost.color;
             drag.preview.push(commands.spawn((ghost, t)).id());
             // Shows which machine would leave its place.
-            if let Some(i) = session.0.moved_by(kind, at) {
-                drag.frame(&mut commands, session.0.factory.machines[i].at, color);
+            let moved = session.0.moved_by(kind, at);
+            if let Some(moved) = moved.and_then(|id| session.0.factory.get(id)) {
+                drag.frame(&mut commands, moved.at, color);
             }
         }
         return;
@@ -267,13 +268,12 @@ pub fn pointer(
         drag.path.clear();
         return;
     }
-    let machines = &session.0.factory.machines;
     let hit = world.and_then(|p| machine_at(&session.0, p));
     if pressed {
         let Some(start) = hit else { return };
-        drag.path = vec![machines[start].at];
-        drag.goals = session.0.factory.partners(start);
-        drag.backward = machines[start].kind.takes_belts();
+        drag.path = vec![start.at];
+        drag.goals = session.0.factory.partners(start.id);
+        drag.backward = start.kind.takes_belts();
         drag.preview(&mut commands, &session.0, &factory);
     }
     if drag.path.is_empty() {
@@ -285,7 +285,7 @@ pub fn pointer(
             .clamp(Vec2::splat(-EDGE as f32), Vec2::splat(EDGE as f32));
         let start = drag.path[0];
         let hit = hit
-            .map(|i| machines[i].at)
+            .map(|m| m.at)
             .filter(|at| *at == start || drag.goals.contains(at));
         let goal = hit.unwrap_or(Point(grid.x, grid.y));
         if drag.path.last() != Some(&goal) {
@@ -303,24 +303,40 @@ pub fn pointer(
     }
     drag.clear(&mut commands);
     // Released over the machine that the path has reached.
-    let over = hit.map(|i| session.0.factory.machines[i].at);
+    let over = hit.map(|m| m.at);
     let complete = over.is_some() && over == drag.reached();
     let route = drag.route();
     drag.path.clear();
     let known = session.0.factory.belts.iter().any(|b| b.route == route);
-    if !complete || known || !session.0.connect(route) {
-        return;
+    if complete && !known {
+        session.0.connect(route);
     }
-    rebuild(&mut commands, &session.0, &installed, &assets);
 }
 
-// Draws the machines and belt of a game that starts with them in place.
-pub fn restore(
+// What is drawn of the factory: each machine and where it stands, and the route of each belt.
+#[derive(Resource, Default)]
+pub struct Drawn {
+    machines: Vec<(u32, Point)>,
+    belts: Vec<Route>,
+}
+
+// Draws the machines and belts again once they are no longer what is drawn, whatever changed
+// them.
+pub fn redraw(
     mut commands: Commands,
     session: Res<Session>,
+    mut drawn: ResMut<Drawn>,
     installed: Query<Entity, With<Installed>>,
     assets: Res<AssetServer>,
 ) {
+    let factory = &session.0.factory;
+    let machines = || factory.machines.iter().map(|m| (m.id, m.at));
+    let belts = || factory.belts.iter().map(|b| &b.route);
+    if drawn.machines.iter().copied().eq(machines()) && drawn.belts.iter().eq(belts()) {
+        return;
+    }
+    drawn.machines = machines().collect();
+    drawn.belts = belts().cloned().collect();
     rebuild(&mut commands, &session.0, &installed, &assets);
 }
 
@@ -334,8 +350,8 @@ fn rebuild(
         commands.entity(entity).despawn();
     }
     let factory = assets.load("factory.png");
-    for (i, machine) in game.factory.machines.iter().enumerate() {
-        let (kind, at) = (machine.kind, machine.at);
+    for machine in &game.factory.machines {
+        let (id, kind, at) = (machine.id, machine.kind, machine.at);
         commands
             .spawn((
                 Installed,
@@ -343,8 +359,8 @@ fn rebuild(
                 // Ordered by row with trees and the worker, and behind both on its own row.
                 Transform::from_translation((pos(at) + Vec2::Y * 9.).extend(49.9 - at.1)),
             ))
-            .with_children(|c| machines::front(c, kind, i, assets));
-        commands.spawn((Installed, machines::Panel::new(i)));
+            .with_children(|c| machines::front(c, kind, id, assets));
+        commands.spawn((Installed, machines::Panel::new(id)));
     }
     for (belt, Belt { route, .. }) in game.factory.belts.iter().enumerate() {
         for i in 0..route.len() {
@@ -377,10 +393,19 @@ mod tests {
     // An 800x600 window with the camera on the map origin.
     fn app() -> (App, Entity) {
         let (mut app, window) = hud::tests::app();
-        app.init_resource::<Drag>().add_systems(
-            Update,
-            (hud::equip, pointer, (move_cargo, dress_cargo), animate_belt).chain(),
-        );
+        app.init_resource::<Drag>()
+            .init_resource::<Drawn>()
+            .add_systems(
+                Update,
+                (
+                    hud::equip,
+                    pointer,
+                    redraw,
+                    (move_cargo, dress_cargo),
+                    animate_belt,
+                )
+                    .chain(),
+            );
         (app, window)
     }
 
@@ -421,9 +446,13 @@ mod tests {
         &app.world().resource::<Session>().0
     }
 
+    // The sprites of a preview: none that belong to the factory as it is drawn.
+    type Preview = (Without<Installed>, Without<ChildOf>);
+
     fn sprites(app: &mut App) -> usize {
         let world = app.world_mut();
-        world.query::<&Sprite>().iter(world).count()
+        let mut sprites = world.query_filtered::<&Sprite, Preview>();
+        sprites.iter(world).count()
     }
 
     #[test]
@@ -449,7 +478,8 @@ mod tests {
         let (mut app, window) = app();
         let ghost = |app: &mut App| {
             let world = app.world_mut();
-            let sprites: Vec<_> = world.query::<&Sprite>().iter(world).collect();
+            let mut sprites = world.query_filtered::<&Sprite, Preview>();
+            let sprites: Vec<_> = sprites.iter(world).collect();
             assert!(sprites.len() <= 1);
             sprites.first().map(|s| s.rect.unwrap().min.y)
         };

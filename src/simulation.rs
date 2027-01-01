@@ -1,5 +1,5 @@
 use crate::catalog::{Item, MachineKind, SourceKind, Stack, Work};
-use crate::factory::{Factory, Route, whole_rounds};
+use crate::factory::{Factory, Machine, Route, whole_rounds};
 use crate::hotbar::Hotbar;
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
@@ -277,25 +277,23 @@ impl Game {
 
     // The machine that moves when one is placed here: none while there are more to put down,
     // and the closest of its kind after that.
-    pub fn moved_by(&self, kind: MachineKind, p: Point) -> Option<usize> {
+    pub fn moved_by(&self, kind: MachineKind, p: Point) -> Option<u32> {
         if self.unplaced(kind) > 0 {
             return None;
         }
-        let machines = self.factory.machines.iter().enumerate();
+        let machines = self.factory.machines.iter();
         machines
-            .filter(|(_, m)| m.kind == kind)
-            .min_by(|(_, a), (_, b)| a.at.distance(p).total_cmp(&b.at.distance(p)))
-            .map(|(i, _)| i)
+            .filter(|m| m.kind == kind)
+            .min_by(|a, b| a.at.distance(p).total_cmp(&b.at.distance(p)))
+            .map(|m| m.id)
     }
 
     pub fn can_place(&self, kind: MachineKind, p: Point) -> bool {
         let moved = self.moved_by(kind, p);
-        let machines = self.factory.machines.iter().enumerate();
+        let mut machines = self.factory.machines.iter();
         self.free(p)
             && !self.factory.belts.iter().any(|b| b.route.0.contains(&p))
-            && machines
-                .filter(|&(i, _)| Some(i) != moved)
-                .all(|(_, m)| m.at.distance(p) >= 2.)
+            && machines.all(|m| Some(m.id) == moved || m.at.distance(p) >= 2.)
     }
 
     pub fn place(&mut self, kind: MachineKind, p: Point) -> bool {
@@ -349,8 +347,8 @@ impl Game {
         let [Some(from), Some(to)] = ends.map(|p| f.machine_at(p)) else {
             return false;
         };
-        if !f.machines[from].kind.feeds_belts()
-            || !f.machines[to].kind.takes_belts()
+        if !f.get(from).is_some_and(|m| m.kind.feeds_belts())
+            || !f.get(to).is_some_and(|m| m.kind.takes_belts())
             || !route.is_connected()
             || !route.0.iter().all(|&p| self.allows_belt(p, ends))
         {
@@ -390,13 +388,13 @@ impl Game {
     }
 
     // The closest machine in reach.
-    pub fn target(&self) -> Option<usize> {
-        let machines = self.factory.machines.iter().enumerate();
+    pub fn target(&self) -> Option<u32> {
+        let machines = self.factory.machines.iter();
         machines
-            .map(|(i, m)| (i, self.player.distance(m.at)))
+            .map(|m| (m.id, self.player.distance(m.at)))
             .filter(|&(_, distance)| distance <= REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
+            .map(|(id, _)| id)
     }
 
     fn fits_hand(&self, source: usize) -> bool {
@@ -522,7 +520,9 @@ impl Game {
     // Drops cargo that the machine at the end of a belt cannot use next to that machine.
     fn spill_over(&mut self, item: Item, belt: usize) {
         let belt = &self.factory.belts[belt];
-        let machine = self.factory.machines[belt.to].at;
+        let Some(&Machine { at: machine, .. }) = self.factory.get(belt.to) else {
+            return;
+        };
         let end = belt.route.tiles().last().copied().unwrap_or(machine);
         let beside = [
             (1., 0.),
@@ -559,8 +559,10 @@ impl Game {
 
     // Collects what the machine in reach has made, and fills it from the bar.
     pub fn interact(&mut self) {
-        let Some(i) = self.target() else { return };
-        let machine = &mut self.factory.machines[i];
+        let Some(id) = self.target() else { return };
+        let Some(machine) = self.factory.get_mut(id) else {
+            return;
+        };
         // A kind that does not fit in the bar stays in the machine.
         let mut collected = false;
         for Stack { item, count } in machine.ready.stacks().to_vec() {
@@ -576,11 +578,12 @@ impl Game {
         // only complete rounds, and a feeder everything that is of use to the machine at the
         // other end of its belt.
         let kind = machine.kind;
-        let user = match self.factory.belt_at(i) {
-            Some(belt) => self.factory.machines[belt.to].kind,
-            None => kind,
+        let far_end = self.factory.belt_at(id);
+        let far_end = far_end.and_then(|belt| self.factory.get(belt.to));
+        let user = far_end.map_or(kind, |m| m.kind);
+        let Some(machine) = self.factory.get_mut(id) else {
+            return;
         };
-        let machine = &mut self.factory.machines[i];
         let all = |item| (item, self.hotbar.count(item));
         let load: Vec<(Item, u32)> = match (self.hotbar.held(), kind.spec().work) {
             (Some(held), _) if kind.accepts(held) => vec![all(held)],
@@ -743,7 +746,7 @@ impl Game {
         [MachineKind::Feeder, MachineKind::Mill].map(|k| self.factory.machine(k).map(|m| m.at))
     }
 
-    pub fn machine(&self, kind: MachineKind) -> &crate::factory::Machine {
+    pub fn machine(&self, kind: MachineKind) -> &Machine {
         self.factory.machine(kind).unwrap()
     }
 
@@ -759,7 +762,7 @@ impl Game {
         self.machine(MachineKind::Feeder).stock.count(Item::Wood)
     }
 
-    pub fn mill(&self) -> &crate::factory::Machine {
+    pub fn mill(&self) -> &Machine {
         self.machine(MachineKind::Mill)
     }
 

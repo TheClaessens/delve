@@ -107,6 +107,9 @@ pub fn whole_rounds(recipes: &[Recipe], stock: &Stock, bar: &Hotbar) -> Stock {
 #[derive(Clone, Debug, Default, Reflect)]
 #[reflect(Default)]
 pub struct Machine {
+    // Given out by the factory and never again, so whatever refers to a machine cannot end up
+    // with another one.
+    pub id: u32,
     pub kind: MachineKind,
     pub at: Point,
     pub stock: Stock,
@@ -175,9 +178,9 @@ pub struct Cargo {
 #[derive(Clone, Debug, Default, Reflect)]
 #[reflect(Default)]
 pub struct Belt {
-    // The machines at its ends, as places in `Factory.machines`.
-    pub from: usize,
-    pub to: usize,
+    // The ids of the machines at its ends.
+    pub from: u32,
+    pub to: u32,
     pub route: Route,
     // Front first.
     pub cargo: VecDeque<Cargo>,
@@ -255,18 +258,24 @@ impl Belt {
 #[derive(Default, Reflect)]
 #[reflect(Default)]
 pub struct Factory {
-    // In the order they were first placed. None is ever removed, so belts can refer to them by
-    // place.
+    // In the order they were placed.
     pub machines: Vec<Machine>,
     // At most one at each machine.
     pub belts: Vec<Belt>,
+    // The id of the next machine.
+    next_id: u32,
     remainder: f32,
+}
+
+// Where the machine with this id is in the list.
+fn index_of(machines: &[Machine], id: u32) -> Option<usize> {
+    machines.iter().position(|m| m.id == id)
 }
 
 impl Factory {
     #[cfg(any(test, debug_assertions))]
-    pub fn find(&self, kind: MachineKind) -> Option<usize> {
-        self.machines.iter().position(|m| m.kind == kind)
+    pub fn find(&self, kind: MachineKind) -> Option<u32> {
+        self.machines.iter().find(|m| m.kind == kind).map(|m| m.id)
     }
 
     #[cfg(test)]
@@ -274,12 +283,20 @@ impl Factory {
         self.machines.iter().find(|m| m.kind == kind)
     }
 
-    pub fn machine_at(&self, p: Point) -> Option<usize> {
-        self.machines.iter().position(|m| m.at == p)
+    pub fn get(&self, id: u32) -> Option<&Machine> {
+        self.machines.iter().find(|m| m.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: u32) -> Option<&mut Machine> {
+        self.machines.iter_mut().find(|m| m.id == id)
+    }
+
+    pub fn machine_at(&self, p: Point) -> Option<u32> {
+        self.machines.iter().find(|m| m.at == p).map(|m| m.id)
     }
 
     // The belt that starts or ends at a machine.
-    pub fn belt_at(&self, machine: usize) -> Option<&Belt> {
+    pub fn belt_at(&self, machine: u32) -> Option<&Belt> {
         let mut belts = self.belts.iter();
         belts.find(|b| b.from == machine || b.to == machine)
     }
@@ -295,9 +312,11 @@ impl Factory {
     }
 
     // The machines that a belt from or to this one can connect with.
-    pub fn partners(&self, machine: usize) -> Vec<Point> {
+    pub fn partners(&self, machine: u32) -> Vec<Point> {
         let fits = |a: MachineKind, b: MachineKind| a.feeds_belts() && b.takes_belts();
-        let kind = self.machines[machine].kind;
+        let Some(&Machine { kind, .. }) = self.get(machine) else {
+            return vec![];
+        };
         let partners = self.machines.iter();
         partners
             .filter(|m| fits(kind, m.kind) || fits(m.kind, kind))
@@ -307,29 +326,46 @@ impl Factory {
 
     pub fn place(&mut self, kind: MachineKind, at: Point) {
         self.machines.push(Machine {
+            id: self.next_id,
             kind,
             at,
             ..Machine::default()
         });
+        self.next_id = self.next_id.wrapping_add(1);
+    }
+
+    // Cuts its belt as well, and hands over the machine with all that it holds.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "nothing in play removes one yet")
+    )]
+    pub fn remove(&mut self, machine: u32) -> Option<Machine> {
+        self.cut(|belt| belt.from == machine || belt.to == machine);
+        let i = index_of(&self.machines, machine)?;
+        Some(self.machines.remove(i))
     }
 
     // Cuts its belt as well.
-    pub fn relocate(&mut self, machine: usize, at: Point) {
-        self.machines[machine].at = at;
+    pub fn relocate(&mut self, machine: u32, at: Point) {
+        if let Some(moved) = self.get_mut(machine) {
+            moved.at = at;
+        }
         self.cut(|belt| belt.from == machine || belt.to == machine);
     }
 
     // Removes belts. What was on them goes back where it came from.
     fn cut(&mut self, which: impl Fn(&Belt) -> bool) {
         for belt in self.belts.extract_if(.., |b| which(b)) {
-            for cargo in belt.cargo {
-                self.machines[belt.from].stock.add(cargo.item, 1);
+            if let Some(i) = index_of(&self.machines, belt.from) {
+                for cargo in belt.cargo {
+                    self.machines[i].stock.add(cargo.item, 1);
+                }
             }
         }
     }
 
     // Lays a belt along a route that fits, in place of the one that either machine had.
-    pub fn connect(&mut self, from: usize, to: usize, route: Route) {
+    pub fn connect(&mut self, from: u32, to: u32, route: Route) {
         self.cut(|belt| belt.from == from || belt.to == to);
         self.belts.push(Belt {
             from,
@@ -343,7 +379,9 @@ impl Factory {
     // Lets new stock onto the belts at once.
     pub fn feed(&mut self) {
         for belt in &mut self.belts {
-            belt.feed(&mut self.machines[belt.from]);
+            if let Some(from) = index_of(&self.machines, belt.from) {
+                belt.feed(&mut self.machines[from]);
+            }
         }
     }
 
@@ -357,7 +395,9 @@ impl Factory {
                 machine.step();
             }
             for (i, belt) in self.belts.iter_mut().enumerate() {
-                if let Ok([from, to]) = self.machines.get_disjoint_mut([belt.from, belt.to])
+                if let [Some(from), Some(to)] =
+                    [belt.from, belt.to].map(|id| index_of(&self.machines, id))
+                    && let Ok([from, to]) = self.machines.get_disjoint_mut([from, to])
                     && let Some(item) = belt.step(from, to)
                 {
                     refused.push((item, i));
@@ -382,15 +422,17 @@ impl Factory {
                 };
                 let running = m.recipe();
                 let seconds = running.map_or(STEP, |r| r.seconds);
+                let mut before = self.machines[..i].iter();
                 m.at.is_tile()
-                    && self.machines[..i].iter().all(|o| o.at.distance(m.at) >= 2.)
+                    && m.id < self.next_id
+                    && before.all(|o| o.id != m.id && o.at.distance(m.at) >= 2.)
                     && holds(&m.stock, &|item| m.kind.accepts(item))
                     && holds(&m.ready, &|item| m.kind.recipe_for(item).is_some())
                     && m.working.is_none_or(|_| running.is_some())
                     && (0. ..seconds).contains(&m.elapsed)
             })
             && self.belts.iter().enumerate().all(|(i, belt)| {
-                let ends = [belt.from, belt.to].map(|i| self.machines.get(i));
+                let ends = [belt.from, belt.to].map(|id| self.get(id));
                 let [Some(from), Some(to)] = ends else {
                     return false;
                 };
@@ -582,6 +624,34 @@ mod tests {
         assert!(!factory.is_sound());
         factory.machines[1].working = None;
         factory.machines[1].ready.add(Item::Stew, 1);
+        assert!(!factory.is_sound());
+    }
+
+    #[test]
+    fn a_removed_machine_leaves_the_other_line_running() {
+        let mut factory = line(2);
+        let straight = |y: f32| Route((0..5).map(|x| Point(x as f32, y)).collect());
+        factory.place(MachineKind::Feeder, Point(0., -3.));
+        factory.place(MachineKind::Mill, Point(4., -3.));
+        factory.machines[2].stock.add(Item::Wood, 2);
+        factory.connect(2, 3, straight(-3.));
+        let removed = factory.remove(0).unwrap();
+        // The log on the belt went back into the feeder first.
+        assert_eq!(removed.stock.count(Item::Wood), 2);
+        assert_eq!((factory.machines.len(), factory.belts.len()), (3, 1));
+        assert!(factory.get(0).is_none() && factory.remove(0).is_none());
+        assert!(factory.is_sound());
+        for _ in 0..1000 {
+            factory.advance(STEP);
+        }
+        assert_eq!(factory.get(3).unwrap().ready.count(Item::Planks), 4);
+        // The id of the one that went is not given out again.
+        factory.place(MachineKind::Feeder, FEEDER);
+        assert_eq!(factory.machine_at(FEEDER), Some(4));
+        assert!(factory.is_sound());
+        factory.machines[0].id = 4;
+        assert!(!factory.is_sound());
+        factory.machines[0].id = 5;
         assert!(!factory.is_sound());
     }
 

@@ -75,6 +75,7 @@ pub fn restart(world: &mut World, game: Game) {
     world.insert_resource(Session(game, None));
     world.insert_resource(hud::ItemDrag::default());
     world.insert_resource(placement::Drag::default());
+    world.insert_resource(placement::Drawn::default());
     world.insert_resource(gamepad::Pad::default());
     world.insert_resource(gamepad::Stick::default());
     world.insert_resource(zoom::Zoom::default());
@@ -86,7 +87,6 @@ pub fn restart(world: &mut World, game: Game) {
     for outcome in [
         world.run_system_cached(setup),
         world.run_system_cached(hud::spawn),
-        world.run_system_cached(placement::restore),
     ] {
         outcome.expect("the game can be drawn again");
     }

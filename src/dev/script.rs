@@ -114,7 +114,7 @@ fn belongings(g: &Game) -> String {
         .map(|s| format!("{} {}", s.count, s.item.name()))
         .collect();
     let held = g.hotbar.held().map_or("nothing", Item::name);
-    let machines = g.factory.machines.iter().enumerate().map(|(i, m)| {
+    let machines = g.factory.machines.iter().map(|m| {
         let Point(x, y) = m.at;
         let mut text = format!("{} at {},{}", m.kind.spec().item.name(), x + 0., y + 0.);
         for stack in m.stock.stacks() {
@@ -127,7 +127,7 @@ fn belongings(g: &Game) -> String {
             };
             text += &format!(", {state}, ready {}", finished(m));
         }
-        if let Some(belt) = g.factory.belt_at(i) {
+        if let Some(belt) = g.factory.belt_at(m.id) {
             text += &format!(", belt {}, cargo {}", belt.route.len(), belt.cargo.len());
         }
         text + "; "
@@ -149,7 +149,7 @@ fn finished(machine: &Machine) -> u32 {
 // their stock counts together. None at all is empty.
 fn machine_holds(g: &Game, kind: MachineKind, words: &[&str]) -> Result<bool, String> {
     let all = || g.factory.machines.iter().filter(|m| m.kind == kind);
-    let belt = g.factory.find(kind).and_then(|i| g.factory.belt_at(i));
+    let belt = g.factory.find(kind).and_then(|id| g.factory.belt_at(id));
     Ok(match *words {
         ["at", "nowhere"] => all().next().is_none(),
         ["at", at] => {

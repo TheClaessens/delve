@@ -81,9 +81,8 @@ fn summarize(session: Res<Session>, clock: Res<Time<Virtual>>, mut summary: ResM
             .factory
             .machines
             .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let belt = g.factory.belt_at(i);
+            .map(|m| {
+                let belt = g.factory.belt_at(m.id);
                 let stacks = |stock: &Stock| {
                     let stacks = stock.stacks().iter();
                     stacks

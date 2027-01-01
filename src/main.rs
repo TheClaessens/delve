@@ -140,7 +140,8 @@ fn install(app: &mut App, game: Game) {
         .init_resource::<placement::Drag>()
         .add_message::<Happened>()
         .add_plugins((sound::plugin, gamepad::plugin, pause::plugin, zoom::plugin))
-        .add_systems(Startup, (setup, hud::spawn, placement::restore))
+        .init_resource::<placement::Drawn>()
+        .add_systems(Startup, (setup, hud::spawn))
         .add_systems(
             Update,
             (
@@ -149,6 +150,7 @@ fn install(app: &mut App, game: Game) {
                 hud::equip.run_if(pause::playing),
                 placement::pointer.run_if(pause::playing),
                 announce,
+                placement::redraw,
                 wield,
                 draw.run_if(pause::playing),
                 highlight.run_if(pause::playing),
@@ -393,7 +395,8 @@ fn highlight(
             }),
             Selector::Interact => g
                 .target()
-                .map(|i| pos(g.factory.machines[i].at) + Vec2::Y * 9.),
+                .and_then(|id| g.factory.get(id))
+                .map(|m| pos(m.at) + Vec2::Y * 9.),
         };
         let Some(p) = p else {
             *visible = Visibility::Hidden;
@@ -499,7 +502,10 @@ fn animate_belt(session: Res<Session>, mut strips: Query<(&ArrowStrip, &mut Spri
     let shift = |belt: &Belt| (belt.travel() * TILE).round() % (TILE / 2.) * 16. / TILE;
     let shifts: Vec<f32> = session.0.factory.belts.iter().map(shift).collect();
     for (strip, mut sprite) in &mut strips {
-        let offset = strip.direction * shifts[strip.belt];
+        let Some(shift) = shifts.get(strip.belt) else {
+            continue;
+        };
+        let offset = strip.direction * shift;
         let rect = Rect::from_corners(strip.source.min + offset, strip.source.max + offset);
         if sprite.rect != Some(rect) {
             sprite.rect = Some(rect);
@@ -512,8 +518,8 @@ fn move_cargo(
     mut cargo: Query<(&BeltCargo, &mut Transform, &mut Visibility)>,
 ) {
     for (cargo, mut t, mut visible) in &mut cargo {
-        let belt = &session.0.factory.belts[cargo.belt];
-        if let Some((at, angle)) = belt.visible_cargo_pose(cargo.index) {
+        let belt = session.0.factory.belts.get(cargo.belt);
+        if let Some((at, angle)) = belt.and_then(|b| b.visible_cargo_pose(cargo.index)) {
             t.rotation = Quat::from_rotation_z(angle);
             let mut center = pos(at);
             if angle.abs() != std::f32::consts::FRAC_PI_2 {
@@ -534,7 +540,8 @@ fn dress_cargo(
     mut cargo: Query<(&mut BeltCargo, &mut Sprite)>,
 ) {
     for (mut place, mut sprite) in &mut cargo {
-        let cargo = session.0.factory.belts[place.belt].cargo.get(place.index);
+        let belt = session.0.factory.belts.get(place.belt);
+        let cargo = belt.and_then(|b| b.cargo.get(place.index));
         if let Some(cargo) = cargo
             && place.shown != Some(cargo.item)
         {
@@ -764,6 +771,40 @@ mod tests {
             app.world().get::<Visibility>(axe),
             Some(&Visibility::Hidden)
         );
+    }
+
+    // Between two frames the panel, the flame and the hum of a working machine are all there.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_working_machine_can_vanish_while_it_is_drawn() {
+        use dev::stage::{FRAME, Stage};
+        let mut game = simulation::test_line();
+        game.factory.machines[0].stock.add(Item::Wood, 6);
+        game.factory.feed();
+        assert!(game.place(MachineKind::Stove, Point(0., -6.)));
+        let stove = &mut game.factory.machines[2];
+        stove.stock.add(Item::Wood, 1);
+        stove.stock.add(Item::Mushroom, 1);
+        stove.start();
+        let mut stage = Stage::new(game, false).unwrap();
+        let shown = |stage: &mut Stage| {
+            for _ in 0..200 {
+                stage.frame(FRAME, vec![]);
+            }
+            let world = stage.app().world_mut();
+            let panels = world.query::<&machines::Panel>().iter(world).count();
+            let mut cargo = world.query::<&BeltCargo>();
+            (panels, cargo.iter(world).count())
+        };
+        assert_eq!(shown(&mut stage), (3, BELT_LEN));
+        let factory = |stage: &mut Stage, id| {
+            let mut session = stage.app().world_mut().resource_mut::<Session>();
+            assert!(session.0.factory.remove(id).is_some());
+        };
+        // The feeder, whose belt goes with it, and the working stove.
+        factory(&mut stage, 0);
+        factory(&mut stage, 2);
+        assert_eq!(shown(&mut stage), (1, 0));
     }
 
     // The engine loses a change to a text while no text at all is in view.
