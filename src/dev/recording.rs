@@ -3,6 +3,8 @@
 use super::input::{Input, parse, write};
 use super::live::Live;
 use super::*;
+use bevy::input::gestures::PinchGesture;
+use bevy::input::keyboard::Key;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::fs::{self, File};
@@ -18,6 +20,7 @@ pub struct Recorder {
     cursor: Option<Vec2>,
     size: Vec2,
     focused: bool,
+    stick: Vec2,
 }
 
 pub fn install(app: &mut App, folder: &Path) {
@@ -27,6 +30,7 @@ pub fn install(app: &mut App, folder: &Path) {
         cursor: None,
         size: Vec2::ZERO,
         focused: true,
+        stick: Vec2::ZERO,
     })
     .add_systems(
         Update,
@@ -47,6 +51,7 @@ impl Recorder {
         self.cursor = None;
         self.size = Vec2::ZERO;
         self.focused = true;
+        self.stick = Vec2::ZERO;
         self.file = None;
         let file = fs::create_dir_all(&self.folder).and_then(|_| File::create(self.latest()));
         match file {
@@ -83,6 +88,9 @@ fn record(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     wheel: Res<AccumulatedMouseScroll>,
+    stick: Res<gamepad::Stick>,
+    characters: Res<ButtonInput<Key>>,
+    mut pinches: MessageReader<PinchGesture>,
     windows: Query<&Window>,
 ) {
     let Ok(window) = windows.single() else { return };
@@ -98,6 +106,10 @@ fn record(
     if recorder.cursor != window.cursor_position() {
         recorder.cursor = window.cursor_position();
         inputs.push(Input::Cursor(recorder.cursor));
+    }
+    if recorder.stick != stick.0 {
+        recorder.stick = stick.0;
+        inputs.push(Input::Stick(stick.0));
     }
     // A quick tap goes down and up in one frame. What is down at the end comes last.
     for down in [false, true] {
@@ -122,10 +134,23 @@ fn record(
                     .map(|&b| Input::Button(b, false)),
             );
         inputs.extend(buttons);
+        for (c, _) in zoom::CHARACTERS {
+            let key = zoom::character(c);
+            let pressed = characters.pressed(key.clone());
+            if characters.just_pressed(key.clone()) && pressed == down {
+                inputs.extend([Input::Typed(c, !down), Input::Typed(c, down)]);
+            } else if !down
+                && characters.just_released(key.clone())
+                && !characters.just_pressed(key)
+            {
+                inputs.push(Input::Typed(c, false));
+            }
+        }
     }
     if wheel.delta.y != 0. {
         inputs.push(Input::Wheel(wheel.unit, wheel.delta.y));
     }
+    inputs.extend(pinches.read().map(|p| Input::Pinch(p.0)));
     let mut line = format!("frame {}", time.delta().as_nanos());
     for input in inputs.into_iter().filter_map(write) {
         line.push(' ');
@@ -171,6 +196,8 @@ mod tests {
     use super::super::stage::Stage;
     use super::*;
     use crate::hotbar::SLOTS;
+    use pause::Control;
+    use sound::Volume;
 
     fn exact(g: &Game) -> String {
         let trees: f32 = g.trees.iter().map(|t| t.cooldown).sum();
@@ -193,7 +220,8 @@ mod tests {
         let tree = stage.screen(Point(1., -2.)).unwrap();
         let left = MouseButton::Left;
         let (w, a) = (KeyCode::KeyW, KeyCode::KeyA);
-        let slot = |i| Some(hud::slot_rect(Vec2::new(900., 600.), i).center());
+        // The first and the last slot in a window of 900 by 600.
+        let slots = [246., 654.].map(|x| Input::Cursor(Some(Vec2::new(x, 558.))));
         let script: Vec<(usize, Vec<Input>)> = vec![
             (3, vec![]),
             (1, vec![Input::Cursor(Some(tree))]),
@@ -205,9 +233,9 @@ mod tests {
             (1, vec![Input::Key(a, false), Input::Key(a, true)]),
             (9, vec![Input::Key(KeyCode::KeyO, true)]),
             (5, vec![Input::Size(Vec2::new(900., 600.))]),
-            (2, vec![Input::Cursor(slot(0))]),
+            (2, vec![slots[0]]),
             (2, vec![Input::Button(left, true)]),
-            (2, vec![Input::Cursor(slot(SLOTS - 1))]),
+            (2, vec![slots[1]]),
             (2, vec![Input::Button(left, false)]),
             (
                 2,
@@ -219,6 +247,16 @@ mod tests {
             (3, vec![Input::Focus(false), Input::Key(w, false)]),
             (3, vec![Input::Focus(true), Input::Cursor(None)]),
             (40, vec![Input::Key(a, false)]),
+            (3, vec![Input::Typed('-', true)]),
+            (9, vec![Input::Typed('-', false)]),
+            (1, vec![Input::Key(KeyCode::SuperLeft, true)]),
+            (
+                3,
+                vec![Input::Wheel(bevy::input::mouse::MouseScrollUnit::Line, -1.)],
+            ),
+            (1, vec![Input::Key(KeyCode::SuperLeft, false)]),
+            (1, vec![Input::Pinch(0.3), Input::Pinch(0.21)]),
+            (2, vec![Input::Pinch(0.07)]),
         ];
         let mut n = 0;
         for (frames, mut inputs) in script {
@@ -232,10 +270,127 @@ mod tests {
         assert!(script::describe(stage.game()).contains("1 wood"));
         stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
 
+        replays(&folder, &stage);
+    }
+
+    // Saves a report of the session so far, plays it back and compares where both ended.
+    fn replays(folder: &Path, stage: &Stage) -> Run {
         let recording = Scenario::read(&folder.join("report-1.txt")).unwrap();
         let mut run = Run::new(&recording, None).unwrap();
         run.play(&recording).unwrap();
         assert_eq!(exact(run.stage.game()), exact(stage.game()));
+        // The last pinch has not settled, so this also compares a size between levels.
+        assert_eq!(run.stage.zoom().to_bits(), stage.zoom().to_bits());
+        fs::remove_dir_all(folder).unwrap();
+        run
+    }
+
+    // Pauses twice, works the panel with the mouse and plays on after each pause.
+    #[test]
+    fn a_recording_with_pauses_plays_back_to_exactly_the_same_game() {
+        let folder = std::env::temp_dir().join(format!("delve-pause-{}", std::process::id()));
+        let setup = Scenario::load("production-line").unwrap();
+        let mut stage = Stage::new(setup.build().unwrap(), false).unwrap();
+        live::install(
+            stage.app(),
+            Some(Scenario::path("production-line")),
+            &folder,
+        );
+        let mut n = 0;
+        let mut frames = |stage: &mut Stage, count: usize, mut inputs: Vec<Input>| {
+            for _ in 0..count {
+                n += 1;
+                let time = Duration::from_nanos(7_000_003 + n * n * 1_234_577 % 30_000_000);
+                stage.frame(time, std::mem::take(&mut inputs));
+            }
+        };
+        let (escape, load, walk) = (KeyCode::Escape, KeyCode::KeyE, KeyCode::KeyD);
+        let left = MouseButton::Left;
+        let tap = vec![Input::Button(left, true), Input::Button(left, false)];
+
+        frames(&mut stage, 3, vec![]);
+        frames(&mut stage, 3, vec![Input::Key(load, true)]);
+        frames(&mut stage, 90, vec![Input::Key(load, false)]);
+        frames(&mut stage, 1, vec![Input::Key(escape, true)]);
+        frames(&mut stage, 20, vec![Input::Key(escape, false)]);
+        let from = stage.control(Control::Volume, 1.).unwrap();
+        let to = stage.control(Control::Volume, 0.3).unwrap();
+        frames(&mut stage, 2, vec![Input::Cursor(Some(from))]);
+        frames(&mut stage, 2, vec![Input::Button(left, true)]);
+        frames(&mut stage, 2, vec![Input::Cursor(Some(to))]);
+        frames(&mut stage, 2, vec![Input::Button(left, false)]);
+        let mute = stage.control(Control::Mute, 0.).unwrap();
+        frames(&mut stage, 2, vec![Input::Cursor(Some(mute))]);
+        frames(&mut stage, 2, tap.clone());
+        let play = stage.control(Control::Play, 0.).unwrap();
+        frames(&mut stage, 2, vec![Input::Cursor(Some(play))]);
+        frames(&mut stage, 2, tap);
+        frames(&mut stage, 20, vec![Input::Key(walk, true)]);
+        frames(&mut stage, 1, vec![Input::Key(escape, true)]);
+        // Still walking, which the menu does not let through.
+        frames(&mut stage, 20, vec![Input::Key(escape, false)]);
+        frames(&mut stage, 1, vec![Input::Key(escape, true)]);
+        frames(&mut stage, 20, vec![Input::Key(escape, false)]);
+        frames(&mut stage, 5, vec![Input::Key(walk, false)]);
+        stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
+
+        let sound = |stage: &Stage| {
+            let volume = stage.world().resource::<Volume>();
+            (volume.level, volume.muted)
+        };
+        assert_eq!(sound(&stage), (0.3, true));
+        let run = replays(&folder, &stage);
+        assert_eq!(sound(&run.stage), sound(&stage));
+    }
+
+    #[test]
+    fn a_game_played_with_a_pad_replays_exactly() {
+        let folder = std::env::temp_dir().join(format!("delve-pad-{}", std::process::id()));
+        let setup = Scenario::load("chop-in-the-woods").unwrap();
+        let mut stage = Stage::new(setup.build().unwrap(), false).unwrap();
+        live::install(
+            stage.app(),
+            Some(Scenario::path("chop-in-the-woods")),
+            &folder,
+        );
+        let pad = stage.app().world_mut().spawn(Gamepad::default()).id();
+        let (mut n, mut start) = (0, None);
+        // Walking slowly at changing angles, aiming, swinging and stepping through the bar.
+        let script = [
+            (40, Vec2::new(0.3, 0.55), Vec2::ZERO, None),
+            (20, Vec2::new(-0.71, 0.2), Vec2::new(0.4, -0.3), None),
+            (5, Vec2::ZERO, Vec2::ZERO, Some(GamepadButton::South)),
+            (25, Vec2::new(0.1, -0.9), Vec2::new(-0.9, 0.7), None),
+            (5, Vec2::ZERO, Vec2::ZERO, Some(GamepadButton::RightTrigger)),
+            (5, Vec2::ZERO, Vec2::ZERO, Some(GamepadButton::DPadLeft)),
+        ];
+        for (frames, walk, aim, button) in script {
+            let mut gamepad = stage.app().world_mut().get_mut::<Gamepad>(pad).unwrap();
+            gamepad.digital_mut().release_all();
+            if let Some(button) = button {
+                gamepad.digital_mut().press(button);
+            }
+            let analog = gamepad.analog_mut();
+            analog.set(GamepadAxis::LeftStickX, walk.x);
+            analog.set(GamepadAxis::LeftStickY, walk.y);
+            analog.set(GamepadAxis::RightStickX, aim.x);
+            analog.set(GamepadAxis::RightStickY, aim.y);
+            for _ in 0..frames {
+                n += 1;
+                let time = Duration::from_nanos(7_000_003 + n * n * 1_234_577 % 30_000_000);
+                stage.frame(time, vec![]);
+                start.get_or_insert(stage.game().player);
+            }
+        }
+        assert_ne!(Some(stage.game().player), start);
+        assert!(stage.cursor().is_some());
+        stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
+
+        let recording = Scenario::read(&folder.join("report-1.txt")).unwrap();
+        let mut run = Run::new(&recording, None).unwrap();
+        run.play(&recording).unwrap();
+        assert_eq!(exact(run.stage.game()), exact(stage.game()));
+        assert_eq!(run.stage.cursor(), stage.cursor());
         fs::remove_dir_all(folder).unwrap();
     }
 }

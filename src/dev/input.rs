@@ -2,7 +2,13 @@
 use super::scenario::{number, point};
 use super::*;
 use KeyCode::*;
+use bevy::camera::RenderTarget;
+use bevy::input::gestures::PinchGesture;
+use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::picking::pointer::{
+    Location, PointerAction, PointerButton, PointerId, PointerInput, PointerLocation,
+};
 use bevy::window::WindowResized;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,8 +18,13 @@ pub enum Input {
     // Logical pixels from the top left, or nothing when the cursor is outside the window.
     Cursor(Option<Vec2>),
     Wheel(MouseScrollUnit, f32),
+    // A character of the zoom keys, as the layout types it.
+    Typed(char, bool),
+    Pinch(f32),
     Size(Vec2),
     Focus(bool),
+    // What a gamepad adds to the walking keys.
+    Stick(Vec2),
 }
 
 // What happens in the coming frame.
@@ -76,10 +87,14 @@ const KEYS: &[(&str, KeyCode)] = &[
     ("Space", Space),
     ("Enter", Enter),
     ("Tab", Tab),
+    ("F11", F11),
     ("Shift", ShiftLeft),
     ("RightShift", ShiftRight),
     ("Control", ControlLeft),
     ("Alt", AltLeft),
+    ("RightControl", ControlRight),
+    ("Command", SuperLeft),
+    ("RightCommand", SuperRight),
 ];
 
 const BUTTONS: &[(&str, MouseButton)] = &[
@@ -111,9 +126,12 @@ pub fn write(input: Input) -> Option<String> {
         Input::Cursor(None) => "cursor:none".into(),
         Input::Wheel(MouseScrollUnit::Line, y) => format!("lines:{y}"),
         Input::Wheel(MouseScrollUnit::Pixel, y) => format!("pixels:{y}"),
+        Input::Typed(c, down) => format!("typed:{}{c}", sign(down)),
+        Input::Pinch(amount) => format!("pinch:{amount}"),
         Input::Size(size) => format!("size:{},{}", size.x, size.y),
         Input::Focus(true) => "focus".into(),
         Input::Focus(false) => "blur".into(),
+        Input::Stick(at) => format!("stick:{},{}", at.x, at.y),
     })
 }
 
@@ -125,7 +143,17 @@ pub fn parse(word: &str) -> Result<Input, String> {
             ("cursor", at) => Input::Cursor(Some(vector(at)?)),
             ("lines", y) => Input::Wheel(MouseScrollUnit::Line, number(y)?),
             ("pixels", y) => Input::Wheel(MouseScrollUnit::Pixel, number(y)?),
+            ("typed", typed) => {
+                let mut letters = typed.chars();
+                let down = letters.next() == Some('+');
+                match (letters.next(), letters.next()) {
+                    (Some(c), None) => Input::Typed(c, down),
+                    _ => return Err(format!("`{word}` is not a recorded input")),
+                }
+            }
+            ("pinch", amount) => Input::Pinch(number(amount)?),
             ("size", size) => Input::Size(vector(size)?),
+            ("stick", at) => Input::Stick(vector(at)?),
             _ => return Err(format!("`{word}` is not a recorded input")),
         });
     }
@@ -146,15 +174,55 @@ pub fn parse(word: &str) -> Result<Input, String> {
 pub fn apply(
     mut pending: ResMut<Pending>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut characters: ResMut<ButtonInput<Key>>,
+    mut pinches: MessageWriter<PinchGesture>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut wheel: ResMut<AccumulatedMouseScroll>,
+    mut stick: ResMut<gamepad::Stick>,
     mut windows: Query<(Entity, &mut Window)>,
-    mut resized: EventWriter<WindowResized>,
+    mut resized: MessageWriter<WindowResized>,
+    cameras: Query<&RenderTarget>,
+    pointers: Query<(&PointerId, &PointerLocation)>,
+    mut pointer: MessageWriter<PointerInput>,
 ) {
     let Ok((id, mut window)) = windows.single_mut() else {
         return;
     };
+    // The UI is clicked through picking, which keeps a pointer of its own. winit drives that one
+    // in a window. Here it is told directly, at whatever the camera draws to.
+    let target = cameras.single().ok().and_then(|t| t.normalize(Some(id)));
+    let mut last = pointers
+        .iter()
+        .find(|p| *p.0 == PointerId::Mouse)
+        .and_then(|p| p.1.location())
+        .map(|l| l.position);
+    let mut tell = |position, action| {
+        if let Some(target) = target.clone() {
+            let location = Location { target, position };
+            pointer.write(PointerInput::new(PointerId::Mouse, location, action));
+        }
+    };
     for input in pending.0.drain(..) {
+        if let Input::Button(button, down) = input
+            && let Some(position) = window.cursor_position().or(last)
+        {
+            let button = match button {
+                MouseButton::Right => PointerButton::Secondary,
+                MouseButton::Middle => PointerButton::Middle,
+                _ => PointerButton::Primary,
+            };
+            let action = if down {
+                PointerAction::Press(button)
+            } else {
+                PointerAction::Release(button)
+            };
+            tell(position, action);
+        }
+        if let Input::Cursor(Some(at)) = input {
+            let delta = at - last.unwrap_or(at);
+            tell(at, PointerAction::Move { delta });
+            last = Some(at);
+        }
         match input {
             Input::Key(key, true) => keys.press(key),
             Input::Key(key, false) => keys.release(key),
@@ -167,7 +235,13 @@ pub fn apply(
                     delta: Vec2::Y * y,
                 }
             }
+            Input::Typed(c, true) => characters.press(zoom::character(c)),
+            Input::Typed(c, false) => characters.release(zoom::character(c)),
+            Input::Pinch(amount) => {
+                pinches.write(PinchGesture(amount));
+            }
             Input::Focus(focused) => window.focused = focused,
+            Input::Stick(at) => stick.0 = at,
             Input::Size(size) => {
                 window.resolution.set(size.x, size.y);
                 resized.write(WindowResized {

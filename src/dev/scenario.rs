@@ -167,6 +167,8 @@ impl Scenario {
             apply(&mut game, &line.text)
                 .map_err(|problem| format!("{}.txt {}", self.name, line.fail(problem)))?;
         }
+        // What the setup did is not news to the player.
+        game.events.clear();
         if !game.clear(game.player) {
             return Err(format!(
                 "{}.txt: the player starts inside something solid",

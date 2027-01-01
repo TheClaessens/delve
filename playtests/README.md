@@ -21,20 +21,35 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 | `load 12` | Puts logs in the feeder |
 | `run 7.5` | Lets the factory run for some seconds before play starts |
 
+## Sound
+
+`M` mutes and unmutes the game, also without `./dev`. Runs without a window are silent and open no audio device.
+
+## Pause menu
+
+`Escape` pauses when it has no drag or held machine to cancel, also without `./dev`. The panel continues the game, sets the volume and toggles fullscreen, and `F11` does that too. A windowed game keeps these three settings between runs. Runs without a window always start with the defaults.
+
 ## Live controls
 
 `./dev` and `./dev play` add these keys to the game. `./run.command` does not have them. They work while the window has focus, and are the same keys on QWERTY and AZERTY.
 
 | Key | Effect |
 | --- | --- |
-| `P` | Pauses and continues. You can still place things and press `E` |
+| `P` | Pauses and continues. You can still place things and press `E`. `P` and `N` do nothing while the pause menu is open |
 | `N` | While paused, plays one frame of 1/60 s |
 | `I`, `O` | Slower and faster: 0.1x, 0.25x, 0.5x, 1x, 2x, 4x, 8x |
 | `Backspace` | Starts again and reads the scenario file again. A file with a mistake keeps the current game |
 | `B` | Saves a report in `captures/`: a picture and a recording since the last start |
 | `G` | Shows the tile grid, the player's centre and reach, and where that centre cannot go |
+| `F` | Shows the frame rate, a graph of frame times and the number of entities. Off at the start, and a restart keeps it. The rate holds still while paused |
 
 The window title shows the scenario, the speed, the pause and, with the overlay on, the tile under the cursor.
+
+While such a game runs, saving `assets/town.png` or `assets/factory.png` shows the new art at once. The ground is the exception: it is built into the game, so it needs a restart.
+
+## Reading a running game
+
+`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the seven hotbar slots, where the machines stand, the counters of the line and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
 
 ## Recordings
 
@@ -46,7 +61,7 @@ A recording is a scenario with one `frame` step for each frame, so it works ever
 - `./dev video captures/report-1.txt last 10` films the last ten seconds.
 - `./dev test captures/report-1.txt` plays it again and fails if the game panics.
 
-The same build replays a recording exactly. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.
+The same build replays a recording exactly. Time stands still in the pause menu, so a video of a recording skips it. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.
 
 ## Scripts
 
@@ -57,15 +72,19 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | Step | Effect |
 | --- | --- |
 | `walk 3,-1 3,1` | Holds the movement keys until the player arrives at each stop. It does not walk around obstacles |
-| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `7`, `Up Down Left Right`, `Escape` |
+| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `7`, `Up Down Left Right`, `Escape`, `F11`, and the zoom keys `-`, `=` and `+`, which type that character |
 | `point 5,-2`, `point slot:3` | Moves the cursor to a tile or a hotbar slot |
+| `click play`, `drag volume:1 volume:0.3` | Works the pause menu: `play`, `mute`, `fullscreen` and a volume from 0 to 1 |
 | `click`, `click 5,-2` | Clicks where the cursor is, or points first. `right-click` works only where the cursor is |
 | `drag -3,0 0,0 0,2 3,2` | Presses at the first spot and releases at the last |
 | `scroll 2` | Scrolls forward through the hotbar. A negative number scrolls back |
+| `scroll -1 Control` | The same with `Control` or `Command` held, which zooms. A negative number zooms in |
+| `pinch 0.5` | Pinches the trackpad over a few frames. A positive number zooms in |
 | `size 800,500` | Resizes the window |
 | `wait 2` | Lets time pass |
 | `until ready 4` | Waits up to two minutes for something to be true |
 | `expect wood 3` | Fails unless this is true |
+| `expect cursor grab` | Fails unless the mouse cursor is `default`, `grab`, `grabbing`, `crosshair` or `not-allowed` |
 | `snap running` | Saves a picture with this name |
 | `speed 10` | Speeds up the video from here, until `speed 1`. The game itself does not change |
 | `log` | Prints the state of the game |
@@ -77,5 +96,7 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 - `stored 4` and `ready 2`: the counters of the feeder and the mill
 - `belt 7` and `logs 3`: the length of the belt and the logs on it
 - `player 3,-1`
+- `zoom 3`: the screen pixels for each pixel of the art. Scripts have no Retina screen, so the levels are 1 to 5, and a game starts at 3
 - `mill at 3,2`, `feeder at nowhere`
 - `tree 5,2 standing`, `tree 5,2 felled`
+- `paused`, `running`, `volume 0.3`, `muted`, `unmuted`, `fullscreen`, `windowed`

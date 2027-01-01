@@ -1,4 +1,5 @@
-use crate::hotbar::{Hotbar, Item};
+use crate::hotbar::{Hotbar, Item, MOST};
+use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
 pub const EDGE: i32 = 26;
 #[cfg(test)]
@@ -7,7 +8,8 @@ pub const FEEDER: Point = Point(-3., 0.);
 pub const MACHINE: Point = Point(3., 2.);
 
 // Both endpoints are machines. An empty route leaves the feeder disconnected.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Default)]
 pub struct Route(pub Vec<Point>);
 
 impl Route {
@@ -67,7 +69,8 @@ pub const IMPACT: f32 = SWING / 2.;
 // Tree art is one tile wide and two tall, raised this far above its tile's centre.
 pub const TREE_RISE: f32 = 23. / 48.;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[reflect(Default)]
 pub struct Point(pub f32, pub f32);
 
 impl Point {
@@ -79,8 +82,18 @@ impl Point {
     fn distance(self, other: Self) -> f32 {
         (self.0 - other.0).hypot(self.1 - other.1)
     }
+
+    fn on_map(self) -> bool {
+        self.0.abs() <= EDGE as f32 && self.1.abs() <= EDGE as f32
+    }
+
+    fn is_finite(self) -> bool {
+        self.0.is_finite() && self.1.is_finite()
+    }
 }
 
+#[derive(Default, Reflect)]
+#[reflect(Default)]
 pub struct Tree {
     pub at: Point,
     pub cooldown: f32,
@@ -92,6 +105,8 @@ impl Tree {
     }
 }
 
+#[derive(Default, Reflect)]
+#[reflect(Default)]
 pub struct Swing {
     pub elapsed: f32,
     // World position in tile units, fixed when the swing starts.
@@ -102,7 +117,8 @@ pub struct Swing {
     pub from: Point,
 }
 
-#[derive(Default)]
+#[derive(Default, Reflect)]
+#[reflect(Default)]
 pub struct Line {
     pub route: Route,
     pub stored: u32,
@@ -110,7 +126,8 @@ pub struct Line {
     pub logs: std::collections::VecDeque<usize>,
     pub ready: u32,
     pub elapsed: f32,
-    running: bool,
+    // Whether the mill is working on a log.
+    pub running: bool,
     remainder: f32,
     phase_ticks: usize,
 }
@@ -193,7 +210,25 @@ pub enum Target {
     Mill,
 }
 
-#[derive(Default)]
+// Something that happened, for sound and animation to react to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    // The axe bites into the tree on this tile.
+    Chopped(Point),
+    Missed(Point),
+    PickedUp(Point),
+    Placed(Point),
+    // A belt was connected to the mill here.
+    Connected(Point),
+    Loaded(Point),
+    Collected(Point),
+    Equipped,
+}
+
+// The save holds all of this. Every struct in it has `reflect(Default)`, so that a field
+// added later gets its default when an older save is read.
+#[derive(Default, Reflect)]
+#[reflect(Default)]
 pub struct Game {
     pub machines: [Option<Point>; 2],
     pub player: Point,
@@ -202,6 +237,9 @@ pub struct Game {
     pub hotbar: Hotbar,
     pub swing: Option<Swing>,
     pub line: Line,
+    // What happened since somebody last took this list.
+    #[reflect(ignore)]
+    pub events: Vec<Event>,
 }
 
 pub fn noise(x: i32, y: i32) -> u32 {
@@ -233,6 +271,39 @@ impl Game {
         game
     }
 
+    // A save may be old or edited by hand. This refuses what would make the game panic or
+    // hang later, and machines or belts that no player could have placed.
+    pub fn is_sound(&self) -> bool {
+        let tile = |p: &Point| p.on_map() && p.0.fract() == 0. && p.1.fract() == 0.;
+        let time = |t: f32| t >= 0. && t.is_finite();
+        let line = &self.line;
+        let route = &line.route.0;
+        let ends = route.first().zip(route.last()).map(|(&a, &b)| [a, b]);
+        let end = line.route.len() * TICKS_PER_TILE;
+        self.player.on_map()
+            && self.machines.iter().flatten().all(tile)
+            && self.endpoints().is_none_or(|[a, b]| a.distance(b) >= 2.)
+            && (route.is_empty() || ends == self.endpoints())
+            && route.windows(2).all(|p| p[0].distance(p[1]) == 1.)
+            && (0..route.len()).all(|i| tile(&route[i]) && !route[..i].contains(&route[i]))
+            && line.logs.iter().all(|&x| end > 0 && x <= end)
+            && line.stored <= MOST
+            && line.ready <= MOST
+            && time(line.elapsed)
+            // `advance` would take very long to work off a large remainder.
+            && (0. ..1.).contains(&line.remainder)
+            && line.phase_ticks < TICKS_PER_TILE
+            && self.trees.iter().all(|t| t.at.on_map() && time(t.cooldown))
+            && self.drops.iter().all(|(_, at)| at.on_map())
+            && self.swing.as_ref().is_none_or(|s| {
+                time(s.elapsed)
+                    && s.aim.is_finite()
+                    && s.from.is_finite()
+                    && s.target.is_none_or(|i| i < self.trees.len())
+            })
+            && self.hotbar.is_sound()
+    }
+
     pub fn endpoints(&self) -> Option<[Point; 2]> {
         Some([self.machines[0]?, self.machines[1]?])
     }
@@ -249,6 +320,7 @@ impl Game {
         }
         self.machines[slot] = Some(p);
         self.replace_route(Route::default());
+        self.events.push(Event::Placed(p));
         true
     }
 
@@ -292,6 +364,9 @@ impl Game {
         {
             return false;
         }
+        if route != self.line.route {
+            self.events.push(Event::Connected(mill));
+        }
         self.replace_route(route);
         true
     }
@@ -332,6 +407,19 @@ impl Game {
             .filter(|&i| self.player.distance(self.trees[i].at) <= REACH)
     }
 
+    pub fn equip(&mut self, slot: usize) {
+        if self.hotbar.equipped != Some(slot) {
+            self.hotbar.equip(slot);
+            self.events.push(Event::Equipped);
+        }
+    }
+
+    // Equips the next slot, or the previous one.
+    pub fn scroll(&mut self, forward: bool) {
+        self.hotbar.step(forward);
+        self.events.push(Event::Equipped);
+    }
+
     pub fn swing_at(&mut self, aim: Point) {
         if self.swing.is_none() && self.hotbar.held() == Some(Item::Axe) {
             self.swing = Some(Swing {
@@ -352,12 +440,14 @@ impl Game {
         }
         let before = swing.elapsed;
         swing.elapsed += dt;
-        if before < IMPACT
-            && swing.elapsed >= IMPACT
-            && let Some(i) = swing.target
-        {
-            self.trees[i].cooldown = REGROW;
-            self.hotbar.add(Item::Wood, 1);
+        if before < IMPACT && swing.elapsed >= IMPACT {
+            if let Some(i) = swing.target {
+                self.trees[i].cooldown = REGROW;
+                self.hotbar.add(Item::Wood, 1);
+                self.events.push(Event::Chopped(self.trees[i].at));
+            } else {
+                self.events.push(Event::Missed(swing.aim));
+            }
         }
         if swing.elapsed < SWING {
             self.swing = Some(swing);
@@ -365,16 +455,24 @@ impl Game {
     }
 
     pub fn interact(&mut self) {
-        match self.target() {
-            Some(Target::Feeder) => {
-                self.line.stored += self.hotbar.take(Item::Wood);
+        let Some(target) = self.target() else { return };
+        let at = self.machines[target as usize].unwrap();
+        match target {
+            Target::Feeder => {
+                let wood = self.hotbar.take(Item::Wood);
+                self.line.stored += wood;
                 self.line.feed();
+                if wood > 0 {
+                    self.events.push(Event::Loaded(at));
+                }
             }
-            Some(Target::Mill) => {
-                self.hotbar
-                    .add(Item::Planks, std::mem::take(&mut self.line.ready));
+            Target::Mill => {
+                let planks = std::mem::take(&mut self.line.ready);
+                self.hotbar.add(Item::Planks, planks);
+                if planks > 0 {
+                    self.events.push(Event::Collected(at));
+                }
             }
-            None => {}
         }
     }
 
@@ -407,6 +505,7 @@ impl Game {
             let reached = self.player.distance(at) <= PICKUP;
             if reached {
                 self.hotbar.add(item, 1);
+                self.events.push(Event::PickedUp(at));
             }
             !reached
         });
@@ -418,6 +517,8 @@ impl Game {
         if length == 0. {
             return;
         }
+        // A shorter input walks slower, and a longer one is no faster.
+        let length = length.max(1.);
         // Substeps keep collisions solid on slow frames. Resolve axes separately to slide.
         let steps = (SPEED * dt / 0.15).ceil().max(1.);
         let scale = SPEED * dt / (steps * length);
@@ -482,6 +583,52 @@ mod tests {
             ),
             (0, 2, 1)
         );
+    }
+
+    #[test]
+    fn every_action_is_reported_once_and_idle_ones_are_not() {
+        use Event::*;
+        let mut g = Game::new();
+        let happened = |g: &mut Game| std::mem::take(&mut g.events);
+        g.update(0.5, Point(1., 0.));
+        assert_eq!(happened(&mut g), [PickedUp(Point(2., -2.))]);
+        g.equip(2);
+        g.equip(2);
+        assert_eq!(happened(&mut g), [Equipped]);
+        g.scroll(true);
+        g.scroll(false);
+        assert_eq!(happened(&mut g), [Equipped, Equipped]);
+
+        // A swing at the air, and one at a tree, reported when the axe arrives.
+        g.player = Point(4., -2.);
+        g.swing_at(Point(4., -1.));
+        g.update(IMPACT * 0.9, Point::default());
+        assert_eq!(happened(&mut g), []);
+        g.update(SWING, Point::default());
+        assert_eq!(happened(&mut g), [Missed(Point(4., -1.))]);
+        g.swing_at(Point(5., -2.));
+        g.update(SWING, Point::default());
+        assert_eq!(happened(&mut g), [Chopped(Point(5., -2.))]);
+
+        assert!(g.place(0, FEEDER));
+        assert!(g.place(1, MACHINE));
+        assert!(!g.place(1, FEEDER));
+        assert_eq!(happened(&mut g), [Placed(FEEDER), Placed(MACHINE)]);
+        assert!(g.connect(test_line().route));
+        assert!(g.connect(test_line().route));
+        assert_eq!(happened(&mut g), [Connected(MACHINE)]);
+
+        g.player = Point(FEEDER.0, FEEDER.1 - 1.);
+        g.interact();
+        g.interact();
+        assert_eq!(happened(&mut g), [Loaded(FEEDER)]);
+        g.player = Point(MACHINE.0, MACHINE.1 - 1.);
+        g.interact();
+        assert_eq!(happened(&mut g), []);
+        g.update(10., Point::default());
+        g.interact();
+        g.interact();
+        assert_eq!(happened(&mut g), [Collected(MACHINE)]);
     }
 
     #[test]
@@ -841,6 +988,19 @@ mod tests {
         g.player = Point(0., 2.);
         g.update(10., Point(-1., 0.));
         assert_eq!(g.player.0, -(EDGE as f32));
+    }
+
+    #[test]
+    fn a_short_input_walks_slower_and_a_long_one_is_no_faster() {
+        let walked = |input| {
+            let mut g = Game::default();
+            g.update(0.1, input);
+            g.player.distance(Point::default())
+        };
+        let full = walked(Point(1., 0.));
+        assert!((walked(Point(0.5, 0.)) - full / 2.).abs() < 0.001);
+        assert!((walked(Point(0.3, 0.4)) - full / 2.).abs() < 0.001);
+        assert!((walked(Point(3., 4.)) - full).abs() < 0.001);
     }
 
     #[test]

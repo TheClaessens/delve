@@ -2,6 +2,8 @@
 use super::recording::{self, Recorder};
 use super::stage::FRAME;
 use super::*;
+use bevy::input::keyboard::Key;
+use pause::GameState;
 use simulation::{REACH, SOLID_GAP, TREE_GAP};
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,7 @@ Keys while you play:
   I, O       slower, faster
   Backspace  start again, with changes to the scenario file
   G          show positions and collisions
+  F          show frame rate, frame times and the number of entities
   B          save a report: a picture and a recording since the last start";
 
 const SPEEDS: [f64; 7] = [0.1, 0.25, 0.5, 1., 2., 4., 8.];
@@ -49,7 +52,14 @@ fn record_from(world: &mut World, scenario: Option<&Path>) {
 
 // Replaces the game in the same window. Call it between frames or before the game's systems.
 pub fn restart(world: &mut World, game: Game) {
-    let mut placed = world.query_filtered::<Entity, With<Transform>>();
+    // Leaves the pause menu, which also takes its panel away.
+    world
+        .resource_mut::<NextState<GameState>>()
+        .set_if_different(GameState::Playing);
+    world.run_schedule(StateTransition);
+    // The bar has no transform, and neither do sounds that play from nowhere.
+    type Placed = Or<(With<Transform>, With<hud::Bar>, With<AudioPlayer>)>;
+    let mut placed = world.query_filtered::<Entity, Placed>();
     let placed: Vec<Entity> = placed.iter(world).collect();
     for entity in placed {
         // A child is already gone with its parent.
@@ -57,9 +67,13 @@ pub fn restart(world: &mut World, game: Game) {
             entity.despawn();
         }
     }
-    world.insert_resource(Session(game));
+    world.insert_resource(Session(game, None));
     world.insert_resource(hud::ItemDrag::default());
     world.insert_resource(placement::Drag::default());
+    world.insert_resource(gamepad::Pad::default());
+    world.insert_resource(gamepad::Stick::default());
+    world.insert_resource(zoom::Zoom::default());
+    world.resource_mut::<ButtonInput<Key>>().reset_all();
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     world.resource_mut::<Time<Virtual>>().unpause();
@@ -82,10 +96,20 @@ pub fn controls(world: &mut World) {
     let keys = world.resource::<ButtonInput<KeyCode>>();
     let [pause, step, slower, faster, again, show] =
         [KeyP, KeyN, KeyI, KeyO, Backspace, KeyG].map(|key| keys.just_pressed(key));
+    // The overlay is a resource of the engine, so a restart keeps it.
+    #[cfg(feature = "dev")]
+    if world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyF)
+        && let Some(mut config) = world.get_resource_mut()
+    {
+        super::performance::toggle(&mut config);
+    }
     if show {
         let mut live = world.resource_mut::<Live>();
         live.overlay = !live.overlay;
     }
+    // The menu holds the clock itself.
+    let menu = *world.resource::<State<GameState>>().get() == GameState::Paused;
+    let (pause, step) = (pause && !menu, step && !menu);
     let mut clock = world.resource_mut::<Time<Virtual>>();
     let speed = clock.relative_speed_f64();
     if slower && let Some(&next) = SPEEDS.iter().rev().find(|&&s| s < speed) {
@@ -132,6 +156,7 @@ fn overlay(
     live: Res<Live>,
     session: Res<Session>,
     windows: Query<&Window>,
+    zoom: Res<zoom::Zoom>,
     camera: Query<&Transform, With<Camera2d>>,
 ) {
     if !live.overlay {
@@ -144,7 +169,7 @@ fn overlay(
 
     // Only the grid lines in view, and none outside the map.
     let center = camera.translation.truncate();
-    let half = window.size() / 2.;
+    let half = window.size() / 2. * zoom.scale();
     let edge = Vec2::splat((EDGE as f32 + 0.5) * TILE);
     let low = (center - half).max(-edge);
     let high = (center + half).min(edge);
@@ -212,6 +237,7 @@ mod tests {
     use super::super::input::Input;
     use super::super::stage::Stage;
     use super::*;
+    use pause::Control;
     use simulation::FEEDER;
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -239,7 +265,10 @@ mod tests {
 
     fn sprites(stage: &mut Stage) -> usize {
         let world = stage.app().world_mut();
-        world.query::<&Sprite>().iter(world).count()
+        world
+            .query_filtered::<(), Or<(With<Sprite>, With<Node>)>>()
+            .iter(world)
+            .count()
     }
 
     fn clock(stage: &mut Stage) -> &Time<Virtual> {
@@ -327,6 +356,67 @@ mod tests {
         tap(&mut stage, KeyCode::Backspace);
         stage.frame(FRAME, vec![Input::Button(MouseButton::Left, false)]);
         assert_eq!(sprites(&mut stage), before);
+    }
+
+    #[test]
+    fn a_run_without_a_window_is_silent_and_a_restart_removes_its_sounds() {
+        let mut stage = stage(None);
+        let sounds = |stage: &mut Stage| {
+            let world = stage.app().world_mut();
+            let mut query = world.query::<(&AudioPlayer, Has<AudioSink>)>();
+            let playing = query.iter(world).map(|(_, playing)| playing);
+            playing.collect::<Vec<bool>>()
+        };
+        tap(&mut stage, KeyCode::Digit1);
+        // Asked for, but never played.
+        assert_eq!(sounds(&mut stage), [false]);
+        tap(&mut stage, KeyCode::Backspace);
+        assert!(sounds(&mut stage).is_empty());
+    }
+
+    #[test]
+    fn the_menu_holds_the_game_and_a_restart_leaves_it() {
+        let mut stage = stage(Some(Scenario::path("production-line")));
+        let paused = |stage: &Stage| {
+            *stage.world().resource::<State<GameState>>().get() == GameState::Paused
+        };
+        let line = |stage: &Stage| {
+            let line = &stage.game().line;
+            (line.logs.clone(), line.elapsed, line.stored)
+        };
+        stage
+            .app()
+            .world_mut()
+            .resource_mut::<Session>()
+            .0
+            .line
+            .stored = 5;
+        for _ in 0..60 {
+            stage.frame(FRAME, vec![]);
+        }
+
+        // It keeps a development pause, and `P` and `N` do nothing under it.
+        tap(&mut stage, KeyCode::KeyP);
+        tap(&mut stage, KeyCode::Escape);
+        assert!(paused(&stage));
+        let before = line(&stage);
+        tap(&mut stage, KeyCode::KeyN);
+        tap(&mut stage, KeyCode::KeyP);
+        for _ in 0..60 {
+            stage.frame(FRAME, vec![]);
+        }
+        assert_eq!(line(&stage), before);
+        tap(&mut stage, KeyCode::Escape);
+        assert!(!paused(&stage));
+        assert!(clock(&mut stage).is_paused());
+        tap(&mut stage, KeyCode::KeyP);
+
+        tap(&mut stage, KeyCode::Escape);
+        assert!(stage.control(Control::Play, 0.).is_ok());
+        tap(&mut stage, KeyCode::Backspace);
+        assert!(!paused(&stage));
+        assert!(!clock(&mut stage).is_paused());
+        assert!(stage.control(Control::Play, 0.).is_err());
     }
 
     #[test]

@@ -5,6 +5,8 @@ use super::scenario::{Line, item, number, point};
 use super::stage::{FRAME, Stage};
 use super::*;
 use bevy::input::mouse::MouseScrollUnit;
+use pause::{Control, GameState, ScreenSettings};
+use sound::Volume;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -34,6 +36,8 @@ pub struct Run {
 enum Spot {
     Tile(Point),
     Slot(usize),
+    // A control of the pause panel, and a value on its slider.
+    Panel(Control, f32),
 }
 
 fn spot(text: &str) -> Result<Spot, String> {
@@ -42,7 +46,23 @@ fn spot(text: &str) -> Result<Spot, String> {
             n @ 1..=hotbar::SLOTS => Ok(Spot::Slot(n - 1)),
             _ => Err(format!("the hotbar has no slot {slot}")),
         },
-        None => point(text).map(Spot::Tile),
+        None => Ok(match text {
+            "play" => Spot::Panel(Control::Play, 0.),
+            "mute" => Spot::Panel(Control::Mute, 0.),
+            "fullscreen" => Spot::Panel(Control::Fullscreen, 0.),
+            _ => match text.strip_prefix("volume:") {
+                Some(level) => Spot::Panel(Control::Volume, number(level)?),
+                None => Spot::Tile(point(text)?),
+            },
+        }),
+    }
+}
+
+// A key by name, or a zoom key by the character it types.
+fn press(name: &str, down: bool) -> Result<Input, String> {
+    match zoom::CHARACTERS.iter().find(|c| name == c.0.to_string()) {
+        Some(&(c, _)) => Ok(Input::Typed(c, down)),
+        None => Ok(Input::Key(key(name)?, down)),
     }
 }
 
@@ -92,15 +112,26 @@ pub fn describe(g: &Game) -> String {
     )
 }
 
-fn holds(g: &Game, words: &[&str]) -> Result<bool, String> {
+fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
+    let g = &world.resource::<Session>().0;
+    let paused = *world.resource::<State<GameState>>().get() == GameState::Paused;
+    let volume = world.resource::<Volume>();
+    let full = world.resource::<ScreenSettings>().fullscreen;
     let machine = |name: &str| g.machines[(name == "mill") as usize];
     Ok(match *words {
+        ["paused"] => paused,
+        ["running"] => !paused,
+        ["volume", level] => (volume.level - number::<f32>(level)?).abs() < 0.02,
+        ["muted"] => volume.muted,
+        ["unmuted"] => !volume.muted,
+        ["fullscreen"] => full,
+        ["windowed"] => !full,
         ["holding", "nothing"] => g.hotbar.held().is_none(),
         ["holding", what] => g.hotbar.held() == Some(item(what)?),
-        ["stored", n] => g.line.stored == number(n)?,
-        ["ready", n] => g.line.ready == number(n)?,
-        ["belt", n] => g.line.route.len() == number(n)?,
-        ["logs", n] => g.line.logs.len() == number(n)?,
+        ["stored", n] => g.line.stored == number::<u32>(n)?,
+        ["ready", n] => g.line.ready == number::<u32>(n)?,
+        ["belt", n] => g.line.route.len() == number::<usize>(n)?,
+        ["logs", n] => g.line.logs.len() == number::<usize>(n)?,
         ["player", at] => {
             let at = point(at)?;
             (at.0 - g.player.0).abs() < 0.1 && (at.1 - g.player.1).abs() < 0.1
@@ -117,7 +148,7 @@ fn holds(g: &Game, words: &[&str]) -> Result<bool, String> {
             let what = item(what)?;
             let stacks = g.hotbar.slots.iter().flatten();
             let count: u32 = stacks.filter(|s| s.item == what).map(|s| s.count).sum();
-            count == number(n)?
+            count == number::<u32>(n)?
         }
         _ => return Err("this is not something a script can check".into()),
     })
@@ -212,7 +243,8 @@ impl Run {
     fn aim(&mut self, spot: Spot) -> Result<Vec2, String> {
         match spot {
             Spot::Tile(at) => self.stage.screen(at),
-            Spot::Slot(i) => Ok(hud::slot_rect(self.stage.size(), i).center()),
+            Spot::Slot(i) => Ok(self.stage.slot(i)),
+            Spot::Panel(control, along) => self.stage.control(control, along),
         }
     }
 
@@ -274,6 +306,21 @@ impl Run {
         }
     }
 
+    fn holds(&self, words: &[&str]) -> Result<bool, String> {
+        match *words {
+            ["zoom", size] => Ok((self.stage.zoom() - number::<f32>(size)?).abs() < 0.001),
+            _ => holds(self.stage.world(), words),
+        }
+    }
+
+    // Down, which is toward the next slot, for a positive number.
+    fn scroll(&mut self, slots: i32) {
+        for _ in 0..slots.abs() {
+            let y = -slots.signum() as f32;
+            self.frame(vec![Input::Wheel(MouseScrollUnit::Line, y)]);
+        }
+    }
+
     pub fn snap(&mut self, name: &str) -> Outcome {
         let Some(folder) = &self.folder else {
             return Ok(());
@@ -295,14 +342,14 @@ impl Run {
                 self.wait(seconds.clamp(0., 600.));
             }
             ["press", name] => {
-                self.frame(vec![Input::Key(key(name)?, true)]);
-                self.frame(vec![Input::Key(key(name)?, false)]);
+                self.frame(vec![press(name, true)?]);
+                self.frame(vec![press(name, false)?]);
             }
             ["press", name, seconds] => {
                 let seconds: f32 = number(seconds)?;
-                self.frame(vec![Input::Key(key(name)?, true)]);
+                self.frame(vec![press(name, true)?]);
                 self.wait(seconds.clamp(0., 600.));
-                self.frame(vec![Input::Key(key(name)?, false)]);
+                self.frame(vec![press(name, false)?]);
             }
             ["walk", ref stops @ ..] => {
                 for stop in stops {
@@ -314,11 +361,19 @@ impl Run {
             ["click", at] => self.click(MouseButton::Left, &[at])?,
             ["right-click"] => self.click(MouseButton::Right, &[])?,
             ["drag", _, _, ..] => self.click(MouseButton::Left, &words[1..])?,
-            ["scroll", slots] => {
-                let slots: i32 = number(slots)?;
-                for _ in 0..slots.abs() {
-                    let y = -slots.signum() as f32;
-                    self.frame(vec![Input::Wheel(MouseScrollUnit::Line, y)]);
+            ["scroll", slots] => self.scroll(number(slots)?),
+            ["scroll", slots, held @ ("Control" | "Command")] => {
+                let slots = number(slots)?;
+                self.frame(vec![press(held, true)?]);
+                self.scroll(slots);
+                self.frame(vec![press(held, false)?]);
+            }
+            ["pinch", amount] => {
+                // Spread over a few frames, as fingers would.
+                const FRAMES: u8 = 12;
+                let amount: f32 = number(amount)?;
+                for _ in 0..FRAMES {
+                    self.frame(vec![Input::Pinch(amount / f32::from(FRAMES))]);
                 }
             }
             ["size", size] => {
@@ -329,14 +384,20 @@ impl Run {
                 self.frame(vec![Input::Size(Vec2::new(x, y))]);
                 self.frame(vec![]);
             }
+            ["expect", "cursor", shape] => {
+                let shown = format!("{:?}", self.stage.cursor_icon());
+                if !shown.eq_ignore_ascii_case(&shape.replace('-', "")) {
+                    return Err(format!("the cursor is {shown}"));
+                }
+            }
             ["expect", ref state @ ..] => {
-                if !holds(self.stage.game(), state)? {
+                if !self.holds(state)? {
                     return Err("this is not the case".into());
                 }
             }
             ["until", ref state @ ..] => {
                 let mut frames = 0;
-                while !holds(self.stage.game(), state)? {
+                while !self.holds(state)? {
                     if frames == PATIENCE {
                         return Err("this did not happen within two minutes".into());
                     }
@@ -388,6 +449,39 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    #[derive(Resource, Default)]
+    struct Heard(Vec<Event>);
+
+    #[test]
+    fn a_session_reports_what_happened_in_order() {
+        use Event::*;
+        let scenario = Scenario::load("first-session").unwrap();
+        let mut run = Run::new(&scenario, None).unwrap();
+        run.stage.app().init_resource::<Heard>().add_systems(
+            Last,
+            |mut happened: MessageReader<Happened>, mut heard: ResMut<Heard>| {
+                heard.0.extend(happened.read().map(|h| h.0));
+            },
+        );
+        run.play(&scenario).unwrap();
+        let (feeder, mill) = (Point(-3., 0.), Point(3., 2.));
+        assert_eq!(
+            run.stage.app().world().resource::<Heard>().0,
+            [
+                PickedUp(Point(2., -2.)),
+                Equipped,
+                Chopped(Point(5., -2.)),
+                Equipped,
+                Placed(feeder),
+                Equipped,
+                Placed(mill),
+                Connected(mill),
+                Loaded(feeder),
+                Collected(mill),
+            ]
+        );
+    }
+
     #[test]
     fn failures_name_the_step_and_the_state() {
         for (script, expected) in [
@@ -402,6 +496,51 @@ mod tests {
             assert!(error.contains(expected), "{error}");
             assert!(error.contains("hotbar 1 feeder, 1 mill"), "{error}");
         }
+    }
+
+    // `frame` steps give the keys a layout would: one frame, each key and what it types.
+    #[test]
+    fn zoom_keys_follow_the_typed_character() {
+        run(
+            // A French `-` is on the 6 key. It zooms and leaves the hotbar alone, and with
+            // the game paused it does so at once.
+            "---\npress 2\nframe 0 +6 typed:+-\nframe 0 -6 typed:--\nexpect zoom 2\n\
+             expect holding mill\n\
+             frame 16666667 +Shift typed:++\nframe 16666667 -Shift\nframe 16666667 typed:-=\n\
+             press +\nwait 0.5\nexpect zoom 4",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn escape_cancels_a_drag_before_it_pauses() {
+        let setup = "clear -4,-2 4,3\nplayer -3,-1\nfeeder -3,0\nmill 3,2";
+        let mut run = Run::new(&Scenario::parse("test", setup), None).unwrap();
+        let button = |run: &mut Run, down| run.frame(vec![Input::Button(MouseButton::Left, down)]);
+        // A belt drag, then an item drag. Each first Escape only ends the drag.
+        for (from, to) in [("-3,0", "0,0"), ("slot:1", "slot:5")] {
+            run.step(&format!("point {from}")).unwrap();
+            button(&mut run, true);
+            run.step(&format!("point {to}")).unwrap();
+            run.step("press Escape").unwrap();
+            run.step("expect running").unwrap();
+            button(&mut run, false);
+            run.step("press Escape").unwrap();
+            run.step("expect paused").unwrap();
+            run.step("press Escape").unwrap();
+            run.step("expect running").unwrap();
+        }
+        run.step("expect belt 0").unwrap();
+        assert!(run.stage.game().hotbar.slots[4].is_none());
+
+        // Losing the window does not pause, and neither does Escape without it.
+        run.frame(vec![Input::Focus(false)]);
+        run.step("press Escape").unwrap();
+        run.step("expect running").unwrap();
+        run.frame(vec![Input::Focus(true)]);
+        run.step("press Escape").unwrap();
+        run.frame(vec![Input::Focus(false)]);
+        run.step("expect paused").unwrap();
     }
 
     #[test]

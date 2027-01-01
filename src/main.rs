@@ -1,13 +1,25 @@
+mod cursor;
 #[cfg(debug_assertions)]
 mod dev;
+mod gamepad;
+mod ground;
 mod hotbar;
 mod hud;
+mod pause;
 mod placement;
+mod save;
 mod simulation;
+mod sound;
+mod trees;
+mod wind;
+mod zoom;
+use bevy::app::PluginGroupBuilder;
+use bevy::input_focus::pointer_focus::PointerFocusPlugin;
+use bevy::settings::SettingsPlugin;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
-use simulation::{CYCLE, EDGE, Game, IMPACT, Point, Route, SWING, TREE_RISE, Target, noise};
+use simulation::{CYCLE, EDGE, Event, Game, IMPACT, Point, Route, SWING, TREE_RISE, Target};
 
 const TILE: f32 = 48.;
 // The lower rail shifts the horizontal tread two source pixels above center.
@@ -18,16 +30,19 @@ const BELT_LOG_SIZE: f32 = TILE * 8. / 12.;
 const MACHINE_SIZE: f32 = 2. * TILE - BELT_LOG_SIZE;
 const AXE_SIZE: f32 = 42.;
 
+// The second field is there only in the game a player keeps.
 #[derive(Resource)]
-struct Session(Game);
+struct Session(Game, Option<save::SaveFile>);
+
+// One message for everything that happened in the rules, read by whatever reacts to it.
+#[derive(Message)]
+struct Happened(Event);
 
 #[derive(Component)]
 struct Worker;
 #[derive(Component)]
 struct HeldAxe;
 type AxeOnly = (With<HeldAxe>, Without<Worker>);
-#[derive(Component)]
-struct TreeSprite(usize);
 #[derive(Component)]
 struct GroundItem(Point);
 #[derive(Component, Clone, Copy)]
@@ -37,12 +52,7 @@ enum Selector {
 }
 #[derive(Component)]
 struct Progress;
-type ProgressBar = (
-    With<Progress>,
-    Without<Worker>,
-    Without<TreeSprite>,
-    Without<HeldAxe>,
-);
+type ProgressBar = (With<Progress>, Without<Worker>, Without<HeldAxe>);
 #[derive(Component)]
 struct BeltLog(usize);
 #[derive(Component)]
@@ -60,13 +70,21 @@ fn main() {
     #[cfg(debug_assertions)]
     dev::main();
     #[cfg(not(debug_assertions))]
-    windowed(Game::new()).run();
+    player(std::env::args().nth(1).as_deref() == Some("new"));
+}
+
+// The game as a player gets it, which continues from the save. `new` starts over.
+fn player(new: bool) {
+    let folder = save::folder();
+    windowed(Game::new())
+        .add_plugins(save::SavePlugin { folder, new })
+        .run();
 }
 
 fn window() -> Window {
     Window {
         title: "Delve".into(),
-        resolution: (1152_f32, 720_f32).into(),
+        resolution: (1152, 720).into(),
         resize_constraints: WindowResizeConstraints {
             min_width: hud::MIN_WINDOW_WIDTH,
             min_height: 360.,
@@ -76,41 +94,55 @@ fn window() -> Window {
     }
 }
 
+fn default_plugins() -> PluginGroupBuilder {
+    let plugins = DefaultPlugins.build().set(ImagePlugin::default_nearest());
+    // The development features add an overlay for 3D rendering, which panics without it.
+    #[cfg(feature = "dev")]
+    let plugins = plugins.disable::<bevy::dev_tools::render_debug::RenderDebugOverlayPlugin>();
+    plugins
+}
+
 fn windowed(game: Game) -> App {
     let mut app = App::new();
     app.add_plugins(
-        DefaultPlugins
-            .set(ImagePlugin::default_nearest())
+        default_plugins()
             .set(WindowPlugin {
                 primary_window: Some(window()),
                 ..default()
-            }),
-    );
+            })
+            // A clicked button would take Enter and Space, which a recording cannot replay.
+            .disable::<PointerFocusPlugin>(),
+    )
+    // Reads and writes the player's settings, so runs without a window leave it out.
+    .add_plugins(SettingsPlugin::new(pause::APP_NAME));
     install(&mut app, game);
     app
 }
 
 fn install(app: &mut App, game: Game) {
-    app.insert_resource(Session(game))
+    app.add_plugins((cursor::plugin, trees::plugin, wind::plugin))
+        .insert_resource(Session(game, None))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
+        .add_message::<Happened>()
+        .add_plugins((sound::plugin, gamepad::plugin, pause::plugin, zoom::plugin))
         .add_systems(Startup, (setup, hud::spawn, placement::restore))
         .add_systems(
             Update,
             (
-                play,
+                play.run_if(pause::playing),
                 follow,
-                hud::equip,
-                placement::pointer,
-                draw,
-                highlight,
-                bob_drops,
+                hud::equip.run_if(pause::playing),
+                placement::pointer.run_if(pause::playing),
+                announce,
+                draw.run_if(pause::playing),
+                highlight.run_if(pause::playing),
+                bob_drops.run_if(pause::playing),
                 move_logs,
                 animate_belt,
                 counts,
                 hud::show,
-                hud::show_drag,
             )
                 .chain(),
         );
@@ -133,11 +165,12 @@ fn tile(sheet: &Handle<Image>, x: u32, y: u32, h: u32, size: f32) -> Sprite {
     }
 }
 
-fn block(w: f32, h: f32, rgb: u32) -> Sprite {
-    Sprite::from_color(
-        Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
-        Vec2::new(w, h),
-    )
+fn rgb(hex: u32) -> Color {
+    Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+fn block(w: f32, h: f32, color: u32) -> Sprite {
+    Sprite::from_color(rgb(color), Vec2::new(w, h))
 }
 
 fn planks(c: &mut ChildSpawnerCommands, x: f32) {
@@ -153,7 +186,7 @@ fn counter(kind: Count, x: f32, y: f32) -> impl Bundle {
         kind,
         Text2d::new("0"),
         TextFont {
-            font_size: 20.,
+            font_size: FontSize::Px(20.),
             ..default()
         },
         Transform::from_xyz(x, y, 4.),
@@ -176,44 +209,22 @@ fn stock_panel(commands: &mut Commands, town: &Handle<Image>, at: Vec3, item: Co
         .id()
 }
 
-fn setup(mut commands: Commands, assets: Res<AssetServer>, session: Res<Session>) {
+fn setup(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    assets: Res<AssetServer>,
+    session: Res<Session>,
+) {
     let town = assets.load("town.png");
     let factory = assets.load("factory.png");
-    commands.spawn(Camera2d);
-    for y in -EDGE..=EDGE {
-        for x in -EDGE..=EDGE {
-            let hash = noise(x, y);
-            let (col, row) = if x.abs() <= 4 && y.abs() <= 1 {
-                (
-                    (1 + if x.abs() == 4 { x.signum() } else { 0 }) as u32,
-                    (2 - y) as u32,
-                )
-            } else if x == 0 || y == 0 {
-                (7, 3)
-            } else {
-                (
-                    match hash % 41 {
-                        0 => 2,
-                        1..=7 => 1,
-                        _ => 0,
-                    },
-                    0,
-                )
-            };
-            commands.spawn((
-                tile(&town, col, row, 1, TILE),
-                Transform::from_xyz(x as f32 * TILE, y as f32 * TILE, -5.),
-            ));
-        }
-    }
+    // Multisampling samples past the edge of a tile, which shows as dotted lines along a falling
+    // tree and as seams between zoom levels.
+    commands.spawn((Camera2d, Msaa::Off));
+    ground::spawn(&mut commands, &mut images);
     for (i, t) in session.0.trees.iter().enumerate() {
-        let p = pos(t.at);
         let gold = t.at.0 + t.at.1 > 10. || i % 7 == 2;
-        commands.spawn((
-            TreeSprite(i),
-            tile(&town, if gold { 3 } else { 4 }, 0, 2, TILE),
-            Transform::from_xyz(p.x, p.y + TREE_RISE * TILE, 50. - t.at.1),
-        ));
+        let sprite = tile(&town, if gold { 3 } else { 4 }, 0, 2, TILE);
+        commands.spawn(trees::bundle(i, t, sprite));
     }
     for &(item, at) in &session.0.drops {
         let p = pos(at);
@@ -229,10 +240,14 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>, session: Res<Session>
     commands
         .spawn((Worker, tile(&factory, 0, 10, 1, 54.), Transform::default()))
         .with_children(|c| {
-            let mut axe = tile(&town, 7, 10, 1, AXE_SIZE);
-            // The bottom of the handle, which is where the hand holds it.
-            axe.anchor = Anchor::Custom(Vec2::new(0., -6. / 16.));
-            c.spawn((HeldAxe, axe, Transform::default(), Visibility::Hidden));
+            c.spawn((
+                HeldAxe,
+                tile(&town, 7, 10, 1, AXE_SIZE),
+                // The bottom of the handle, which is where the hand holds it.
+                Anchor(Vec2::new(0., -6. / 16.)),
+                Transform::default(),
+                Visibility::Hidden,
+            ));
         });
     for selector in [Selector::Swing, Selector::Interact] {
         commands
@@ -259,7 +274,8 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>, session: Res<Session>
     }
 }
 
-fn play(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut session: ResMut<Session>) {
+// The direction of the walking keys and the pad. A short one walks slowly.
+fn walking(keys: &ButtonInput<KeyCode>, stick: &gamepad::Stick) -> Vec2 {
     use KeyCode::*;
     let down = |a, b| {
         if keys.pressed(a) || keys.pressed(b) {
@@ -268,36 +284,46 @@ fn play(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut session: ResMut<Se
             0.
         }
     };
-    let axis = Point(
-        down(KeyD, ArrowRight) - down(KeyA, ArrowLeft),
-        down(KeyW, ArrowUp) - down(KeyS, ArrowDown),
-    );
-    session.0.update(time.delta_secs(), axis);
-    if keys.just_pressed(KeyE) {
+    let x = down(KeyD, ArrowRight) - down(KeyA, ArrowLeft);
+    let y = down(KeyW, ArrowUp) - down(KeyS, ArrowDown);
+    Vec2::new(x, y) + stick.0
+}
+
+fn play(
+    keys: Res<ButtonInput<KeyCode>>,
+    stick: Res<gamepad::Stick>,
+    time: Res<Time>,
+    mut session: ResMut<Session>,
+) {
+    let walk = walking(&keys, &stick);
+    session.0.update(time.delta_secs(), Point(walk.x, walk.y));
+    if keys.just_pressed(KeyCode::KeyE) {
         session.0.interact();
     }
 }
 
+// Runs after everything that changes the game, so a message leaves in the same frame.
+fn announce(mut session: ResMut<Session>, mut happened: MessageWriter<Happened>) {
+    happened.write_batch(session.0.events.drain(..).map(Happened));
+}
+
 fn follow(
     session: Res<Session>,
+    zoom: Res<zoom::Zoom>,
     windows: Query<&Window>,
     mut camera: Query<&mut Transform, With<Camera2d>>,
-    mut slots: Query<(&hud::Slot, &mut Transform), Without<Camera2d>>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let size = window.size();
-    let half = size * 0.5;
+    let half = window.size() * 0.5 * zoom.scale();
     let edge = Vec2::splat((EDGE as f32 + 0.5) * TILE);
     let limit = (edge - half).max(Vec2::ZERO);
     // The camera may pass the southern edge, so the bar never covers the player.
-    let south = (edge + Vec2::Y * hud::BAR_HEIGHT - half).max(Vec2::ZERO);
-    let center = pos(session.0.player).clamp(-south, limit).round();
+    let south = (edge + Vec2::Y * hud::BAR_HEIGHT * zoom.scale() - half).max(Vec2::ZERO);
+    let center = pos(session.0.player).clamp(-south, limit);
+    // The corner of the view goes on the pixel grid, also when the window has an odd size.
+    let center = zoom.snap(center - half) + half;
     for mut t in &mut camera {
         t.translation = center.extend(t.translation.z);
-    }
-    for (slot, mut t) in &mut slots {
-        let p = hud::slot_rect(size, slot.index).center() - half;
-        t.translation = (center + Vec2::new(p.x, -p.y)).extend(200.);
     }
 }
 
@@ -337,37 +363,36 @@ fn draw(
     session: Res<Session>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    stick: Res<gamepad::Stick>,
+    zoom: Res<zoom::Zoom>,
     mut worker: Query<(&mut Transform, &mut Sprite), With<Worker>>,
     mut axe: Query<(&mut Transform, &mut Sprite, &mut Visibility), AxeOnly>,
-    mut trees: Query<(&TreeSprite, &mut Visibility), Without<HeldAxe>>,
     mut progress: Query<(&mut Transform, &mut Visibility), ProgressBar>,
 ) {
-    use KeyCode::*;
     let g = &session.0;
+    let walk = walking(&keys, &stick);
+    // Walking almost straight up or down keeps the facing.
+    let sideways = walk.x.abs() > walk.length() / 4.;
     let held = g.hotbar.held() == Some(Item::Axe);
     let swing = g.swing.as_ref().filter(|_| held);
     let aim = swing.map_or(Vec2::ZERO, |s| pos(s.aim) - pos(s.from));
     let mut left = false;
     for (mut t, mut sprite) in &mut worker {
         let mut p = pos(g.player);
-        if keys.any_pressed([
-            KeyA, KeyD, KeyW, KeyS, ArrowLeft, ArrowRight, ArrowUp, ArrowDown,
-        ]) {
+        if walk != Vec2::ZERO {
             p.y += (time.elapsed_secs() * 14.).sin().abs() * 4.;
         }
         // A swing holds the worker toward its aim until it ends.
         if swing.is_none() {
-            if keys.any_pressed([KeyA, ArrowLeft]) {
-                sprite.flip_x = true;
-            }
-            if keys.any_pressed([KeyD, ArrowRight]) {
-                sprite.flip_x = false;
+            if sideways {
+                sprite.flip_x = walk.x < 0.;
             }
         } else if aim.x != 0. {
             sprite.flip_x = aim.x < 0.;
         }
         left = sprite.flip_x;
-        t.translation = p.round().extend(50.5 - g.player.1);
+        // On the camera's grid, so the worker stays still in the middle of the view.
+        t.translation = zoom.snap(p).extend(50.5 - g.player.1);
     }
     let swung = swing.map_or(0., |s| s.elapsed / SWING);
     let (angle, offset) = axe_pose(swung, aim, left);
@@ -380,13 +405,6 @@ fn draw(
             Visibility::Inherited
         } else {
             Visibility::Hidden
-        };
-    }
-    for (tree, mut visible) in &mut trees {
-        *visible = if g.trees[tree.0].cooldown > 0. {
-            Visibility::Hidden
-        } else {
-            Visibility::Visible
         };
     }
     for (mut t, mut visible) in &mut progress {
@@ -413,13 +431,7 @@ fn highlight(
         .single()
         .ok()
         .zip(cameras.single().ok())
-        .filter(|(window, _)| {
-            g.hotbar.held() == Some(Item::Axe)
-                && drag.source().is_none()
-                && window
-                    .cursor_position()
-                    .is_some_and(|p| !hud::over_bar(window.size(), p))
-        })
+        .filter(|_| g.hotbar.held() == Some(Item::Axe) && drag.source().is_none() && !drag.over_bar)
         .and_then(|(window, (camera, t))| placement::cursor_world(window, camera, t))
         .and_then(|world| placement::swing_aim(g, world))
         .and_then(|aim| g.tree_at(aim));
@@ -666,7 +678,7 @@ mod tests {
         game.hotbar.add(Item::Wood, 1);
         game.interact();
         let mut app = App::new();
-        app.insert_resource(Session(game))
+        app.insert_resource(Session(game, None))
             .add_systems(Update, animate_belt);
         let mut strips = vec![];
         for i in 0..BELT_LEN {
@@ -711,7 +723,7 @@ mod tests {
         game.hotbar.add(Item::Wood, 1);
         game.interact();
         let mut app = App::new();
-        app.insert_resource(Session(game))
+        app.insert_resource(Session(game, None))
             .add_systems(Update, move_logs);
         let id = app
             .world_mut()
@@ -773,7 +785,9 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .insert_resource(Session(game))
+            .init_resource::<gamepad::Stick>()
+            .init_resource::<zoom::Zoom>()
+            .insert_resource(Session(game, None))
             .add_systems(Update, draw);
         let world = app.world_mut();
         world
@@ -824,7 +838,7 @@ mod tests {
         game.hotbar.add(Item::Wood, 2);
         game.interact();
         let mut app = App::new();
-        app.insert_resource(Session(game))
+        app.insert_resource(Session(game, None))
             .add_systems(Update, (move_logs, counts));
         let log = app
             .world_mut()

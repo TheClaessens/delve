@@ -1,11 +1,15 @@
 // Development tools. Debug builds only, so none of this ships.
 mod film;
-mod input;
+pub mod input;
 mod live;
+#[cfg(feature = "dev")]
+mod performance;
 mod recording;
+#[cfg(feature = "dev")]
+mod remote;
 mod scenario;
 mod script;
-mod stage;
+pub mod stage;
 
 use super::*;
 use scenario::Scenario;
@@ -15,7 +19,11 @@ use std::path::PathBuf;
 
 const USAGE: &str = "\
 ./dev                    choose a scenario from a list and play it
-./dev play [scenario]    play a scenario, or a fresh game
+./dev play [scenario] [remote]
+                         play a scenario, or a fresh game; with remote, ./dev ask can read it
+./dev ask                print the state of the game started with remote
+./dev ask <method> [params]
+                         send it any other Bevy Remote Protocol request
 ./dev list               list the scenarios
 ./dev test [scenario]    play the scripts without a window and check them
 ./dev snap <scenario>    play one script and save its pictures in captures/
@@ -35,15 +43,24 @@ pub fn main() {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let outcome = match args[..] {
         // `./run.command` is the game as a player gets it.
-        [] => {
-            windowed(Game::new()).run();
+        [] | ["new"] => {
+            player(!args.is_empty());
             Ok(())
         }
         ["play"] => {
-            start(Game::new(), None);
+            start(Game::new(), None, false);
             Ok(())
         }
-        ["play", name] => Scenario::load(name).and_then(play),
+        ["play", "remote"] => {
+            start(Game::new(), None, true);
+            Ok(())
+        }
+        ["play", name] => Scenario::load(name).and_then(|s| play(s, false)),
+        ["play", name, "remote"] => Scenario::load(name).and_then(|s| play(s, true)),
+        #[cfg(feature = "dev")]
+        ["ask", ref words @ ..] => {
+            remote::ask(bevy::remote::http::DEFAULT_PORT, words).map(|a| println!("{a}"))
+        }
         ["list"] => list().map(|_| ()),
         ["test"] => Scenario::all().and_then(test),
         ["test", name] => Scenario::load(name).and_then(|s| test(vec![s])),
@@ -58,17 +75,24 @@ pub fn main() {
     }
 }
 
-fn play(scenario: Scenario) -> Outcome {
+fn play(scenario: Scenario, remote: bool) -> Outcome {
     let game = scenario.build()?;
     println!("{}\n\n{}\n", scenario.name, scenario.note);
-    start(game, Some(scenario.path));
+    start(game, Some(scenario.path), remote);
     Ok(())
 }
 
 // A window with the live controls.
-fn start(game: Game, scenario: Option<PathBuf>) {
+#[cfg_attr(not(feature = "dev"), allow(unused_variables))]
+fn start(game: Game, scenario: Option<PathBuf>, remote: bool) {
     println!("{}", live::KEYS);
     let mut app = windowed(game);
+    #[cfg(feature = "dev")]
+    app.add_plugins(performance::PerformancePlugin);
+    #[cfg(feature = "dev")]
+    if remote {
+        app.add_plugins(remote::RemoteInspectionPlugin::default());
+    }
     live::install(&mut app, scenario, &scenario::root().join("captures"));
     app.run();
 }
@@ -141,10 +165,10 @@ fn menu() -> Outcome {
     stdin().read_line(&mut line).map_err(|e| e.to_string())?;
     match line.trim().parse::<usize>() {
         Ok(0) => {
-            start(Game::new(), None);
+            start(Game::new(), None, false);
             Ok(())
         }
-        Ok(i) if i <= scenarios.len() => play(scenarios.swap_remove(i - 1)),
+        Ok(i) if i <= scenarios.len() => play(scenarios.swap_remove(i - 1), false),
         _ => Err("No scenario has that number.".into()),
     }
 }

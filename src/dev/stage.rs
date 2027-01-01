@@ -3,22 +3,27 @@
 use super::input::{Input, Pending, apply};
 use super::*;
 use bevy::app::{PluginsState, TerminalCtrlCHandlerPlugin};
-use bevy::input::InputSystem;
+use bevy::asset::RenderAssetUsages;
+use bevy::audio::{AudioLoader, AudioPlugin, AudioSource};
+use bevy::camera::{RenderTarget, visibility::VisibilitySystems};
+use bevy::gilrs::GilrsPlugin;
+use bevy::input::InputSystems;
+use bevy::input_focus::pointer_focus::PointerFocusPlugin;
+use bevy::log::{Level, LogPlugin};
+use bevy::picking::PickingSystems;
 use bevy::render::{
     RenderPlugin,
-    camera::RenderTarget,
     pipelined_rendering::PipelinedRenderingPlugin,
-    render_asset::RenderAssetUsages,
     render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     settings::WgpuSettings,
-    view::{
-        VisibilitySystems,
-        screenshot::{Screenshot, ScreenshotCaptured},
-    },
+    view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use bevy::shader::Shader;
 use bevy::time::TimeUpdateStrategy;
-use bevy::transform::TransformSystem;
+use bevy::ui::{IsDefaultUiCamera, UiSystems};
+use bevy::window::{CursorIcon, SystemCursorIcon};
 use bevy::winit::WinitPlugin;
+use pause::{Control, THUMB_WIDTH};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -35,30 +40,24 @@ pub struct Stage {
     pictures: HashMap<u64, Image>,
 }
 
+const CURSOR: f32 = 14.;
+
 #[derive(Component)]
 struct Cursor;
 
-// Runs after the camera has moved and before sprites are placed.
 fn draw_cursor(
     windows: Query<&Window>,
     mouse: Res<ButtonInput<MouseButton>>,
-    cameras: Query<(&Camera, &Transform), Without<Cursor>>,
-    mut cursors: Query<(&mut Transform, &mut Visibility), With<Cursor>>,
+    mut cursors: Query<(&mut UiTransform, &mut Visibility), With<Cursor>>,
 ) {
     let at = windows.single().ok().and_then(Window::cursor_position);
-    let at = at.and_then(|at| {
-        let (camera, t) = cameras.single().ok()?;
-        camera.viewport_to_world_2d(&(*t).into(), at).ok()
-    });
     let pressed = mouse.get_pressed().next().is_some();
     for (mut t, mut visible) in &mut cursors {
         *visible = Visibility::Hidden;
         if let Some(at) = at {
-            *t = Transform::from_translation(at.extend(900.)).with_scale(Vec3::splat(if pressed {
-                1.5
-            } else {
-                1.
-            }));
+            let corner = at - CURSOR / 2.;
+            t.translation = Val2::px(corner.x, corner.y);
+            t.scale = Vec2::splat(if pressed { 1.5 } else { 1. });
             *visible = Visibility::Visible;
         }
     }
@@ -74,6 +73,16 @@ fn extent(size: Vec2) -> Extent3d {
 
 impl Stage {
     pub fn new(game: Game, draws: bool) -> Result<Self, String> {
+        Self::with(game, draws, "assets", |_| {})
+    }
+
+    // Reads the sprite sheets from `assets` and lets `more` add plugins.
+    pub fn with(
+        game: Game,
+        draws: bool,
+        assets: &str,
+        more: impl FnOnce(&mut App),
+    ) -> Result<Self, String> {
         let mut app = App::new();
         let mut render = RenderPlugin {
             // Otherwise the first pictures miss everything that is still compiling.
@@ -87,32 +96,59 @@ impl Stage {
             }
             .into();
         }
-        app.add_plugins(
-            DefaultPlugins
-                .set(ImagePlugin::default_nearest())
-                .set(WindowPlugin {
-                    primary_window: Some(window()),
-                    ..default()
-                })
-                .set(render)
-                .disable::<WinitPlugin>()
-                // Draws each frame before `update` returns.
-                .disable::<PipelinedRenderingPlugin>()
-                // It would wait for a run loop that does not exist here.
-                .disable::<TerminalCtrlCHandlerPlugin>(),
-        );
+        let plugins = default_plugins()
+            .set(WindowPlugin {
+                primary_window: Some(window()),
+                ..default()
+            })
+            .set(render)
+            .set(AssetPlugin {
+                file_path: assets.into(),
+                ..default()
+            })
+            // Silent, without an audio device. Many runs share the computer.
+            .disable::<AudioPlugin>()
+            .disable::<WinitPlugin>()
+            // A pad on this computer must not play along.
+            .disable::<GilrsPlugin>()
+            // Draws each frame before `update` returns.
+            .disable::<PipelinedRenderingPlugin>()
+            // It would wait for a run loop that does not exist here.
+            .disable::<TerminalCtrlCHandlerPlugin>()
+            // As in the windowed game.
+            .disable::<PointerFocusPlugin>();
+        // Only pictures can hit asset and shader problems worth reading about.
+        app.add_plugins(if draws {
+            plugins.set(LogPlugin {
+                level: Level::WARN,
+                ..default()
+            })
+        } else {
+            plugins.disable::<LogPlugin>()
+        });
+        // The game still asks for its sounds, so that tests can see which.
+        app.init_asset::<AudioSource>()
+            .init_asset_loader::<AudioLoader>()
+            .init_resource::<GlobalVolume>();
         install(&mut app, game);
+        more(&mut app);
         // Recorded frames may be longer than the limit that protects a live game.
         app.world_mut()
             .resource_mut::<Time<Virtual>>()
             .set_max_delta(Duration::from_secs(3600));
         app.init_resource::<Pending>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
-            .add_systems(PreUpdate, apply.after(InputSystem))
+            .add_systems(
+                PreUpdate,
+                apply
+                    .after(InputSystems)
+                    .before(gamepad::translate)
+                    .before(PickingSystems::ProcessInput),
+            )
             .add_systems(
                 PostUpdate,
                 draw_cursor
-                    .before(TransformSystem::TransformPropagate)
+                    .before(UiSystems::Prepare)
                     .before(VisibilitySystems::VisibilityPropagate),
             );
         while app.plugins_state() == PluginsState::Adding {
@@ -148,28 +184,46 @@ impl Stage {
         );
         image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
         let picture = world.resource_mut::<Assets<Image>>().add(image);
-        let mut cameras = world.query::<&mut Camera>();
-        cameras.single_mut(world).map_err(|e| e.to_string())?.target =
-            RenderTarget::Image(picture.clone().into());
+        let mut cameras = world.query_filtered::<Entity, With<RenderTarget>>();
+        let camera = cameras.single(world).map_err(|e| e.to_string())?;
+        // By default the hotbar would only go to a camera that draws to a window.
+        world.entity_mut(camera).insert((
+            RenderTarget::Image(picture.clone().into()),
+            IsDefaultUiCamera,
+        ));
         self.picture = Some(picture);
         // The system cursor is not part of a picture, so draw one.
-        world
-            .spawn((
-                Cursor,
-                block(14., 14., 0x302432),
-                Transform::default(),
-                Visibility::Hidden,
-            ))
-            .with_child((block(8., 8., 0xffffff), Transform::from_xyz(0., 0., 1.)));
+        world.spawn((
+            Cursor,
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(CURSOR),
+                height: px(CURSOR),
+                border: px(3.).all(),
+                ..default()
+            },
+            BorderColor::all(rgb(0x302432)),
+            BackgroundColor(Color::WHITE),
+            GlobalZIndex(2),
+            // Or it would take every click for itself.
+            Pickable::IGNORE,
+            Visibility::Hidden,
+        ));
         let sheets = ["town.png", "factory.png"]
             .map(|name| world.resource::<AssetServer>().load::<Image>(name));
+        let shader = world.resource::<AssetServer>().load::<Shader>(wind::SHADER);
         let start = Instant::now();
         while !sheets
             .iter()
             .all(|s| self.app.world().resource::<AssetServer>().is_loaded(s))
+            || !self
+                .app
+                .world()
+                .resource::<AssetServer>()
+                .is_loaded(&shader)
         {
             if start.elapsed() > Duration::from_secs(20) {
-                return Err("The sprite sheets did not load.".into());
+                return Err("The sprite sheets or the shader did not load.".into());
             }
             self.still();
         }
@@ -185,8 +239,39 @@ impl Stage {
         &mut self.app
     }
 
+    #[cfg(test)]
+    pub fn app_ref(&self) -> &App {
+        &self.app
+    }
+
     pub fn game(&self) -> &Game {
         &self.app.world().resource::<Session>().0
+    }
+
+    pub fn world(&self) -> &World {
+        self.app.world()
+    }
+
+    // The cursor position that points at a control of the pause panel. `along` is a value on
+    // the slider, from 0 to 1.
+    pub fn control(&mut self, control: Control, along: f32) -> Result<Vec2, String> {
+        let world = self.app.world_mut();
+        let mut controls = world.query::<(&Control, &ComputedNode, &UiGlobalTransform)>();
+        let (_, node, at) = controls
+            .iter(world)
+            .find(|c| *c.0 == control)
+            .ok_or("the game is not paused")?;
+        let scale = node.inverse_scale_factor();
+        let mut point = at.translation * scale;
+        if control == Control::Volume {
+            let travel = node.size().x * scale - THUMB_WIDTH;
+            point.x += (along - 0.5) * travel;
+        }
+        Ok(point)
+    }
+
+    pub fn zoom(&self) -> f32 {
+        self.app.world().resource::<zoom::Zoom>().size()
     }
 
     fn window(&mut self) -> &Window {
@@ -203,6 +288,24 @@ impl Stage {
         self.window().cursor_position()
     }
 
+    // The shape of the system cursor. The window has no icon until it first changes.
+    pub fn cursor_icon(&mut self) -> SystemCursorIcon {
+        let world = self.app.world_mut();
+        let mut icons = world.query::<&CursorIcon>();
+        match icons.single(world) {
+            Ok(CursorIcon::System(shape)) => *shape,
+            _ => SystemCursorIcon::Default,
+        }
+    }
+
+    // The cursor position that points at a hotbar slot.
+    pub fn slot(&mut self, index: usize) -> Vec2 {
+        let world = self.app.world_mut();
+        let mut slots = world.query::<(&hud::Slot, hud::Area)>();
+        let slot = slots.iter(world).find(|s| s.0.0 == index);
+        hud::rect(slot.expect("the bar has every slot").1).center()
+    }
+
     // The cursor position that points at a tile.
     pub fn screen(&mut self, at: Point) -> Result<Vec2, String> {
         let world = self.app.world_mut();
@@ -217,7 +320,7 @@ impl Stage {
         for input in &input {
             if let (Input::Size(size), Some(picture)) = (input, &self.picture) {
                 let mut images = self.app.world_mut().resource_mut::<Assets<Image>>();
-                if let Some(image) = images.get_mut(picture) {
+                if let Some(mut image) = images.get_mut(picture) {
                     image.resize(extent(*size));
                 }
             }
@@ -241,9 +344,9 @@ impl Stage {
         self.app
             .world_mut()
             .spawn(Screenshot::image(picture))
-            .observe(move |captured: Trigger<ScreenshotCaptured>| {
+            .observe(move |captured: On<ScreenshotCaptured>| {
                 // The stage may already be gone.
-                let _ = sender.send((id, captured.event().0.clone()));
+                let _ = sender.send((id, captured.image.clone()));
             });
         id
     }
@@ -266,5 +369,60 @@ impl Stage {
                 return Err("The renderer returned no picture.".into());
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "dev"))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn wait_for(stage: &mut Stage, wanted: impl Fn(&Image) -> bool) {
+        let start = Instant::now();
+        while !wanted(&stage.snapshot().unwrap()) {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the picture did not change"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    // Everything, so that a new kind of asset does not break the test.
+    fn copy_all(from: &std::path::Path, to: &std::path::Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_all(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_saved_sprite_sheet_shows_at_once() {
+        let folder = std::env::temp_dir().join(format!("delve-assets-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        // The watcher reports real paths, and the temporary folder sits behind a link.
+        let folder = folder.canonicalize().unwrap();
+        let original = scenario::root().join("assets");
+        copy_all(&original, &folder);
+        let path = folder.to_str().unwrap();
+        let mut stage = Stage::with(Game::new(), true, path, |_| {}).unwrap();
+        let before = stage.snapshot().unwrap();
+
+        // Written in place: the factory art takes the place of the town art.
+        fs::copy(original.join("factory.png"), folder.join("town.png")).unwrap();
+        wait_for(&mut stage, |now| now.data != before.data);
+
+        // Saved the way many editors do it, by moving a new file over the old one.
+        let new = folder.join("new.png");
+        fs::copy(original.join("town.png"), &new).unwrap();
+        fs::rename(new, folder.join("town.png")).unwrap();
+        wait_for(&mut stage, |now| now.data == before.data);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

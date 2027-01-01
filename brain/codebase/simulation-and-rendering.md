@@ -1,11 +1,22 @@
 # Simulation and rendering
 
 - `src/simulation.rs` owns the game state and runs without Bevy. `Game::update` advances the production line in fixed steps and moves the player with collision substeps.
+- The rules report what happened in `Game.events`, and `announce` turns it into `Happened` messages. Sound reads those, and other reactions such as animation should too. Equip through `Game::equip` or `Game::scroll`, which report it.
+- `src/save.rs` writes `Game` through reflection, so new fields are saved by themselves. A new struct inside it needs `#[reflect(Default)]`: without it, an older save that lacks a field loses that whole part without a message. A renamed or removed field makes older saves unusable. A new index, count or position needs a check in `Game::is_sound`. Only `./run.command` and release builds have a save.
 - `src/hotbar.rs` holds the inventory rules without Bevy. `Game.hotbar` is the only record of wood and planks. Seven slots cannot fill up with five item kinds, and `add` panics if that stops being true.
-- `src/hud.rs` owns the bar: slot geometry, equip input, item dragging and display. `ItemDrag::blocks_world` keeps a dragged item or its cancel button from acting on the world.
+- `src/hud.rs` owns the bar: layout, equip input, item dragging and display. `ItemDrag::blocks_world` keeps a dragged item or its cancel button from acting on the world.
+- The bar is Bevy UI, so it does not depend on the camera's position or scale. Positions come from the laid out nodes through `hud::rect`. Layout runs in `PostUpdate`, so input sees the layout of the frame before.
+- The bar reads the cursor itself instead of using Bevy's picking. Picking only finds nodes of a camera that draws to the pointer's window, and the stage draws to an image. The click distance, the cancel rules and a stack that empties during a drag would also need the same state as now.
 - `placement::pointer` is the only system that turns a left click into a world action. Order: bar, place a held machine, start a belt, swing the axe. Add new tools there, because a second click system would see the same press.
 - `placement::swing_aim` and `Game::tree_at` decide both the tree highlight and the swing target. Keep them shared.
 - Everything that stands on the ground is depth-sorted by row: trees at `50 - y`, the worker at `50.5 - y`, machines at `49.9 - y`. Keep child offsets well below 1 so they do not cover the next row.
+- `src/gamepad.rs` translates a pad into the mouse button, keys, wheel and cursor, so game systems do not read `Gamepad`. Only analog walking has its own resource, `Stick`, which recordings store. It also tells picking about its clicks and cursor moves, or the pad could not press the buttons of the pause menu. It documents the controls.
+- The stage disables `GilrsPlugin`, and tests spawn a `Gamepad` entity. The engine clears its `just_pressed` before the translation runs, and stick values arrive with their dead zones still in them.
+- `src/trees.rs` owns how trees look. A tree sprite is anchored at the foot of its trunk, so its `Transform` is not the art's centre. It has an `AnimationPlayer` only while it falls or grows, which keeps an idle map free of animation work.
+- Zoom is view state in `src/zoom.rs`. A level is a whole number of physical pixels for each pixel of the art, so the camera and the worker are snapped to that grid. The camera has multisampling off, which otherwise draws seams between tiles while zoom eases.
+- The zoom eases on `Time`, so a recording replays it. A zoom key takes effect at once when no time passes, because pictures are taken with extra frames of zero length that must not change anything.
+- Trees sway in `assets/shaders/wind.wesl`. `src/wind.rs` makes the sprite rect wider than its tile and the shader cuts the margin, so keep the two margins equal. The material has data it never reads because only a bindless material lets gold and green trees batch.
+- Shader time (`globals.time`) follows the virtual clock and wraps after an hour, so every wave needs a whole number of cycles per hour.
 - Wheel units differ by platform. macOS sends trackpads as pixels and mouse notches as speed-scaled lines. Windows touchpads send fractions of a line.
 - Solid placements are refused on `Game.drops`, otherwise a machine could make a ground item unreachable.
 - `src/placement.rs` converts pointer input to a grid path. A preview may include a temporary endpoint. Committed routes run from feeder to mill regardless of drag direction.
@@ -13,5 +24,8 @@
 - Do not compare a `Route::pose` heading with `PI`. On macOS `atan2(0, -1)` returns the float just below it. Compare tile positions to find the direction.
 - `src/main.rs` projects simulation state into Bevy sprites. Cargo positions, junction visibility and arrow motion come from the line. The horizontal tread is above the tile center because the lower rail occupies part of the sprite.
 - Headless tests exercise input, simulation and sprite transforms. A rendered playtest is still needed to judge apparent movement, occlusion and readability. See [[codebase/build-and-verify]].
+- `src/pause.rs` holds the pause menu. Pausing stops `Time<Virtual>`, and a system that acts on keys, the cursor or the game also needs `run_if(pause::playing)`. Escape pauses only when nothing else wants it: add a new cancellable action to that check.
+- UI is clicked through picking, which has a pointer apart from `ButtonInput`. Runs without a window feed it in `dev::input::apply`, and recordings replay panel clicks that way. `PointerFocusPlugin` stays disabled: a focused button would take Enter and Space in a live game only.
+- A new feature meets all the others. Check it while paused, after a playtest restart, at other zoom levels, with a gamepad, after loading a save and in a replayed recording. Gaps between features do not show in the tests of either one.
 - The game is deterministic: the same start, frame times and input give the same result. Recordings and scripts in `src/dev/` rely on that, so take time from Bevy's `Time` and randomness from `noise`.
-- A restart during a playtest (`live::restart`) despawns everything with a `Transform` and runs the three spawn systems again. New spawn systems and new resources that hold entities or input must be added there. Avoid `Local` for such state, because a restart cannot reset it.
+- A restart during a playtest (`live::restart`) despawns everything with a `Transform` or an `AudioPlayer`, and the bar, and runs the three spawn systems again. New spawn systems and new resources that hold entities or input must be added there. Avoid `Local` for such state, because a restart cannot reset it.

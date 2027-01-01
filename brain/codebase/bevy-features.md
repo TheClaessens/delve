@@ -1,0 +1,36 @@
+# Bevy features
+
+Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the review of what the engine offers, so the same questions are not researched again. The source of every engine crate and example is in `~/.cargo/registry/src/*/`.
+
+## In use
+
+| Feature | Use |
+| --- | --- |
+| Tilemap chunks | The ground as one entity instead of one sprite per tile |
+| Audio | Sounds for chopping, picking up, placing and the running mill |
+| Camera projection, pinch gestures | Zoom |
+| Gamepads | Playing without a mouse and keyboard |
+| Animation, easing curves | Trees that fall and grow back |
+| Sprite materials | Wind in the trees |
+| System cursors | A cursor that shows what a click will do |
+| States, widgets, settings | Pausing, with volume and fullscreen kept between sessions |
+| Reflection | Saving the factory |
+| Asset hot reloading | Editing a sprite sheet while the game runs. Development only |
+| Diagnostics overlay, remote protocol | Frame times and live inspection. Development only |
+
+## Does not fit
+
+- **Fixed timestep.** The production line already advances in fixed steps and walking in substeps, and recordings depend on the current frame times.
+- **Picking for the hotbar.** See [[codebase/simulation-and-rendering]].
+- **Picking for the world.** `placement::swing_aim` has rules that picking cannot express, such as a tree in front of a machine.
+- **Bevy's screenshot and video recording.** `src/dev/film.rs` films without a window and gives the same frames every time.
+- **3D, PBR, glTF, Solari, atmosphere, meshlets, DLSS.** The game is flat pixel art.
+- **Web and mobile support.** The target is PC and Mac.
+- **Feathers.** Its look is made for editors.
+- **Accessibility labels, fonts and text input.** They need copy or type choices from the creator.
+
+## Waits for a design decision
+
+- **Bloom, vignette, fullscreen materials, 2D lighting.** Useful once there is a day and night or an underground.
+- **Embedded assets.** Useful once there is a build to hand out.
+- **Skeletal and sprite sheet animation.** The current sheets have one frame per character.
