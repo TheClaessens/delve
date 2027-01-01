@@ -3,12 +3,17 @@
 // has a resource of its own, because keys cannot walk slowly.
 //
 // Left stick or d-pad walks, the right stick moves the cursor, South or the right trigger is the
-// left mouse button, East is Escape, West is E and the shoulder buttons step through the hotbar.
+// left mouse button, East and Start are Escape, West is E and the shoulder buttons step through the hotbar.
 use super::*;
+use bevy::camera::RenderTarget;
 use bevy::input::{
     ButtonState, InputSystems,
     keyboard::KeyboardInput,
     mouse::{AccumulatedMouseScroll, MouseButtonInput, MouseScrollUnit},
+};
+use bevy::picking::{
+    PickingSystems,
+    pointer::{Location, PointerAction, PointerButton, PointerId, PointerInput},
 };
 use std::hash::Hash;
 
@@ -64,7 +69,12 @@ impl Hold {
 pub fn plugin(app: &mut App) {
     app.init_resource::<Pad>()
         .init_resource::<Stick>()
-        .add_systems(PreUpdate, translate.after(InputSystems));
+        .add_systems(
+            PreUpdate,
+            translate
+                .after(InputSystems)
+                .before(PickingSystems::ProcessInput),
+        );
 }
 
 // A stick outside its dead zone, with a length from 0 to 1 in any direction.
@@ -84,14 +94,23 @@ pub fn translate(
     // Real time, because the cursor also moves while a playtest is paused.
     time: Res<Time<Real>>,
     session: Res<Session>,
-    mut windows: Query<&mut Window>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+    mut windows: Query<(Entity, &mut Window)>,
+    cameras: Query<(&Camera, &GlobalTransform, &RenderTarget), With<Camera2d>>,
+    mut pointer: MessageWriter<PointerInput>,
 ) {
     use GamepadButton::*;
-    let Ok(mut window) = windows.single_mut() else {
+    let Ok((id, mut window)) = windows.single_mut() else {
         return;
     };
     let pad = &mut *pad;
+    // The pause menu is clicked through picking, which follows the messages of a real mouse.
+    let target = cameras.single().ok().and_then(|c| c.2.normalize(Some(id)));
+    let mut tell = |position, action| {
+        if let Some(target) = target.clone() {
+            let location = Location { target, position };
+            pointer.write(PointerInput::new(PointerId::Mouse, location, action));
+        }
+    };
     for event in clicks.read() {
         if event.button == MouseButton::Left {
             pad.click.device = event.state == ButtonState::Pressed;
@@ -119,8 +138,21 @@ pub fn translate(
     };
 
     let click = down(South) || down(RightTrigger2);
+    if click != pad.click.pad
+        && let Some(at) = window.cursor_position()
+    {
+        let button = PointerButton::Primary;
+        tell(
+            at,
+            match click {
+                true => PointerAction::Press(button),
+                false => PointerAction::Release(button),
+            },
+        );
+    }
     pad.click.update(&mut mouse, MouseButton::Left, click);
-    pad.cancel.update(&mut keys, KeyCode::Escape, down(East));
+    pad.cancel
+        .update(&mut keys, KeyCode::Escape, down(East) || down(Start));
     pad.operate.update(&mut keys, KeyCode::KeyE, down(West));
     // One notch of the wheel, backward on the left and forward on the right.
     for (side, (button, notch)) in [(LeftTrigger, 1.), (RightTrigger, -1.)]
@@ -161,7 +193,7 @@ pub fn translate(
         (None, _) => cameras
             .single()
             .ok()
-            .and_then(|(camera, t)| {
+            .and_then(|(camera, t, _)| {
                 let player = pos(session.0.player).extend(0.);
                 camera.world_to_viewport(t, player).ok()
             })
@@ -172,6 +204,7 @@ pub fn translate(
     let travel = aim * aim.length() * size.x * time.delta_secs().min(0.1);
     let to = (from + travel * Vec2::new(1., -1.)).clamp(Vec2::ZERO, size - 1.);
     window.set_cursor_position(Some(to));
+    tell(to, PointerAction::Move { delta: to - from });
     pad.cursor = Some(to);
 }
 
@@ -205,6 +238,46 @@ mod tests {
         } else {
             gamepad.digital_mut().release(button);
         }
+    }
+
+    #[test]
+    fn the_pad_works_the_pause_menu() {
+        use bevy::picking::pointer::PointerLocation;
+        use pause::{Control, GameState};
+        let (mut stage, pad) = stage();
+        let tap = |stage: &mut Stage, button| {
+            set(stage, pad, button, true);
+            stage.frame(FRAME, vec![]);
+            set(stage, pad, button, false);
+            stage.frame(FRAME, vec![]);
+            stage.frame(FRAME, vec![]);
+        };
+        let paused = |stage: &Stage| {
+            *stage.world().resource::<State<GameState>>().get() == GameState::Paused
+        };
+        tap(&mut stage, GamepadButton::Start);
+        assert!(paused(&stage));
+
+        // Picking hears of the cursor that the stick moves.
+        let stick = [GamepadAxis::RightStickX, GamepadAxis::RightStickY];
+        tilt(&mut stage, pad, stick, Vec2::new(0.5, 0.5));
+        stage.frame(FRAME, vec![]);
+        tilt(&mut stage, pad, stick, Vec2::ZERO);
+        stage.frame(FRAME, vec![]);
+        let cursor = stage.cursor().unwrap();
+        let world = stage.app().world_mut();
+        let mut pointers = world.query::<&PointerLocation>();
+        let heard = |p: &PointerLocation| p.location().is_some_and(|l| l.position == cursor);
+        assert!(pointers.iter(world).any(heard));
+
+        for control in [Control::Mute, Control::Play] {
+            let at = stage.control(control, 0.).unwrap();
+            stage.frame(FRAME, vec![Input::Cursor(Some(at))]);
+            stage.frame(FRAME, vec![]);
+            tap(&mut stage, GamepadButton::South);
+        }
+        assert!(stage.world().resource::<sound::Volume>().muted);
+        assert!(!paused(&stage));
     }
 
     fn tilt(stage: &mut Stage, pad: Entity, [x, y]: [GamepadAxis; 2], to: Vec2) {

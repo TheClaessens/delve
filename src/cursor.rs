@@ -1,4 +1,4 @@
-// The system cursor shows what a left click would do where it is.
+// The system cursor shows what a left click would do where it is. The pause menu has the arrow.
 use super::*;
 use bevy::window::{CursorIcon, SystemCursorIcon};
 
@@ -42,6 +42,7 @@ fn shape(
 fn update(
     mut commands: Commands,
     session: Res<Session>,
+    state: Res<State<pause::GameState>>,
     items: Res<hud::ItemDrag>,
     drag: Res<placement::Drag>,
     windows: Query<(Entity, &Window, Option<&CursorIcon>)>,
@@ -53,7 +54,8 @@ fn update(
     let Ok((camera, transform)) = cameras.single() else {
         return;
     };
-    let world = placement::cursor_world(window, camera, transform).filter(|_| window.focused);
+    let acts = window.focused && pause::playing(state);
+    let world = placement::cursor_world(window, camera, transform).filter(|_| acts);
     let icon = CursorIcon::from(world.map_or(SystemCursorIcon::Default, |world| {
         shape(&session.0, &items, &drag, world)
     }));

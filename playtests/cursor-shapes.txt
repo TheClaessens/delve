@@ -73,3 +73,11 @@ frame 16666667 blur
 expect cursor default
 frame 16666667 focus
 expect cursor crosshair
+# The pause menu has the arrow, whatever is under it.
+press Escape
+wait 0.1
+expect paused
+expect cursor default
+press Escape
+wait 0.1
+expect cursor crosshair
