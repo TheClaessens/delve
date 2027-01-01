@@ -1,15 +1,19 @@
 # Felled trees tip over away from you, and grow back from the ground.
-# Fell the trees around you. The one on the right is about to grow back.
+# Fell the trees around you with three clicks each. The one on the right is about to grow back.
 clear -4,-5 4,0
 player 0,-2
 tree -1,-2 1,-2 0,-1 3,-2
 give axe
 hold axe
 fell 3,-2
-run 35
+run 30
 ---
 size 640,440
 point 1,-2
+click
+wait 0.4
+click
+wait 0.4
 click
 wait 0.3
 snap tipping
@@ -20,11 +24,19 @@ snap shrinking
 expect tree 1,-2 felled
 wait 0.3
 click -1,-2
+wait 0.4
+click
+wait 0.4
+click
 wait 0.45
 snap left
 wait 0.5
 expect tree -1,-2 felled
 click 0,-1
+wait 0.4
+click
+wait 0.4
+click
 wait 0.35
 snap above
 wait 0.5

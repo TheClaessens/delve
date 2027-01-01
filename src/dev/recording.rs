@@ -203,7 +203,8 @@ mod tests {
         let trees: f32 = g.trees.iter().map(|t| t.cooldown).sum();
         let (x, y) = (g.player.0.to_bits(), g.player.1.to_bits());
         let line = (&g.line.logs, g.line.elapsed, g.line.belt_travel());
-        format!("{x} {y} {trees} {line:?} {}", script::describe(g))
+        let loot = &g.drops;
+        format!("{x} {y} {trees} {line:?} {loot:?} {}", script::describe(g))
     }
 
     // Plays with uneven frames, several inputs in one frame and every kind of input.
@@ -217,18 +218,23 @@ mod tests {
             Some(Scenario::path("chop-in-the-woods")),
             &folder,
         );
-        let tree = stage.screen(Point(1., -2.)).unwrap();
+        // Above the crown of the tree in front, so the tree beside the player takes it.
+        let tree = stage.screen(Point(1., -1.4)).unwrap();
         let left = MouseButton::Left;
         let (w, a) = (KeyCode::KeyW, KeyCode::KeyA);
         // The first and the last slot in a window of 900 by 600.
         let slots = [178., 722.].map(|x| Input::Cursor(Some(Vec2::new(x, 558.))));
+        let click = vec![Input::Button(left, true), Input::Button(left, false)];
+        let d = KeyCode::KeyD;
         let script: Vec<(usize, Vec<Input>)> = vec![
             (3, vec![]),
             (1, vec![Input::Cursor(Some(tree))]),
-            (
-                1,
-                vec![Input::Button(left, true), Input::Button(left, false)],
-            ),
+            // Three swings fell the tree. Then wait for the logs and walk up to them.
+            (40, click.clone()),
+            (40, click.clone()),
+            (60, click),
+            (12, vec![Input::Key(d, true)]),
+            (30, vec![Input::Key(d, false)]),
             (30, vec![Input::Key(a, true), Input::Key(w, true)]),
             (1, vec![Input::Key(a, false), Input::Key(a, true)]),
             (9, vec![Input::Key(KeyCode::KeyO, true)]),
@@ -267,7 +273,7 @@ mod tests {
             }
         }
         assert!(stage.game().hotbar.slots[SLOTS - 1].is_some());
-        assert!(script::describe(stage.game()).contains("1 wood"));
+        assert!(script::describe(stage.game()).contains("3 wood"));
         stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
 
         replays(&folder, &stage);

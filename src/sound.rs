@@ -107,8 +107,10 @@ fn play(
 ) {
     for (i, &Happened(event)) in happened.read().enumerate() {
         let (name, loudness) = match event {
+            // The miss sound is a whoosh, so it fits every swing.
+            Event::Swung(_) => ("miss", 0.4),
             Event::Chopped(_) => ("chop", 0.3),
-            Event::Missed(_) => ("miss", 0.4),
+            Event::Felled(_) => ("place", 0.4),
             Event::PickedUp(_) => ("pickup", 0.7),
             Event::Placed(_) => ("place", 0.35),
             Event::Connected(_) => ("connect", 0.2),
@@ -236,8 +238,9 @@ mod tests {
         let mut app = app(Game::new());
         let at = Point::default();
         for (event, name) in [
+            (Event::Swung(at), "miss"),
             (Event::Chopped(at), "chop"),
-            (Event::Missed(at), "miss"),
+            (Event::Felled(at), "place"),
             (Event::PickedUp(at), "pickup"),
             (Event::Placed(at), "place"),
             (Event::Connected(at), "connect"),

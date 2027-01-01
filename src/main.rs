@@ -6,12 +6,14 @@ mod gamepad;
 mod ground;
 mod hotbar;
 mod hud;
+mod loot;
 mod pause;
 mod placement;
 mod save;
 mod simulation;
 mod sound;
 mod stove;
+mod swing;
 mod trees;
 mod wind;
 mod zoom;
@@ -46,8 +48,6 @@ struct Worker;
 #[derive(Component)]
 struct HeldAxe;
 type AxeOnly = (With<HeldAxe>, Without<Worker>);
-#[derive(Component)]
-struct GroundItem(Point);
 #[derive(Component, Clone, Copy)]
 enum Selector {
     Swing,
@@ -129,7 +129,7 @@ fn install(app: &mut App, game: Game) {
     // The engine lays out texts only while one is in view and forgets what changed meanwhile.
     app.register_required_components::<Text2d, NoFrustumCulling>();
     app.add_plugins((cursor::plugin, trees::plugin, wind::plugin))
-        .add_plugins((forage::plugin, stove::plugin))
+        .add_plugins((forage::plugin, stove::plugin, loot::plugin, swing::plugin))
         .insert_resource(Session(game, None))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
@@ -147,7 +147,6 @@ fn install(app: &mut App, game: Game) {
                 announce,
                 draw.run_if(pause::playing),
                 highlight.run_if(pause::playing),
-                bob_drops.run_if(pause::playing),
                 move_logs,
                 animate_belt,
                 counts,
@@ -240,23 +239,11 @@ fn setup(
     commands.spawn((Camera2d, Msaa::Off));
     ground::spawn(&mut commands, &mut images);
     for (i, t) in session.0.trees.iter().enumerate() {
-        let gold = t.at.0 + t.at.1 > 10. || i % 7 == 2;
-        let sprite = tile(&town, if gold { 3 } else { 4 }, 0, 2, TILE);
+        let sprite = tile(&town, if trees::gold(i, t.at) { 3 } else { 4 }, 0, 2, TILE);
         commands.spawn(trees::bundle(i, t, sprite));
     }
     for (i, patch) in session.0.patches.iter().enumerate() {
         commands.spawn(forage::bundle(i, patch, &assets));
-    }
-    for &(item, at) in &session.0.drops {
-        let p = pos(at);
-        commands
-            .spawn((
-                GroundItem(at),
-                // The icon sits two layers above this, just under a worker on the same row.
-                Transform::from_xyz(p.x, p.y, 48.4 - at.1),
-                Visibility::default(),
-            ))
-            .with_children(|c| hud::icon(c, item, &assets));
     }
     commands
         .spawn((Worker, tile(&factory, 0, 10, 1, 54.), Transform::default()))
@@ -349,38 +336,6 @@ fn follow(
     }
 }
 
-// Rotation and hand position of the held axe, relative to the worker. `progress` runs
-// from 0 to 1 over a swing and `aim` points from the player to the swing's target.
-fn axe_pose(progress: f32, aim: Vec2, left: bool) -> (f32, Vec2) {
-    // Solved for the unmirrored art, which faces left, then mirrored.
-    let side = if left { -1. } else { 1. };
-    let elevation = aim.y.atan2(aim.x * side);
-    let reach = Vec2::new(-elevation.cos(), elevation.sin());
-    // Turns the upright handle onto the aim.
-    let hit = std::f32::consts::FRAC_PI_2 - elevation;
-    let chest = Vec2::new(0., -8.);
-    let rest = (0.17, Vec2::new(-22., -15.));
-    let impact = IMPACT / SWING;
-    let keys = [
-        (0., rest),
-        (impact * 0.6, (hit - 1.9, chest - reach * 10.)),
-        (impact, (hit, chest + reach * 16.)),
-        (impact + 0.15, (hit + 0.3, chest + reach * 16.)),
-        (1., rest),
-    ];
-    let p = progress.clamp(0., 1.);
-    let i = keys[1..].iter().position(|k| p <= k.0).unwrap();
-    let ((start, from), (end, to)) = (keys[i], keys[i + 1]);
-    let mut t = (p - start) / (end - start);
-    // The chop speeds up into the hit.
-    if i == 1 {
-        t *= t;
-    }
-    let angle = from.0 + (to.0 - from.0) * t;
-    let offset = from.1.lerp(to.1, t);
-    (-side * angle, Vec2::new(-side * offset.x, offset.y))
-}
-
 fn draw(
     session: Res<Session>,
     time: Res<Time>,
@@ -398,9 +353,10 @@ fn draw(
     let held = g.hotbar.held() == Some(Item::Axe);
     let swing = g.swing.as_ref().filter(|_| held);
     let aim = swing.map_or(Vec2::ZERO, |s| pos(s.aim) - pos(s.from));
+    let swung = swing.map_or(0., |s| s.elapsed / SWING);
     let mut left = false;
     for (mut t, mut sprite) in &mut worker {
-        let mut p = pos(g.player);
+        let mut p = pos(g.player) + swing::lunge(swung, aim);
         if walk != Vec2::ZERO {
             p.y += (time.elapsed_secs() * 14.).sin().abs() * 4.;
         }
@@ -416,8 +372,8 @@ fn draw(
         // On the camera's grid, so the worker stays still in the middle of the view.
         t.translation = zoom.snap(p).extend(50.5 - g.player.1);
     }
-    let swung = swing.map_or(0., |s| s.elapsed / SWING);
-    let (angle, offset) = axe_pose(swung, aim, left);
+    let hits = swing.is_some_and(simulation::Swing::hits);
+    let (angle, offset) = swing::axe_pose(swung, aim, left, hits);
     for (mut t, mut sprite, mut visible) in &mut axe {
         sprite.flip_x = !left;
         // Just above the worker, and still below trees a row further south.
@@ -470,21 +426,6 @@ fn highlight(
         };
         *visible = Visibility::Visible;
         t.translation = p.extend(90.);
-    }
-}
-
-fn bob_drops(
-    mut commands: Commands,
-    session: Res<Session>,
-    time: Res<Time>,
-    mut drops: Query<(Entity, &GroundItem, &mut Transform)>,
-) {
-    for (entity, drop, mut t) in &mut drops {
-        if session.0.drops.iter().any(|&(_, at)| at == drop.0) {
-            t.translation.y = (pos(drop.0).y + (time.elapsed_secs() * 4.).sin() * 3.).round();
-        } else {
-            commands.entity(entity).despawn();
-        }
     }
 }
 
@@ -775,25 +716,6 @@ mod tests {
             } else {
                 assert_eq!(center.truncate(), t.translation.truncate());
             }
-        }
-    }
-
-    #[test]
-    fn the_axe_swings_onto_its_aim_mirrors_and_returns_to_rest() {
-        let impact = IMPACT / SWING;
-        for aim in [Vec2::X, Vec2::Y, -Vec2::Y, Vec2::new(3., 2.)] {
-            let mirrored = Vec2::new(-aim.x, aim.y);
-            let (angle, _) = axe_pose(impact, aim, false);
-            let handle = Vec2::from_angle(angle).rotate(Vec2::Y);
-            assert!((handle - aim.normalize()).length() < 0.001, "{aim}");
-            for progress in [0., 0.2, impact, 0.6, 1.] {
-                let (a, p) = axe_pose(progress, aim, false);
-                let (b, q) = axe_pose(progress, mirrored, true);
-                assert!((a + b).abs() < 0.001 && (p - q * Vec2::new(-1., 1.)).length() < 0.001);
-            }
-            let (angle, offset) = axe_pose(0., aim, false);
-            let end = axe_pose(1., aim, false);
-            assert!((end.0 - angle).abs() < 0.001 && (end.1 - offset).length() < 0.001);
         }
     }
 

@@ -244,7 +244,7 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
             if !game.allows_belt(at) {
                 return Err("something is in the way here".into());
             }
-            game.drops.push((item(what)?, at));
+            game.drop(item(what)?, at);
         }
         ["tree", ref tiles @ ..] => {
             for tile in tiles {
@@ -276,7 +276,8 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
             for tile in tiles {
                 let at = point(tile)?;
                 let tree = game.trees.iter_mut().find(|t| t.at == at);
-                tree.ok_or(format!("no tree grows at {tile}"))?.cooldown = REGROW;
+                let tree = tree.ok_or(format!("no tree grows at {tile}"))?;
+                (tree.cooldown, tree.hits) = (REGROW, 0);
             }
         }
         ["clear", a, b] => {
@@ -286,7 +287,7 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
                     && (a.1.min(b.1)..=a.1.max(b.1)).contains(&p.1)
             };
             game.trees.retain(|t| !inside(t.at));
-            game.drops.retain(|&(_, at)| !inside(at));
+            game.drops.retain(|l| !inside(l.at));
             game.patches.retain(|p| !inside(p.at));
         }
         ["load", logs] => game.line.stored += number::<u32>(logs)?,
