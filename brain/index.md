@@ -1,11 +1,14 @@
 # Brain
 
 ## Codebase
+- [[codebase/build-and-verify]]
 - [[codebase/index]]
 - [[codebase/project-direction]]
 - [[codebase/simulation-and-rendering]]
 
 ## Plans
+- [[plans/01-hotbar/overview]]
+- [[plans/01-hotbar/testing]]
 - [[plans/conveyor-playtest]]
 - [[plans/index]]
 

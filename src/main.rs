@@ -1,7 +1,11 @@
+mod hotbar;
+mod hud;
 mod placement;
 mod simulation;
-use bevy::prelude::*;
-use simulation::{CYCLE, EDGE, Game, Point, Route, Target, noise};
+use bevy::sprite::Anchor;
+use bevy::{prelude::*, window::WindowResizeConstraints};
+use hotbar::Item;
+use simulation::{CYCLE, EDGE, Game, IMPACT, Point, Route, SWING, TREE_RISE, Target, noise};
 
 const TILE: f32 = 48.;
 // The lower rail shifts the horizontal tread two source pixels above center.
@@ -10,6 +14,7 @@ const TREAD_RISE: f32 = 2. * TILE / 16.;
 const BELT_LOG_SIZE: f32 = TILE * 8. / 12.;
 // Leave room for a centered log on the tile adjacent to either machine.
 const MACHINE_SIZE: f32 = 2. * TILE - BELT_LOG_SIZE;
+const AXE_SIZE: f32 = 42.;
 
 #[derive(Resource)]
 struct Session(Game);
@@ -17,11 +22,25 @@ struct Session(Game);
 #[derive(Component)]
 struct Worker;
 #[derive(Component)]
+struct HeldAxe;
+type AxeOnly = (With<HeldAxe>, Without<Worker>);
+#[derive(Component)]
 struct TreeSprite(usize);
 #[derive(Component)]
-struct Selector;
+struct GroundItem(Point);
+#[derive(Component, Clone, Copy)]
+enum Selector {
+    Swing,
+    Interact,
+}
 #[derive(Component)]
 struct Progress;
+type ProgressBar = (
+    With<Progress>,
+    Without<Worker>,
+    Without<TreeSprite>,
+    Without<HeldAxe>,
+);
 #[derive(Component)]
 struct BeltLog(usize);
 #[derive(Component)]
@@ -29,12 +48,8 @@ struct ArrowStrip {
     source: Rect,
     direction: Vec2,
 }
-#[derive(Component)]
-struct Inventory;
 #[derive(Component, Clone, Copy)]
 enum Count {
-    Wood,
-    Planks,
     Stored,
     Ready,
 }
@@ -43,6 +58,7 @@ fn main() {
     App::new()
         .insert_resource(Session(Game::new()))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
+        .init_resource::<hud::ItemDrag>()
         .add_plugins(
             DefaultPlugins
                 .set(ImagePlugin::default_nearest())
@@ -50,22 +66,32 @@ fn main() {
                     primary_window: Some(Window {
                         title: "Delve".into(),
                         resolution: (1152_f32, 720_f32).into(),
+                        resize_constraints: WindowResizeConstraints {
+                            min_width: hud::MIN_WINDOW_WIDTH,
+                            min_height: 360.,
+                            ..default()
+                        },
                         ..default()
                     }),
                     ..default()
                 }),
         )
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup, hud::spawn))
         .add_systems(
             Update,
             (
                 play,
                 follow,
-                placement::drag_belt,
+                hud::equip,
+                placement::pointer,
                 draw,
+                highlight,
+                bob_drops,
                 move_logs,
                 animate_belt,
                 counts,
+                hud::show,
+                hud::show_drag,
             )
                 .chain(),
         )
@@ -96,6 +122,14 @@ fn block(w: f32, h: f32, rgb: u32) -> Sprite {
     )
 }
 
+fn planks(c: &mut ChildSpawnerCommands, x: f32) {
+    for i in 0..3 {
+        let y = 9. - i as f32 * 9.;
+        c.spawn((block(32., 10., 0x302432), Transform::from_xyz(x, y, 2.)));
+        c.spawn((block(26., 6., 0xffbe70), Transform::from_xyz(x, y, 3.)));
+    }
+}
+
 fn counter(kind: Count, x: f32, y: f32) -> impl Bundle {
     (
         kind,
@@ -108,31 +142,17 @@ fn counter(kind: Count, x: f32, y: f32) -> impl Bundle {
     )
 }
 
-fn stock_panel(commands: &mut Commands, town: &Handle<Image>, at: Vec3, items: &[Count]) -> Entity {
-    let width = items.len() as f32 * 100.;
+fn stock_panel(commands: &mut Commands, town: &Handle<Image>, at: Vec3, item: Count) -> Entity {
     commands
-        .spawn((
-            block(width + 2., 50., 0x302432),
-            Transform::from_translation(at),
-        ))
+        .spawn((block(102., 50., 0x302432), Transform::from_translation(at)))
         .with_children(|c| {
-            for (i, &item) in items.iter().enumerate() {
-                let x = i as f32 * 100. - width / 2. + 50.;
-                c.spawn((block(98., 44., 0x523e48), Transform::from_xyz(x, 0., 1.)));
-                c.spawn(counter(item, x + 16., 0.));
-                let icon = x - 26.;
-                match item {
-                    Count::Wood | Count::Stored => {
-                        c.spawn((tile(town, 10, 8, 1, 36.), Transform::from_xyz(icon, 0., 2.)));
-                    }
-                    Count::Planks | Count::Ready => {
-                        for i in 0..3 {
-                            let y = 9. - i as f32 * 9.;
-                            c.spawn((block(32., 10., 0x302432), Transform::from_xyz(icon, y, 2.)));
-                            c.spawn((block(26., 6., 0xffbe70), Transform::from_xyz(icon, y, 3.)));
-                        }
-                    }
+            c.spawn((block(98., 44., 0x523e48), Transform::from_xyz(0., 0., 1.)));
+            c.spawn(counter(item, 16., 0.));
+            match item {
+                Count::Stored => {
+                    c.spawn((tile(town, 10, 8, 1, 36.), Transform::from_xyz(-26., 0., 2.)));
                 }
+                Count::Ready => planks(c, -26.),
             }
         })
         .id()
@@ -174,54 +194,51 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>, session: Res<Session>
         commands.spawn((
             TreeSprite(i),
             tile(&town, if gold { 3 } else { 4 }, 0, 2, TILE),
-            Transform::from_xyz(p.x, p.y + 23., 50. - t.at.1),
+            Transform::from_xyz(p.x, p.y + TREE_RISE * TILE, 50. - t.at.1),
         ));
     }
-    commands.spawn((Worker, tile(&factory, 0, 10, 1, 54.), Transform::default()));
+    for &(item, at) in &session.0.drops {
+        let p = pos(at);
+        commands
+            .spawn((
+                GroundItem(at),
+                // The icon sits two layers above this, just under a worker on the same row.
+                Transform::from_xyz(p.x, p.y, 48.4 - at.1),
+                Visibility::default(),
+            ))
+            .with_children(|c| hud::icon(c, item, &assets));
+    }
     commands
-        .spawn((
-            Selector,
-            Sprite::from_color(Color::NONE, Vec2::ONE),
-            Transform::default(),
-        ))
+        .spawn((Worker, tile(&factory, 0, 10, 1, 54.), Transform::default()))
         .with_children(|c| {
-            for side in [-1., 1.] {
-                for end in [-1., 1.] {
-                    c.spawn((
-                        block(15., 4., 0xfff6b6),
-                        Transform::from_xyz(side * 27., end * 33., 1.),
-                    ));
-                    c.spawn((
-                        block(4., 15., 0xfff6b6),
-                        Transform::from_xyz(side * 33., end * 27., 1.),
-                    ));
-                }
-            }
+            let mut axe = tile(&town, 7, 10, 1, AXE_SIZE);
+            // The bottom of the handle, which is where the hand holds it.
+            axe.anchor = Anchor::Custom(Vec2::new(0., -6. / 16.));
+            c.spawn((HeldAxe, axe, Transform::default(), Visibility::Hidden));
         });
-    let hud = stock_panel(
-        &mut commands,
-        &town,
-        Vec3::ZERO,
-        &[Count::Wood, Count::Planks],
-    );
-    commands.entity(hud).insert(Inventory).with_children(|c| {
-        for slot in 0..2 {
-            let x = slot as f32 * 68. - 71.;
-            c.spawn((block(60., 60., 0x302432), Transform::from_xyz(x, -65., 1.)));
-            c.spawn((
-                tile(&factory, 3, 8 - slot, 1, 44.),
-                Transform::from_xyz(x + 5., -65., 2.),
-            ));
-            c.spawn((
-                Text2d::new((slot + 1).to_string()),
-                TextFont {
-                    font_size: 16.,
-                    ..default()
-                },
-                Transform::from_xyz(x - 21., -47., 3.),
-            ));
-        }
-    });
+    for selector in [Selector::Swing, Selector::Interact] {
+        commands
+            .spawn((
+                selector,
+                Sprite::from_color(Color::NONE, Vec2::ONE),
+                Transform::default(),
+                Visibility::Hidden,
+            ))
+            .with_children(|c| {
+                for side in [-1., 1.] {
+                    for end in [-1., 1.] {
+                        c.spawn((
+                            block(15., 4., 0xfff6b6),
+                            Transform::from_xyz(side * 27., end * 33., 1.),
+                        ));
+                        c.spawn((
+                            block(4., 15., 0xfff6b6),
+                            Transform::from_xyz(side * 33., end * 27., 1.),
+                        ));
+                    }
+                }
+            });
+    }
 }
 
 fn play(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut session: ResMut<Session>) {
@@ -247,20 +264,55 @@ fn follow(
     session: Res<Session>,
     windows: Query<&Window>,
     mut camera: Query<&mut Transform, With<Camera2d>>,
-    mut hud: Query<&mut Transform, (With<Inventory>, Without<Camera2d>)>,
+    mut slots: Query<(&hud::Slot, &mut Transform), Without<Camera2d>>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let half = Vec2::new(window.width(), window.height()) * 0.5;
-    let limit = (Vec2::splat((EDGE as f32 + 0.5) * TILE) - half).max(Vec2::ZERO);
-    let center = pos(session.0.player).clamp(-limit, limit).round();
+    let size = window.size();
+    let half = size * 0.5;
+    let edge = Vec2::splat((EDGE as f32 + 0.5) * TILE);
+    let limit = (edge - half).max(Vec2::ZERO);
+    // The camera may pass the southern edge, so the bar never covers the player.
+    let south = (edge + Vec2::Y * hud::BAR_HEIGHT - half).max(Vec2::ZERO);
+    let center = pos(session.0.player).clamp(-south, limit).round();
     for mut t in &mut camera {
         t.translation = center.extend(t.translation.z);
     }
-    for mut t in &mut hud {
-        t.translation = (center + Vec2::new(122. - half.x, half.y - 46.))
-            .round()
-            .extend(200.);
+    for (slot, mut t) in &mut slots {
+        let p = hud::slot_rect(size, slot.index).center() - half;
+        t.translation = (center + Vec2::new(p.x, -p.y)).extend(200.);
     }
+}
+
+// Rotation and hand position of the held axe, relative to the worker. `progress` runs
+// from 0 to 1 over a swing and `aim` points from the player to the swing's target.
+fn axe_pose(progress: f32, aim: Vec2, left: bool) -> (f32, Vec2) {
+    // Solved for the unmirrored art, which faces left, then mirrored.
+    let side = if left { -1. } else { 1. };
+    let elevation = aim.y.atan2(aim.x * side);
+    let reach = Vec2::new(-elevation.cos(), elevation.sin());
+    // Turns the upright handle onto the aim.
+    let hit = std::f32::consts::FRAC_PI_2 - elevation;
+    let chest = Vec2::new(0., -8.);
+    let rest = (0.17, Vec2::new(-22., -15.));
+    let impact = IMPACT / SWING;
+    let keys = [
+        (0., rest),
+        (impact * 0.6, (hit - 1.9, chest - reach * 10.)),
+        (impact, (hit, chest + reach * 16.)),
+        (impact + 0.15, (hit + 0.3, chest + reach * 16.)),
+        (1., rest),
+    ];
+    let p = progress.clamp(0., 1.);
+    let i = keys[1..].iter().position(|k| p <= k.0).unwrap();
+    let ((start, from), (end, to)) = (keys[i], keys[i + 1]);
+    let mut t = (p - start) / (end - start);
+    // The chop speeds up into the hit.
+    if i == 1 {
+        t *= t;
+    }
+    let angle = from.0 + (to.0 - from.0) * t;
+    let offset = from.1.lerp(to.1, t);
+    (-side * angle, Vec2::new(-side * offset.x, offset.y))
 }
 
 fn draw(
@@ -268,18 +320,16 @@ fn draw(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut worker: Query<(&mut Transform, &mut Sprite), With<Worker>>,
-    mut trees: Query<(&TreeSprite, &mut Visibility)>,
-    mut indicators: Query<
-        (&mut Transform, &mut Visibility, Option<&Progress>),
-        (
-            Or<(With<Selector>, With<Progress>)>,
-            Without<Worker>,
-            Without<TreeSprite>,
-        ),
-    >,
+    mut axe: Query<(&mut Transform, &mut Sprite, &mut Visibility), AxeOnly>,
+    mut trees: Query<(&TreeSprite, &mut Visibility), Without<HeldAxe>>,
+    mut progress: Query<(&mut Transform, &mut Visibility), ProgressBar>,
 ) {
     use KeyCode::*;
     let g = &session.0;
+    let held = g.hotbar.held() == Some(Item::Axe);
+    let swing = g.swing.as_ref().filter(|_| held);
+    let aim = swing.map_or(Vec2::ZERO, |s| pos(s.aim) - pos(s.from));
+    let mut left = false;
     for (mut t, mut sprite) in &mut worker {
         let mut p = pos(g.player);
         if keys.any_pressed([
@@ -287,13 +337,32 @@ fn draw(
         ]) {
             p.y += (time.elapsed_secs() * 14.).sin().abs() * 4.;
         }
-        if keys.any_pressed([KeyA, ArrowLeft]) {
-            sprite.flip_x = true;
+        // A swing holds the worker toward its aim until it ends.
+        if swing.is_none() {
+            if keys.any_pressed([KeyA, ArrowLeft]) {
+                sprite.flip_x = true;
+            }
+            if keys.any_pressed([KeyD, ArrowRight]) {
+                sprite.flip_x = false;
+            }
+        } else if aim.x != 0. {
+            sprite.flip_x = aim.x < 0.;
         }
-        if keys.any_pressed([KeyD, ArrowRight]) {
-            sprite.flip_x = false;
-        }
+        left = sprite.flip_x;
         t.translation = p.round().extend(50.5 - g.player.1);
+    }
+    let swung = swing.map_or(0., |s| s.elapsed / SWING);
+    let (angle, offset) = axe_pose(swung, aim, left);
+    for (mut t, mut sprite, mut visible) in &mut axe {
+        sprite.flip_x = !left;
+        // Just above the worker, and still below trees a row further south.
+        t.translation = offset.extend(0.05);
+        t.rotation = Quat::from_rotation_z(angle);
+        *visible = if held {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
     for (tree, mut visible) in &mut trees {
         *visible = if g.trees[tree.0].cooldown > 0. {
@@ -302,28 +371,71 @@ fn draw(
             Visibility::Visible
         };
     }
-    for (mut t, mut visible, progress) in &mut indicators {
-        if progress.is_some() {
-            let fraction = g.line.elapsed / CYCLE;
-            t.scale.x = fraction;
-            t.translation = Vec3::new((fraction - 1.) * 48., -28., 1.);
-            *visible = if fraction > 0. {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
+    for (mut t, mut visible) in &mut progress {
+        let fraction = g.line.elapsed / CYCLE;
+        t.scale.x = fraction;
+        t.translation = Vec3::new((fraction - 1.) * 48., -28., 1.);
+        *visible = if fraction > 0. {
+            Visibility::Visible
         } else {
-            let p = match g.target() {
-                Some(Target::Tree(i)) => pos(g.trees[i].at) + Vec2::Y * 23.,
-                Some(Target::Feeder) => pos(g.machines[0].unwrap()) + Vec2::Y * 9.,
-                Some(Target::Mill) => pos(g.machines[1].unwrap()) + Vec2::Y * 9.,
-                None => {
-                    *visible = Visibility::Hidden;
-                    continue;
-                }
-            };
-            *visible = Visibility::Visible;
-            t.translation = p.extend(90.);
+            Visibility::Hidden
+        };
+    }
+}
+
+fn highlight(
+    session: Res<Session>,
+    drag: Res<hud::ItemDrag>,
+    windows: Query<&Window>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+    mut selectors: Query<(&Selector, &mut Transform, &mut Visibility)>,
+) {
+    let g = &session.0;
+    let axe_target = windows
+        .single()
+        .ok()
+        .zip(cameras.single().ok())
+        .filter(|(window, _)| {
+            g.hotbar.held() == Some(Item::Axe)
+                && drag.source().is_none()
+                && window
+                    .cursor_position()
+                    .is_some_and(|p| !hud::over_bar(window.size(), p))
+        })
+        .and_then(|(window, (camera, t))| placement::cursor_world(window, camera, t))
+        .and_then(|world| placement::swing_aim(g, world))
+        .and_then(|aim| g.tree_at(aim));
+    for (selector, mut t, mut visible) in &mut selectors {
+        let p = match selector {
+            Selector::Swing => axe_target.map(|i| pos(g.trees[i].at) + Vec2::Y * TREE_RISE * TILE),
+            Selector::Interact => g.target().map(|target| {
+                let machine = match target {
+                    Target::Feeder => 0,
+                    Target::Mill => 1,
+                };
+                pos(g.machines[machine].unwrap()) + Vec2::Y * 9.
+            }),
+        };
+        let Some(p) = p else {
+            *visible = Visibility::Hidden;
+            continue;
+        };
+        *visible = Visibility::Visible;
+        t.translation = p.extend(90.);
+    }
+}
+
+fn bob_drops(
+    mut commands: Commands,
+    session: Res<Session>,
+    time: Res<Time>,
+    mut drops: Query<(Entity, &GroundItem, &mut Transform)>,
+) {
+    for (entity, drop, mut t) in &mut drops {
+        if session.0.drops.iter().any(|&(_, at)| at == drop.0) {
+            t.translation.y = (pos(drop.0).y + (time.elapsed_secs() * 4.).sin() * 3.).round();
+        } else {
+            commands.entity(entity).despawn();
         }
     }
 }
@@ -332,8 +444,6 @@ fn counts(session: Res<Session>, mut labels: Query<(&Count, &mut Text2d)>) {
     let g = &session.0;
     for (kind, mut label) in &mut labels {
         let value = match kind {
-            Count::Wood => g.wood,
-            Count::Planks => g.planks,
             Count::Stored => g.line.stored,
             Count::Ready => g.line.ready,
         }
@@ -507,10 +617,10 @@ mod tests {
     fn arrows_track_log_distance_on_both_axes() {
         let mut game = Game {
             player: Point(FEEDER.0, -1.),
-            wood: 1,
             line: test_line(),
             ..simulation::test_game()
         };
+        game.hotbar.add(Item::Wood, 1);
         game.interact();
         let mut app = App::new();
         app.insert_resource(Session(game))
@@ -552,10 +662,10 @@ mod tests {
     fn cargo_centers_on_each_tread_and_disappears_in_turns() {
         let mut game = Game {
             player: Point(FEEDER.0, -1.),
-            wood: 1,
             line: test_line(),
             ..simulation::test_game()
         };
+        game.hotbar.add(Item::Wood, 1);
         game.interact();
         let mut app = App::new();
         app.insert_resource(Session(game))
@@ -593,13 +703,82 @@ mod tests {
     }
 
     #[test]
+    fn the_axe_swings_onto_its_aim_mirrors_and_returns_to_rest() {
+        let impact = IMPACT / SWING;
+        for aim in [Vec2::X, Vec2::Y, -Vec2::Y, Vec2::new(3., 2.)] {
+            let mirrored = Vec2::new(-aim.x, aim.y);
+            let (angle, _) = axe_pose(impact, aim, false);
+            let handle = Vec2::from_angle(angle).rotate(Vec2::Y);
+            assert!((handle - aim.normalize()).length() < 0.001, "{aim}");
+            for progress in [0., 0.2, impact, 0.6, 1.] {
+                let (a, p) = axe_pose(progress, aim, false);
+                let (b, q) = axe_pose(progress, mirrored, true);
+                assert!((a + b).abs() < 0.001 && (p - q * Vec2::new(-1., 1.)).length() < 0.001);
+            }
+            let (angle, offset) = axe_pose(0., aim, false);
+            let end = axe_pose(1., aim, false);
+            assert!((end.0 - angle).abs() < 0.001 && (end.1 - offset).length() < 0.001);
+        }
+    }
+
+    #[test]
+    fn a_swing_holds_the_facing_against_the_movement_keys() {
+        let mut game = simulation::test_game();
+        game.hotbar.add(Item::Axe, 1);
+        game.hotbar.equip(2);
+        game.swing_at(Point(game.player.0 + 1., game.player.1));
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(Session(game))
+            .add_systems(Update, draw);
+        let world = app.world_mut();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyA);
+        let worker = world
+            .spawn((Worker, Sprite::default(), Transform::default()))
+            .id();
+        let axe = world
+            .spawn((
+                HeldAxe,
+                Sprite::default(),
+                Transform::default(),
+                Visibility::Hidden,
+            ))
+            .id();
+        app.update();
+        let flips = |app: &App| {
+            let flip = |id| app.world().get::<Sprite>(id).unwrap().flip_x;
+            (flip(worker), flip(axe))
+        };
+        assert_eq!(flips(&app), (false, true));
+        app.world_mut()
+            .resource_mut::<Session>()
+            .0
+            .update(SWING, Point::default());
+        app.update();
+        assert_eq!(flips(&app), (true, false));
+        assert_eq!(
+            app.world().get::<Visibility>(axe),
+            Some(&Visibility::Inherited)
+        );
+        app.world_mut().resource_mut::<Session>().0.hotbar.unequip();
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(axe),
+            Some(&Visibility::Hidden)
+        );
+    }
+
+    #[test]
     fn sprites_and_counters_follow_delivery() {
         let mut game = Game {
             player: Point(FEEDER.0, -1.),
-            wood: 2,
             line: test_line(),
             ..simulation::test_game()
         };
+        game.hotbar.add(Item::Wood, 2);
         game.interact();
         let mut app = App::new();
         app.insert_resource(Session(game))
