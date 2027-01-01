@@ -11,6 +11,7 @@
 - Everything that stands on the ground is depth-sorted by row: trees at `50 - y`, the worker at `50.5 - y`, machines at `49.9 - y`. Keep child offsets well below 1 so they do not cover the next row.
 - `src/gamepad.rs` translates a pad into the mouse button, keys, wheel and cursor, so game systems do not read `Gamepad`. Only analog walking has its own resource, `Stick`, which recordings store. It documents the controls.
 - The stage disables `GilrsPlugin`, and tests spawn a `Gamepad` entity. The engine clears its `just_pressed` before the translation runs, and stick values arrive with their dead zones still in them.
+- `src/trees.rs` owns how trees look. A tree sprite is anchored at the foot of its trunk, so its `Transform` is not the art's centre. It has an `AnimationPlayer` only while it falls or grows, which keeps an idle map free of animation work.
 - Wheel units differ by platform. macOS sends trackpads as pixels and mouse notches as speed-scaled lines. Windows touchpads send fractions of a line.
 - Solid placements are refused on `Game.drops`, otherwise a machine could make a ground item unreachable.
 - `src/placement.rs` converts pointer input to a grid path. A preview may include a temporary endpoint. Committed routes run from feeder to mill regardless of drag direction.

@@ -7,6 +7,7 @@ mod hud;
 mod placement;
 mod simulation;
 mod sound;
+mod trees;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
@@ -34,8 +35,6 @@ struct Worker;
 struct HeldAxe;
 type AxeOnly = (With<HeldAxe>, Without<Worker>);
 #[derive(Component)]
-struct TreeSprite(usize);
-#[derive(Component)]
 struct GroundItem(Point);
 #[derive(Component, Clone, Copy)]
 enum Selector {
@@ -44,12 +43,7 @@ enum Selector {
 }
 #[derive(Component)]
 struct Progress;
-type ProgressBar = (
-    With<Progress>,
-    Without<Worker>,
-    Without<TreeSprite>,
-    Without<HeldAxe>,
-);
+type ProgressBar = (With<Progress>, Without<Worker>, Without<HeldAxe>);
 #[derive(Component)]
 struct BeltLog(usize);
 #[derive(Component)]
@@ -98,7 +92,8 @@ fn windowed(game: Game) -> App {
 }
 
 fn install(app: &mut App, game: Game) {
-    app.insert_resource(Session(game))
+    app.add_plugins(trees::plugin)
+        .insert_resource(Session(game))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
@@ -195,16 +190,14 @@ fn setup(
 ) {
     let town = assets.load("town.png");
     let factory = assets.load("factory.png");
-    commands.spawn(Camera2d);
+    // Multisampling samples past the edge of a tile, which shows as dotted lines along a falling
+    // tree.
+    commands.spawn((Camera2d, Msaa::Off));
     ground::spawn(&mut commands, &mut images);
     for (i, t) in session.0.trees.iter().enumerate() {
-        let p = pos(t.at);
         let gold = t.at.0 + t.at.1 > 10. || i % 7 == 2;
-        commands.spawn((
-            TreeSprite(i),
-            tile(&town, if gold { 3 } else { 4 }, 0, 2, TILE),
-            Transform::from_xyz(p.x, p.y + TREE_RISE * TILE, 50. - t.at.1),
-        ));
+        let sprite = tile(&town, if gold { 3 } else { 4 }, 0, 2, TILE);
+        commands.spawn(trees::bundle(i, t, sprite));
     }
     for &(item, at) in &session.0.drops {
         let p = pos(at);
@@ -343,7 +336,6 @@ fn draw(
     stick: Res<gamepad::Stick>,
     mut worker: Query<(&mut Transform, &mut Sprite), With<Worker>>,
     mut axe: Query<(&mut Transform, &mut Sprite, &mut Visibility), AxeOnly>,
-    mut trees: Query<(&TreeSprite, &mut Visibility), Without<HeldAxe>>,
     mut progress: Query<(&mut Transform, &mut Visibility), ProgressBar>,
 ) {
     let g = &session.0;
@@ -381,13 +373,6 @@ fn draw(
             Visibility::Inherited
         } else {
             Visibility::Hidden
-        };
-    }
-    for (tree, mut visible) in &mut trees {
-        *visible = if g.trees[tree.0].cooldown > 0. {
-            Visibility::Hidden
-        } else {
-            Visibility::Visible
         };
     }
     for (mut t, mut visible) in &mut progress {
