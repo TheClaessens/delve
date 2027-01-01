@@ -1,5 +1,6 @@
 #[cfg(debug_assertions)]
 mod dev;
+mod ground;
 mod hotbar;
 mod hud;
 mod placement;
@@ -7,7 +8,7 @@ mod simulation;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
-use simulation::{CYCLE, EDGE, Game, IMPACT, Point, Route, SWING, TREE_RISE, Target, noise};
+use simulation::{CYCLE, EDGE, Game, IMPACT, Point, Route, SWING, TREE_RISE, Target};
 
 const TILE: f32 = 48.;
 // The lower rail shifts the horizontal tread two source pixels above center.
@@ -176,36 +177,16 @@ fn stock_panel(commands: &mut Commands, town: &Handle<Image>, at: Vec3, item: Co
         .id()
 }
 
-fn setup(mut commands: Commands, assets: Res<AssetServer>, session: Res<Session>) {
+fn setup(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    assets: Res<AssetServer>,
+    session: Res<Session>,
+) {
     let town = assets.load("town.png");
     let factory = assets.load("factory.png");
     commands.spawn(Camera2d);
-    for y in -EDGE..=EDGE {
-        for x in -EDGE..=EDGE {
-            let hash = noise(x, y);
-            let (col, row) = if x.abs() <= 4 && y.abs() <= 1 {
-                (
-                    (1 + if x.abs() == 4 { x.signum() } else { 0 }) as u32,
-                    (2 - y) as u32,
-                )
-            } else if x == 0 || y == 0 {
-                (7, 3)
-            } else {
-                (
-                    match hash % 41 {
-                        0 => 2,
-                        1..=7 => 1,
-                        _ => 0,
-                    },
-                    0,
-                )
-            };
-            commands.spawn((
-                tile(&town, col, row, 1, TILE),
-                Transform::from_xyz(x as f32 * TILE, y as f32 * TILE, -5.),
-            ));
-        }
-    }
+    ground::spawn(&mut commands, &mut images);
     for (i, t) in session.0.trees.iter().enumerate() {
         let p = pos(t.at);
         let gold = t.at.0 + t.at.1 > 10. || i % 7 == 2;
