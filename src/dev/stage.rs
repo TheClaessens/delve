@@ -15,7 +15,7 @@ use bevy::render::{
     view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use bevy::time::TimeUpdateStrategy;
-use bevy::transform::TransformSystems;
+use bevy::ui::{IsDefaultUiCamera, UiSystems};
 use bevy::winit::WinitPlugin;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -33,30 +33,24 @@ pub struct Stage {
     pictures: HashMap<u64, Image>,
 }
 
+const CURSOR: f32 = 14.;
+
 #[derive(Component)]
 struct Cursor;
 
-// Runs after the camera has moved and before sprites are placed.
 fn draw_cursor(
     windows: Query<&Window>,
     mouse: Res<ButtonInput<MouseButton>>,
-    cameras: Query<(&Camera, &Transform), Without<Cursor>>,
-    mut cursors: Query<(&mut Transform, &mut Visibility), With<Cursor>>,
+    mut cursors: Query<(&mut UiTransform, &mut Visibility), With<Cursor>>,
 ) {
     let at = windows.single().ok().and_then(Window::cursor_position);
-    let at = at.and_then(|at| {
-        let (camera, t) = cameras.single().ok()?;
-        camera.viewport_to_world_2d(&(*t).into(), at).ok()
-    });
     let pressed = mouse.get_pressed().next().is_some();
     for (mut t, mut visible) in &mut cursors {
         *visible = Visibility::Hidden;
         if let Some(at) = at {
-            *t = Transform::from_translation(at.extend(900.)).with_scale(Vec3::splat(if pressed {
-                1.5
-            } else {
-                1.
-            }));
+            let corner = at - CURSOR / 2.;
+            t.translation = Val2::px(corner.x, corner.y);
+            t.scale = Vec2::splat(if pressed { 1.5 } else { 1. });
             *visible = Visibility::Visible;
         }
     }
@@ -117,7 +111,7 @@ impl Stage {
             .add_systems(
                 PostUpdate,
                 draw_cursor
-                    .before(TransformSystems::Propagate)
+                    .before(UiSystems::Prepare)
                     .before(VisibilitySystems::VisibilityPropagate),
             );
         while app.plugins_state() == PluginsState::Adding {
@@ -153,19 +147,29 @@ impl Stage {
         );
         image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
         let picture = world.resource_mut::<Assets<Image>>().add(image);
-        let mut targets = world.query::<&mut RenderTarget>();
-        *targets.single_mut(world).map_err(|e| e.to_string())? =
-            RenderTarget::Image(picture.clone().into());
+        let mut cameras = world.query_filtered::<Entity, With<RenderTarget>>();
+        let camera = cameras.single(world).map_err(|e| e.to_string())?;
+        // By default the hotbar would only go to a camera that draws to a window.
+        world.entity_mut(camera).insert((
+            RenderTarget::Image(picture.clone().into()),
+            IsDefaultUiCamera,
+        ));
         self.picture = Some(picture);
         // The system cursor is not part of a picture, so draw one.
-        world
-            .spawn((
-                Cursor,
-                block(14., 14., 0x302432),
-                Transform::default(),
-                Visibility::Hidden,
-            ))
-            .with_child((block(8., 8., 0xffffff), Transform::from_xyz(0., 0., 1.)));
+        world.spawn((
+            Cursor,
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(CURSOR),
+                height: px(CURSOR),
+                border: px(3.).all(),
+                ..default()
+            },
+            BorderColor::all(rgb(0x302432)),
+            BackgroundColor(Color::WHITE),
+            GlobalZIndex(2),
+            Visibility::Hidden,
+        ));
         let sheets = ["town.png", "factory.png"]
             .map(|name| world.resource::<AssetServer>().load::<Image>(name));
         let start = Instant::now();
@@ -206,6 +210,14 @@ impl Stage {
 
     pub fn cursor(&mut self) -> Option<Vec2> {
         self.window().cursor_position()
+    }
+
+    // The cursor position that points at a hotbar slot.
+    pub fn slot(&mut self, index: usize) -> Vec2 {
+        let world = self.app.world_mut();
+        let mut slots = world.query::<(&hud::Slot, hud::Area)>();
+        let slot = slots.iter(world).find(|s| s.0.0 == index);
+        hud::rect(slot.expect("the bar has every slot").1).center()
     }
 
     // The cursor position that points at a tile.

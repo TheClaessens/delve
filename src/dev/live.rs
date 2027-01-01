@@ -49,7 +49,7 @@ fn record_from(world: &mut World, scenario: Option<&Path>) {
 
 // Replaces the game in the same window. Call it between frames or before the game's systems.
 pub fn restart(world: &mut World, game: Game) {
-    let mut placed = world.query_filtered::<Entity, With<Transform>>();
+    let mut placed = world.query_filtered::<Entity, Or<(With<Transform>, With<Node>)>>();
     let placed: Vec<Entity> = placed.iter(world).collect();
     for entity in placed {
         // A child is already gone with its parent.
@@ -239,7 +239,10 @@ mod tests {
 
     fn sprites(stage: &mut Stage) -> usize {
         let world = stage.app().world_mut();
-        world.query::<&Sprite>().iter(world).count()
+        world
+            .query_filtered::<(), Or<(With<Sprite>, With<Node>)>>()
+            .iter(world)
+            .count()
     }
 
     fn clock(stage: &mut Stage) -> &Time<Virtual> {

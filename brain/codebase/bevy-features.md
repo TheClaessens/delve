@@ -8,8 +8,7 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 | --- | --- |
 | Tilemap chunks | The ground as one entity instead of one sprite per tile |
 | Audio | Sounds for chopping, picking up, placing and the running mill |
-| Bevy UI, picking, scenes (BSN) | The hotbar, with layout and dragging done by the engine |
-| Camera projection, pinch gestures | Zoom. Needs a hotbar outside the world |
+| Camera projection, pinch gestures | Zoom |
 | Gamepads | Playing without a mouse and keyboard |
 | Animation, easing curves | Trees that fall and grow back |
 | Sprite materials | Wind in the trees |
@@ -22,6 +21,7 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 ## Does not fit
 
 - **Fixed timestep.** The production line already advances in fixed steps and walking in substeps, and recordings depend on the current frame times.
+- **Picking for the hotbar.** See [[codebase/simulation-and-rendering]].
 - **Picking for the world.** `placement::swing_aim` has rules that picking cannot express, such as a tree in front of a machine.
 - **Bevy's screenshot and video recording.** `src/dev/film.rs` films without a window and gives the same frames every time.
 - **3D, PBR, glTF, Solari, atmosphere, meshlets, DLSS.** The game is flat pixel art.

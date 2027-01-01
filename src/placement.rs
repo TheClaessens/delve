@@ -189,9 +189,7 @@ pub fn pointer(
         }
         return;
     }
-    let over_bar = window
-        .cursor_position()
-        .is_some_and(|p| hud::over_bar(window.size(), p));
+    let over_bar = item_drag.over_bar;
     let pressed = mouse.just_pressed(left) && !over_bar;
     // Equipping a machine ends a belt drag, and putting it away removes its ghost.
     if (machine.is_some() && !drag.path.is_empty()) || (machine.is_none() && drag.ghost.is_some()) {
@@ -360,42 +358,15 @@ fn rebuild(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::input::mouse::AccumulatedMouseScroll;
-    use bevy::render::{camera::camera_system, texture::ManualTextureViews};
-    use bevy::window::{PrimaryWindow, WindowCreated, WindowResized, WindowScaleFactorChanged};
     use simulation::{FEEDER, MACHINE};
 
     // An 800x600 window with the camera on the map origin.
     fn app() -> (App, Entity) {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Image>()
-            .init_resource::<ManualTextureViews>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<AccumulatedMouseScroll>()
-            .init_resource::<hud::ItemDrag>()
-            .init_resource::<Drag>()
-            .insert_resource(Session(Game::new()))
-            .add_message::<WindowCreated>()
-            .add_message::<WindowResized>()
-            .add_message::<WindowScaleFactorChanged>()
-            .add_systems(
-                Update,
-                (camera_system, hud::equip, pointer, move_logs, animate_belt).chain(),
-            );
-        let window = app
-            .world_mut()
-            .spawn((
-                Window {
-                    focused: true,
-                    resolution: (800, 600).into(),
-                    ..default()
-                },
-                PrimaryWindow,
-            ))
-            .id();
-        app.world_mut().spawn(Camera2d);
+        let (mut app, window) = hud::tests::app();
+        app.init_resource::<Drag>().add_systems(
+            Update,
+            (hud::equip, pointer, move_logs, animate_belt).chain(),
+        );
         (app, window)
     }
 
@@ -429,8 +400,7 @@ mod tests {
 
     // The world position under the middle of a hotbar slot.
     fn bar(slot: usize) -> Point {
-        let p = hud::slot_rect(Vec2::new(800., 600.), slot).center();
-        Point((p.x - 400.) / TILE, (300. - p.y) / TILE)
+        Point((slot as f32 * 68. - 204.) / TILE, -258. / TILE)
     }
 
     fn game(app: &App) -> &Game {
