@@ -11,6 +11,7 @@ mod save;
 mod simulation;
 mod sound;
 mod trees;
+mod wind;
 mod zoom;
 use bevy::app::PluginGroupBuilder;
 use bevy::input_focus::pointer_focus::PointerFocusPlugin;
@@ -119,7 +120,7 @@ fn windowed(game: Game) -> App {
 }
 
 fn install(app: &mut App, game: Game) {
-    app.add_plugins((cursor::plugin, trees::plugin))
+    app.add_plugins((cursor::plugin, trees::plugin, wind::plugin))
         .insert_resource(Session(game, None))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()

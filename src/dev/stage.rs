@@ -18,6 +18,7 @@ use bevy::render::{
     settings::WgpuSettings,
     view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use bevy::shader::Shader;
 use bevy::time::TimeUpdateStrategy;
 use bevy::ui::{IsDefaultUiCamera, UiSystems};
 use bevy::window::{CursorIcon, SystemCursorIcon};
@@ -210,13 +211,19 @@ impl Stage {
         ));
         let sheets = ["town.png", "factory.png"]
             .map(|name| world.resource::<AssetServer>().load::<Image>(name));
+        let shader = world.resource::<AssetServer>().load::<Shader>(wind::SHADER);
         let start = Instant::now();
         while !sheets
             .iter()
             .all(|s| self.app.world().resource::<AssetServer>().is_loaded(s))
+            || !self
+                .app
+                .world()
+                .resource::<AssetServer>()
+                .is_loaded(&shader)
         {
             if start.elapsed() > Duration::from_secs(20) {
-                return Err("The sprite sheets did not load.".into());
+                return Err("The sprite sheets or the shader did not load.".into());
             }
             self.still();
         }
@@ -388,8 +395,9 @@ mod tests {
         // The watcher reports real paths, and the temporary folder sits behind a link.
         let folder = folder.canonicalize().unwrap();
         let original = scenario::root().join("assets");
-        for sheet in ["town.png", "factory.png"] {
-            fs::copy(original.join(sheet), folder.join(sheet)).unwrap();
+        fs::create_dir(folder.join("shaders")).unwrap();
+        for file in ["town.png", "factory.png", wind::SHADER] {
+            fs::copy(original.join(file), folder.join(file)).unwrap();
         }
         let path = folder.to_str().unwrap();
         let mut stage = Stage::with(Game::new(), true, path, |_| {}).unwrap();

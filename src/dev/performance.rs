@@ -96,7 +96,10 @@ mod tests {
     #[test]
     fn f_shows_the_numbers_and_a_restart_keeps_them() {
         let captures = std::env::temp_dir().join(format!("delve-perf-{}", std::process::id()));
-        let mut stage = Stage::with(Game::new(), true, "assets", |app| {
+        // Trees sway, which would change the picture too.
+        let mut game = Game::new();
+        game.trees.clear();
+        let mut stage = Stage::with(game, true, "assets", |app| {
             app.add_plugins(PerformancePlugin);
             live::install(app, None, &captures);
         })
