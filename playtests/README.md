@@ -61,6 +61,7 @@ A recording is a scenario with one `frame` step for each frame, so it works ever
 
 - `./dev snap captures/report-1.txt` shows the start and the end.
 - `./dev video captures/report-1.txt last 10` films the last ten seconds.
+- `./dev trace captures/report-1.txt` prints every change in the hotbar, the machines and the stove with its time. `at 20 28.5` at the end also saves pictures of those seconds.
 - `./dev test captures/report-1.txt` plays it again and fails if the game panics.
 
 The same build replays a recording exactly. Time stands still in the pause menu, so a video of a recording skips it. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.

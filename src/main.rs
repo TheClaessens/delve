@@ -126,6 +126,8 @@ fn windowed(game: Game) -> App {
 }
 
 fn install(app: &mut App, game: Game) {
+    // The engine lays out texts only while one is in view and forgets what changed meanwhile.
+    app.register_required_components::<Text2d, NoFrustumCulling>();
     app.add_plugins((cursor::plugin, trees::plugin, wind::plugin))
         .add_plugins((forage::plugin, stove::plugin))
         .insert_resource(Session(game, None))
@@ -198,8 +200,6 @@ fn counter(kind: Count, x: f32, y: f32) -> impl Bundle {
             ..default()
         },
         Transform::from_xyz(x, y, 4.),
-        // The engine lays out texts only while one is in view and forgets what changed meanwhile.
-        NoFrustumCulling,
     )
 }
 

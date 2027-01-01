@@ -30,6 +30,14 @@ pub struct Run {
     folder: Option<PathBuf>,
     pub saved: Vec<PathBuf>,
     film: Option<Film>,
+    trace: Option<Trace>,
+}
+
+// Prints each change in the game with its time, and takes pictures at some of those times.
+struct Trace {
+    time: Duration,
+    last: String,
+    pictures: Vec<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +97,16 @@ pub fn play_all(scenarios: &[Scenario]) -> Vec<Outcome> {
 
 // One line with everything a script can check.
 pub fn describe(g: &Game) -> String {
+    let Point(x, y) = g.player;
+    format!(
+        "player {x:.2},{y:.2}; hunger {:.0}; {}",
+        g.hunger,
+        belongings(g)
+    )
+}
+
+// The part that changes only when something happens.
+fn belongings(g: &Game) -> String {
     let at =
         |p: Option<Point>| p.map_or("nowhere".into(), |p| format!("{},{}", p.0 + 0., p.1 + 0.));
     let bar = g.hotbar.slots.iter().flatten();
@@ -96,9 +114,7 @@ pub fn describe(g: &Game) -> String {
         .map(|s| format!("{} {:?}", s.count, s.item).to_lowercase())
         .collect();
     format!(
-        "player {:.2},{:.2}; hotbar {}; holding {}; feeder at {}, stored {}; mill at {}, ready {}; belt {}, logs {}; hunger {:.0}; stove at {}, wood {}, mushrooms {}, cooking {}, cooked {}",
-        g.player.0,
-        g.player.1,
+        "hotbar {}; holding {}; feeder at {}, stored {}; mill at {}, ready {}; belt {}, logs {}; stove at {}, wood {}, mushrooms {}, cooking {}, cooked {}",
         bar.join(", "),
         g.hotbar
             .held()
@@ -109,7 +125,6 @@ pub fn describe(g: &Game) -> String {
         g.line.ready,
         g.line.route.len(),
         g.line.logs.len(),
-        g.hunger,
         at(g.stove.at),
         g.stove.wood,
         g.stove.mushrooms,
@@ -183,6 +198,7 @@ impl Run {
             folder,
             saved: vec![],
             film: None,
+            trace: None,
         })
     }
 
@@ -216,6 +232,37 @@ impl Run {
             eprintln!("{problem}");
             self.film = None;
         }
+        self.note_changes(time);
+    }
+
+    fn note_changes(&mut self, frame: Duration) {
+        let Some(trace) = &mut self.trace else { return };
+        trace.time += frame;
+        let time = trace.time.as_secs_f32();
+        let game = self.stage.game();
+        let state = belongings(game);
+        if state != trace.last {
+            let Point(x, y) = game.player;
+            println!("{time:7.2}  at {x:.1},{y:.1}; {state}");
+            trace.last = state;
+        }
+        let due = |at: &mut f32| *at <= time;
+        let due: Vec<f32> = trace.pictures.extract_if(.., due).collect();
+        for at in due {
+            if let Err(problem) = self.snap(&format!("at-{at}").replace('.', "-")) {
+                eprintln!("{problem}");
+            }
+        }
+    }
+
+    // Plays the script and tells what changed and when.
+    pub fn trace(&mut self, scenario: &Scenario, pictures: Vec<f32>) -> Outcome {
+        self.trace = Some(Trace {
+            time: Duration::ZERO,
+            last: String::new(),
+            pictures,
+        });
+        self.play(scenario)
     }
 
     // Films the whole script or the last seconds of a recording, and also what led to a failure.

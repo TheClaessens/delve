@@ -30,6 +30,10 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 - **Feathers.** Its look is made for editors.
 - **Accessibility labels, fonts and text input.** They need copy or type choices from the creator.
 
+## Worked around
+
+- **`Text2d` layout.** Bevy 0.20 drops a text change while no text is in view, so `install` in `src/main.rs` turns culling off for all of them. After an upgrade, remove that line and see whether `counters_that_change_out_of_view_are_drawn_anew` still passes.
+
 ## Waits for a design decision
 
 - **Bloom, vignette, fullscreen materials, 2D lighting.** Useful once there is a day and night or an underground.

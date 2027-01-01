@@ -114,9 +114,14 @@ impl Scenario {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let text = fs::read_to_string(path)
             .map_err(|_| format!("There is no scenario `{name}`. Run ./dev list to see them."))?;
+        // A game that is still being played may have written half of its last frame.
+        let whole = match text.rsplit_once('\n') {
+            Some((whole, rest)) if rest.starts_with("frame") => whole,
+            _ => &text,
+        };
         Ok(Self {
             path: path.into(),
-            ..Self::parse(&name, &text)
+            ..Self::parse(&name, whole)
         })
     }
 
@@ -327,6 +332,19 @@ mod tests {
         assert_eq!(game.line.route, simulation::test_line().route);
         assert_eq!(game.hotbar.held(), Some(Item::Wood));
         assert!(game.trees.is_empty() && game.line.ready > 0 && game.line.stored > 0);
+    }
+
+    #[test]
+    fn a_recording_still_being_written_loses_only_its_unfinished_frame() {
+        let path = std::env::temp_dir().join(format!("delve-half-{}.txt", std::process::id()));
+        for (text, frames) in [
+            ("---\nframe 8 +E\nframe 83", 1),
+            ("---\nframe 8\nframe 83\n", 2),
+        ] {
+            fs::write(&path, text).unwrap();
+            assert_eq!(Scenario::read(&path).unwrap().script.len(), frames);
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
