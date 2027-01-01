@@ -235,7 +235,7 @@ mod tests {
                         let side = (edge - half.x).max(0.);
                         assert!(at.x.abs() <= side + slack, "{context}");
                         assert!(at.y <= (edge - half.y).max(0.) + slack, "{context}");
-                        let bar = hud::BAR_HEIGHT * scale;
+                        let bar = hud::HEIGHT * scale;
                         assert!(at.y >= -(edge + bar - half.y).max(0.) - slack, "{context}");
                         // The tile under the player is on screen and above the bar.
                         let from_bottom = y * TILE - (at.y - half.y);

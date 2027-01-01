@@ -23,6 +23,14 @@ struct Summary {
     // Logs waiting in the feeder and planks waiting at the mill.
     stored: u32,
     ready: u32,
+    // From 0 to 100.
+    hunger: f32,
+    stove: Option<Vec2>,
+    // What waits in its two slots, whether a stew is on and how many are ready.
+    stove_wood: u32,
+    stove_mushrooms: u32,
+    cooking: bool,
+    cooked: u32,
     // The belt length in tiles and the logs on it.
     belt: usize,
     logs: usize,
@@ -71,6 +79,12 @@ fn summarize(session: Res<Session>, clock: Res<Time<Virtual>>, mut summary: ResM
         mill: g.machines[1].map(tile),
         stored: g.line.stored,
         ready: g.line.ready,
+        hunger: g.hunger,
+        stove: g.stove.at.map(tile),
+        stove_wood: g.stove.wood,
+        stove_mushrooms: g.stove.mushrooms,
+        cooking: g.stove.cooking,
+        cooked: g.stove.ready,
         belt: g.line.route.len(),
         logs: g.line.logs.len(),
         paused: clock.is_paused(),

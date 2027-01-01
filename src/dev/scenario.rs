@@ -1,7 +1,7 @@
 // A scenario is a text file in playtests/ that describes a starting situation.
 // playtests/README.md documents the format.
 use super::*;
-use simulation::REGROW;
+use simulation::{Patch, REGROW, STARVING};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -60,6 +60,9 @@ pub fn item(text: &str) -> Result<Item, String> {
         "axe" => Item::Axe,
         "wood" => Item::Wood,
         "planks" => Item::Planks,
+        "stove" => Item::Stove,
+        "mushroom" => Item::Mushroom,
+        "stew" => Item::Stew,
         _ => return Err(format!("`{text}` is not an item")),
     })
 }
@@ -111,9 +114,14 @@ impl Scenario {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let text = fs::read_to_string(path)
             .map_err(|_| format!("There is no scenario `{name}`. Run ./dev list to see them."))?;
+        // A game that is still being played may have written half of its last frame.
+        let whole = match text.rsplit_once('\n') {
+            Some((whole, rest)) if rest.starts_with("frame") => whole,
+            _ => &text,
+        };
         Ok(Self {
             path: path.into(),
-            ..Self::parse(&name, &text)
+            ..Self::parse(&name, whole)
         })
     }
 
@@ -195,9 +203,14 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
             }
             game.player = p;
         }
-        [machine @ ("feeder" | "mill"), at] => {
+        [machine @ ("feeder" | "mill" | "stove"), at] => {
             let (x, y) = grid(at)?;
-            if !game.place((machine == "mill") as usize, Point(x as f32, y as f32)) {
+            let machine = match machine {
+                "feeder" => Target::Feeder,
+                "mill" => Target::Mill,
+                _ => Target::Stove,
+            };
+            if !game.place(machine, Point(x as f32, y as f32)) {
                 return Err("something is in the way here".into());
             }
         }
@@ -242,6 +255,23 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
                 game.plant(x, y);
             }
         }
+        ["mushrooms", ref tiles @ ..] => {
+            for tile in tiles {
+                let (x, y) = grid(tile)?;
+                let at = Point(x as f32, y as f32);
+                if !game.allows_belt(at) {
+                    return Err(format!("something is in the way at {tile}"));
+                }
+                game.patches.push(Patch { at, cooldown: 0. });
+            }
+        }
+        ["hunger", amount] => {
+            let hunger: f32 = number(amount)?;
+            if !(0. ..=STARVING).contains(&hunger) {
+                return Err("choose between 0 and 100".into());
+            }
+            game.hunger = hunger;
+        }
         ["fell", ref tiles @ ..] => {
             for tile in tiles {
                 let at = point(tile)?;
@@ -257,6 +287,7 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
             };
             game.trees.retain(|t| !inside(t.at));
             game.drops.retain(|&(_, at)| !inside(at));
+            game.patches.retain(|p| !inside(p.at));
         }
         ["load", logs] => game.line.stored += number::<u32>(logs)?,
         ["run", seconds] => {
@@ -301,6 +332,19 @@ mod tests {
         assert_eq!(game.line.route, simulation::test_line().route);
         assert_eq!(game.hotbar.held(), Some(Item::Wood));
         assert!(game.trees.is_empty() && game.line.ready > 0 && game.line.stored > 0);
+    }
+
+    #[test]
+    fn a_recording_still_being_written_loses_only_its_unfinished_frame() {
+        let path = std::env::temp_dir().join(format!("delve-half-{}.txt", std::process::id()));
+        for (text, frames) in [
+            ("---\nframe 8 +E\nframe 83", 1),
+            ("---\nframe 8\nframe 83\n", 2),
+        ] {
+            fs::write(&path, text).unwrap();
+            assert_eq!(Scenario::read(&path).unwrap().script.len(), frames);
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

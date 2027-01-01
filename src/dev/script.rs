@@ -30,6 +30,14 @@ pub struct Run {
     folder: Option<PathBuf>,
     pub saved: Vec<PathBuf>,
     film: Option<Film>,
+    trace: Option<Trace>,
+}
+
+// Prints each change in the game with its time, and takes pictures at some of those times.
+struct Trace {
+    time: Duration,
+    last: String,
+    pictures: Vec<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +97,16 @@ pub fn play_all(scenarios: &[Scenario]) -> Vec<Outcome> {
 
 // One line with everything a script can check.
 pub fn describe(g: &Game) -> String {
+    let Point(x, y) = g.player;
+    format!(
+        "player {x:.2},{y:.2}; hunger {:.0}; {}",
+        g.hunger,
+        belongings(g)
+    )
+}
+
+// The part that changes only when something happens.
+fn belongings(g: &Game) -> String {
     let at =
         |p: Option<Point>| p.map_or("nowhere".into(), |p| format!("{},{}", p.0 + 0., p.1 + 0.));
     let bar = g.hotbar.slots.iter().flatten();
@@ -96,9 +114,7 @@ pub fn describe(g: &Game) -> String {
         .map(|s| format!("{} {:?}", s.count, s.item).to_lowercase())
         .collect();
     format!(
-        "player {:.2},{:.2}; hotbar {}; holding {}; feeder at {}, stored {}; mill at {}, ready {}; belt {}, logs {}",
-        g.player.0,
-        g.player.1,
+        "hotbar {}; holding {}; feeder at {}, stored {}; mill at {}, ready {}; belt {}, logs {}; stove at {}, wood {}, mushrooms {}, cooking {}, cooked {}",
         bar.join(", "),
         g.hotbar
             .held()
@@ -109,6 +125,11 @@ pub fn describe(g: &Game) -> String {
         g.line.ready,
         g.line.route.len(),
         g.line.logs.len(),
+        at(g.stove.at),
+        g.stove.wood,
+        g.stove.mushrooms,
+        g.stove.cooking,
+        g.stove.ready,
     )
 }
 
@@ -117,7 +138,11 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
     let paused = *world.resource::<State<GameState>>().get() == GameState::Paused;
     let volume = world.resource::<Volume>();
     let full = world.resource::<ScreenSettings>().fullscreen;
-    let machine = |name: &str| g.machines[(name == "mill") as usize];
+    let machine = |name: &str| match name {
+        "feeder" => g.machines[0],
+        "mill" => g.machines[1],
+        _ => g.stove.at,
+    };
     Ok(match *words {
         ["paused"] => paused,
         ["running"] => !paused,
@@ -130,19 +155,31 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
         ["holding", what] => g.hotbar.held() == Some(item(what)?),
         ["stored", n] => g.line.stored == number::<u32>(n)?,
         ["ready", n] => g.line.ready == number::<u32>(n)?,
+        ["hunger", n] => (g.hunger - number::<f32>(n)?).abs() < 1.,
+        ["cooking"] => g.stove.cooking,
+        ["cold"] => !g.stove.cooking,
+        ["stove", "wood", n] => g.stove.wood == number::<u32>(n)?,
+        ["stove", "mushroom", n] => g.stove.mushrooms == number::<u32>(n)?,
+        ["cooked", n] => g.stove.ready == number::<u32>(n)?,
         ["belt", n] => g.line.route.len() == number::<usize>(n)?,
         ["logs", n] => g.line.logs.len() == number::<usize>(n)?,
         ["player", at] => {
             let at = point(at)?;
             (at.0 - g.player.0).abs() < 0.1 && (at.1 - g.player.1).abs() < 0.1
         }
-        [name @ ("feeder" | "mill"), "at", "nowhere"] => machine(name).is_none(),
-        [name @ ("feeder" | "mill"), "at", at] => machine(name) == Some(point(at)?),
+        [name @ ("feeder" | "mill" | "stove"), "at", "nowhere"] => machine(name).is_none(),
+        [name @ ("feeder" | "mill" | "stove"), "at", at] => machine(name) == Some(point(at)?),
         ["tree", at, state @ ("standing" | "felled")] => {
             let at = point(at)?;
             let tree = g.trees.iter().find(|t| t.at == at);
             let tree = tree.ok_or("no tree grows here")?;
             (tree.cooldown == 0.) == (state == "standing")
+        }
+        ["mushrooms", at, state @ ("grown" | "picked")] => {
+            let at = point(at)?;
+            let patch = g.patches.iter().find(|p| p.at == at);
+            let patch = patch.ok_or("no mushrooms grow here")?;
+            (patch.cooldown == 0.) == (state == "grown")
         }
         [what, n] => {
             let what = item(what)?;
@@ -161,6 +198,7 @@ impl Run {
             folder,
             saved: vec![],
             film: None,
+            trace: None,
         })
     }
 
@@ -194,6 +232,37 @@ impl Run {
             eprintln!("{problem}");
             self.film = None;
         }
+        self.note_changes(time);
+    }
+
+    fn note_changes(&mut self, frame: Duration) {
+        let Some(trace) = &mut self.trace else { return };
+        trace.time += frame;
+        let time = trace.time.as_secs_f32();
+        let game = self.stage.game();
+        let state = belongings(game);
+        if state != trace.last {
+            let Point(x, y) = game.player;
+            println!("{time:7.2}  at {x:.1},{y:.1}; {state}");
+            trace.last = state;
+        }
+        let due = |at: &mut f32| *at <= time;
+        let due: Vec<f32> = trace.pictures.extract_if(.., due).collect();
+        for at in due {
+            if let Err(problem) = self.snap(&format!("at-{at}").replace('.', "-")) {
+                eprintln!("{problem}");
+            }
+        }
+    }
+
+    // Plays the script and tells what changed and when.
+    pub fn trace(&mut self, scenario: &Scenario, pictures: Vec<f32>) -> Outcome {
+        self.trace = Some(Trace {
+            time: Duration::ZERO,
+            last: String::new(),
+            pictures,
+        });
+        self.play(scenario)
     }
 
     // Films the whole script or the last seconds of a recording, and also what led to a failure.
@@ -488,7 +557,7 @@ mod tests {
             ("expect wood 1", "line 3, `expect wood 1`: this is not"),
             ("walk 0,0 5,-2", "something blocks the player"),
             ("point 20,20", "outside the window"),
-            ("click slot:9", "no slot 9"),
+            ("click slot:10", "no slot 10"),
             ("snap ../x", "only letters"),
             ("dance", "not a script step"),
         ] {

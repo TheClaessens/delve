@@ -114,6 +114,7 @@ fn play(
             Event::Connected(_) => ("connect", 0.2),
             Event::Loaded(_) => ("load", 0.3),
             Event::Collected(_) => ("collect", 0.3),
+            Event::Ate => ("miss", 0.6),
             Event::Equipped => ("equip", 0.15),
         };
         // A slightly different pitch each time, so chopping does not sound mechanical.
@@ -301,7 +302,7 @@ mod tests {
         assert_eq!(run(&mut app, 3.), 1);
         assert_eq!(hums(&mut app), [(1., pos(MACHINE).extend(0.))]);
         // Moving the mill moves the sound with it, while it finishes its log.
-        assert!(game(&mut app).place(1, Point(4., 2.)));
+        assert!(game(&mut app).place(Target::Mill, Point(4., 2.)));
         run(&mut app, 0.1);
         assert_eq!(hums(&mut app), [(1., pos(Point(4., 2.)).extend(0.))]);
         run(&mut app, 10.);

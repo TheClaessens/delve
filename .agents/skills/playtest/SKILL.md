@@ -22,8 +22,8 @@ A script replaces the temporary input and screenshot systems that earlier work a
 
 ## Look into something the creator saw
 
-1. Ask for the report name, or use `captures/latest.txt` if they just played or the game crashed. `B` saves reports as `captures/report-<n>.txt`, with a picture.
-2. Run `./dev snap captures/report-<n>.txt` and `./dev video captures/report-<n>.txt last 10`, and look at the pictures.
+1. If they just played or the game crashed, copy `captures/latest.txt` to your scratch folder before anything else, because their next start replaces it. Only otherwise ask for a report name. `B` saves reports as `captures/report-<n>.txt`, with a picture. Recordings of another build may play differently.
+2. Run `./dev trace <recording>` for what the rules did and when. Find the moment in the description, then add `at <seconds>` and look at what the screen showed then. If the two disagree, the fault is in the drawing and not in the rules. For movement, use `./dev video <recording> last 10`.
 3. Once you understand the problem, reproduce it with a short scenario that fails. Then fix the game and keep the scenario.
 
 ## Look into a game while the creator plays

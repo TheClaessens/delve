@@ -26,8 +26,13 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 - **Bevy's screenshot and video recording.** `src/dev/film.rs` films without a window and gives the same frames every time.
 - **3D, PBR, glTF, Solari, atmosphere, meshlets, DLSS.** The game is flat pixel art.
 - **Web and mobile support.** The target is PC and Mac.
+- **A widget for the hunger meter.** `bevy_ui_widgets` has sliders and buttons, which take input, and no meter. The meter is a row of plain image nodes.
 - **Feathers.** Its look is made for editors.
 - **Accessibility labels, fonts and text input.** They need copy or type choices from the creator.
+
+## Worked around
+
+- **`Text2d` layout.** Bevy 0.20 drops a text change while no text is in view, so `install` in `src/main.rs` turns culling off for all of them. After an upgrade, remove that line and see whether `counters_that_change_out_of_view_are_drawn_anew` still passes.
 
 ## Waits for a design decision
 

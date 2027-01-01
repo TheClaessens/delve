@@ -2,13 +2,28 @@ use super::*;
 use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use hotbar::{SLOTS, Stack};
+use simulation::STARVING;
 
 const SLOT: f32 = 60.;
 const GAP: f32 = 8.;
 const MARGIN: f32 = 12.;
 // An equipped slot grows past its click rectangle by this much on every side.
 const GROW: f32 = 3.;
-pub const BAR_HEIGHT: f32 = MARGIN + SLOT + GROW;
+const BAR_HEIGHT: f32 = MARGIN + SLOT + GROW;
+// The hunger meter above the bar: a row of mushrooms, each worth one eaten mushroom.
+const PIPS: usize = 10;
+// The larger of the two mushrooms in the tile, at twice its size.
+const PIP: Rect = Rect {
+    min: Vec2::new(80., 34.),
+    max: Vec2::new(90., 45.),
+};
+const PIP_SCALE: f32 = 2.;
+const METER_LIFT: f32 = 4.;
+const METER_PADDING: f32 = 4.;
+// With this many left, they jump to warn.
+const FEW: f32 = 2.;
+// The strip along the bottom that the bar and the meter cover.
+pub const HEIGHT: f32 = BAR_HEIGHT + METER_LIFT + 11. * PIP_SCALE + 2. * (METER_PADDING + GROW);
 // Narrower windows would push the outer slots off screen.
 pub const MIN_WINDOW_WIDTH: f32 = SLOTS as f32 * (SLOT + GAP) - GAP + 2. * MARGIN;
 // Trackpad pixels per slot.
@@ -62,6 +77,10 @@ impl ItemDrag {
 
 #[derive(Component, Default, Clone)]
 pub struct Bar;
+#[derive(Component)]
+pub struct Hunger;
+#[derive(Component)]
+pub struct Pip(usize);
 #[derive(Component, Default, Clone)]
 pub struct Slot(pub usize);
 #[derive(Component, Default, Clone)]
@@ -104,7 +123,39 @@ fn slot(index: usize) -> impl Scene {
     }
 }
 
-pub fn spawn(mut commands: Commands) {
+pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
+    commands
+        .spawn((
+            Hunger,
+            Node {
+                justify_self: JustifySelf::Center,
+                align_self: AlignSelf::End,
+                margin: UiRect::bottom(px(BAR_HEIGHT + METER_LIFT)),
+                padding: px(METER_PADDING).all(),
+                border: px(GROW).all(),
+                column_gap: px(2.),
+                ..default()
+            },
+            BackgroundColor(rgb(FACE)),
+            BorderColor::all(rgb(FRAME)),
+        ))
+        .with_children(|c| {
+            for i in 0..PIPS {
+                c.spawn((
+                    Pip(i),
+                    ImageNode {
+                        image: assets.load("town.png"),
+                        rect: Some(PIP),
+                        ..default()
+                    },
+                    Node {
+                        width: px(PIP.width() * PIP_SCALE),
+                        height: px(PIP.height() * PIP_SCALE),
+                        ..default()
+                    },
+                ));
+            }
+        });
     commands.spawn_scene(bsn! {
         Bar
         Node {
@@ -118,22 +169,68 @@ pub fn spawn(mut commands: Commands) {
     });
 }
 
+// Mushrooms light up from the left, and the last one fades as hunger grows. Few of them jump,
+// and with none left the whole row and its frame pulse red.
+pub fn hunger(
+    session: Res<Session>,
+    time: Res<Time>,
+    mut frames: Query<&mut BorderColor, With<Hunger>>,
+    mut pips: Query<(&Pip, &mut ImageNode, &mut UiTransform)>,
+) {
+    let left = (1. - session.0.hunger / STARVING) * PIPS as f32;
+    let t = time.elapsed_secs();
+    let (empty, border) = if left > 0. {
+        (Color::srgb(0.25, 0.2, 0.25), rgb(FRAME))
+    } else {
+        let alarm = Color::srgb(0.7 + 0.25 * (t * 5.).sin(), 0.15, 0.15);
+        (alarm, alarm)
+    };
+    for mut frame in &mut frames {
+        frame.set_if_neq(BorderColor::all(border));
+    }
+    for (pip, mut image, mut at) in &mut pips {
+        let lit = (left - pip.0 as f32).clamp(0., 1.);
+        image.color = if lit < 1. {
+            empty.mix(&Color::WHITE, lit)
+        } else {
+            Color::WHITE
+        };
+        let jump = if lit > 0. && left <= FEW {
+            -4. * (t * 7. + pip.0 as f32).sin().max(0.)
+        } else {
+            0.
+        };
+        at.set_if_neq(UiTransform::from_translation(Val2::px(0., jump)));
+    }
+}
+
 // Planks have no tile. They are drawn from blocks.
-fn icon_tile(item: Item, assets: &AssetServer) -> Option<Sprite> {
+fn tile_of(item: Item, assets: &AssetServer) -> Option<Sprite> {
     let (sheet, x, y, size) = match item {
         Item::Feeder => ("factory.png", 3, 8, 44.),
         Item::Mill => ("factory.png", 3, 7, 44.),
         Item::Axe => ("town.png", 7, 10, 44.),
         Item::Wood => ("town.png", 10, 8, 40.),
+        Item::Stove => ("factory.png", 4, 6, 44.),
+        Item::Mushroom => ("town.png", 5, 2, 40.),
+        Item::Stew => ("stew.png", 0, 0, 40.),
         Item::Planks => return None,
     };
     Some(tile(&assets.load(sheet), x, y, 1, size))
 }
 
+pub fn icon_tile(item: Item, assets: &AssetServer) -> Sprite {
+    tile_of(item, assets).expect("only planks have no tile")
+}
+
 // An item on the ground.
 pub fn icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
-    match icon_tile(item, assets) {
-        Some(sprite) => {
+    match tile_of(item, assets) {
+        Some(mut sprite) => {
+            // Smaller than one that stands, so it reads as something to pick up.
+            if item == Item::Stove {
+                sprite.custom_size = Some(Vec2::splat(32.));
+            }
             c.spawn((sprite, Transform::from_xyz(0., 0., 2.)));
         }
         None => planks(c, 0.),
@@ -147,7 +244,7 @@ fn slot_icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
         rect,
         custom_size: Some(size),
         ..
-    }) = icon_tile(item, assets)
+    }) = tile_of(item, assets)
     {
         c.spawn((
             ImageNode {
@@ -244,7 +341,7 @@ pub fn show(
         };
         text.set_if_neq(Text(match hotbar.slots[slot.0] {
             Some(Stack {
-                item: Item::Wood | Item::Planks,
+                item: Item::Wood | Item::Planks | Item::Mushroom | Item::Stew,
                 count,
             }) => count.to_string(),
             _ => String::new(),
@@ -283,9 +380,11 @@ pub fn equip(
         drag.press = None;
     }
     let rows = [
-        [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7],
         [
-            Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7,
+            Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+        ],
+        [
+            Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9,
         ],
     ];
     for row in rows {
@@ -422,15 +521,15 @@ pub mod tests {
     fn the_bar_is_centered_and_covers_the_gaps() {
         let (mut app, window) = app();
         let (bar, slots) = rects(&mut app);
-        assert_eq!(bar, Rect::new(163., 525., 637., 591.));
-        assert_eq!(slots[0], Rect::new(166., 528., 226., 588.));
-        assert_eq!(slots[6], Rect::new(574., 528., 634., 588.));
+        assert_eq!(bar, Rect::new(95., 525., 705., 591.));
+        assert_eq!(slots[0], Rect::new(98., 528., 158., 588.));
+        assert_eq!(slots[8], Rect::new(642., 528., 702., 588.));
         app.add_systems(Update, equip);
         for (x, y, hit, over_bar) in [
-            (196., 558., Some(0), true),
-            (604., 558., Some(6), true),
-            (230., 558., None, true),
-            (150., 558., None, false),
+            (128., 558., Some(0), true),
+            (672., 558., Some(8), true),
+            (162., 558., None, true),
+            (80., 558., None, false),
             (400., 520., None, false),
         ] {
             let mut window = app.world_mut().get_mut::<Window>(window).unwrap();
@@ -484,7 +583,7 @@ pub mod tests {
         };
         use MouseScrollUnit::{Line, Pixel};
 
-        assert_eq!(key(&mut app, KeyCode::Digit7), Some(6));
+        assert_eq!(key(&mut app, KeyCode::Digit9), Some(8));
         assert_eq!(key(&mut app, KeyCode::Numpad2), Some(1));
 
         assert_eq!(mouse(&mut app, 3, true), Some(1));
@@ -494,9 +593,9 @@ pub mod tests {
 
         assert_eq!(scroll(&mut app, Line, -3.), Some(4));
         assert_eq!(scroll(&mut app, Line, 1.), Some(3));
-        key(&mut app, KeyCode::Digit7);
+        key(&mut app, KeyCode::Digit9);
         assert_eq!(scroll(&mut app, Line, -1.), Some(0));
-        assert_eq!(scroll(&mut app, Line, 1.), Some(6));
+        assert_eq!(scroll(&mut app, Line, 1.), Some(8));
 
         key(&mut app, KeyCode::Digit1);
         assert_eq!(scroll(&mut app, Pixel, -25.), Some(0));
@@ -527,6 +626,36 @@ pub mod tests {
         assert_eq!(scroll(&mut app, Line, -1.), Some(2));
         assert_eq!(mouse(&mut app, 4, true), Some(2));
         assert_eq!(mouse(&mut app, 4, false), Some(2));
+    }
+
+    #[test]
+    fn the_meter_empties_from_the_right_above_the_bar() {
+        let (mut app, _) = app();
+        app.add_systems(Update, hunger);
+        // How many mushrooms are fully lit, and how many are dark.
+        let mut count = |hunger: f32| {
+            app.world_mut().resource_mut::<Session>().0.hunger = hunger;
+            app.update();
+            let world = app.world_mut();
+            let mut pips = world.query::<(&Pip, &ImageNode)>();
+            let mut pips: Vec<_> = pips.iter(world).map(|(p, i)| (p.0, i.color)).collect();
+            pips.sort_by_key(|p| p.0);
+            let lit = pips.iter().take_while(|p| p.1 == Color::WHITE).count();
+            let dark = pips.iter().rev().take_while(|p| p.1 == pips[9].1).count();
+            (lit, dark)
+        };
+        assert_eq!(count(0.), (10, 10));
+        assert_eq!(count(50.), (5, 5));
+        // The sixth is fading.
+        assert_eq!(count(45.), (5, 4));
+        assert_eq!(count(STARVING), (0, 10));
+        let (bar, _) = rects(&mut app);
+        let world = app.world_mut();
+        let meter = world.query_filtered::<Area, With<Hunger>>().single(world);
+        let meter = rect(meter.unwrap());
+        assert_eq!(meter.max.y, bar.min.y - METER_LIFT);
+        assert_eq!(meter.min.y, 600. - HEIGHT);
+        assert_eq!(meter.center().x, bar.center().x);
     }
 
     #[test]

@@ -1,0 +1,50 @@
+# Hunger: the row of mushrooms above the hotbar empties by itself, and an empty one slows you down.
+# Walk over mushrooms to pick them. Hold them and click to eat: one fills one mushroom of the row.
+# The red stove has a slot for wood and one for mushrooms. E puts in what you hold, or else both.
+# It cooks while it has both. A stew fills four.
+clear -9,-5 9,5
+player 0,-2
+give axe
+give wood 1
+stove 2,0
+tree 5,-2
+mushrooms -3,-2 -4,-1 -3,0
+hunger 60
+---
+expect hunger 60
+# Wood goes in ahead and waits for something to cook.
+walk 1,-1
+press E
+wait 0.5
+expect wood 0
+expect stove wood 1
+expect cold
+snap needs-mushrooms
+walk 0,-2 -3,-2 -4,-1 -3,0
+expect mushroom 3
+expect mushrooms -3,0 picked
+press 4
+expect holding mushroom
+snap foraged
+click -2,-3
+expect mushroom 2
+expect hunger 51
+# One wood is enough for one of the two, and the other waits.
+walk 0,-2 1,-1
+press E
+expect mushroom 0
+expect cooking
+expect stove wood 0
+expect stove mushroom 1
+wait 2
+snap cooking
+until cooked 1
+expect cold
+expect stove mushroom 1
+press E
+expect stew 1
+expect holding stew
+click 0,-3
+expect stew 0
+expect hunger 13
+snap fed

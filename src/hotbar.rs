@@ -1,6 +1,6 @@
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
-pub const SLOTS: usize = 7;
+pub const SLOTS: usize = 9;
 // Far more than play can reach, and far from overflowing.
 pub const MOST: u32 = 1_000_000_000;
 
@@ -12,6 +12,20 @@ pub enum Item {
     #[default]
     Wood,
     Planks,
+    Stove,
+    Mushroom,
+    Stew,
+}
+
+impl Item {
+    // How much hunger it takes away when eaten.
+    pub fn food(self) -> Option<f32> {
+        match self {
+            Item::Mushroom => Some(10.),
+            Item::Stew => Some(40.),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -40,7 +54,7 @@ impl Hotbar {
             })
     }
 
-    // Five item kinds fit in seven slots, so a new kind always finds a free slot.
+    // Eight item kinds fit in nine slots, so a new kind always finds a free slot.
     pub fn add(&mut self, item: Item, count: u32) {
         if count == 0 {
             return;
@@ -50,7 +64,7 @@ impl Hotbar {
             .iter()
             .position(|s| s.is_some_and(|s| s.item == item))
             .or_else(|| self.slots.iter().position(Option::is_none))
-            .expect("five item kinds fit in seven slots");
+            .expect("eight item kinds fit in nine slots");
         self.slots[index]
             .get_or_insert(Stack { item, count: 0 })
             .count += count;
@@ -62,6 +76,20 @@ impl Hotbar {
             .find(|s| s.is_some_and(|s| s.item == item))
             .and_then(Option::take)
             .map_or(0, |s| s.count)
+    }
+
+    // Takes part of a stack. The slot is empty once that was all of it.
+    pub fn spend(&mut self, item: Item, count: u32) {
+        for slot in &mut self.slots {
+            if let Some(stack) = slot
+                && stack.item == item
+            {
+                stack.count = stack.count.saturating_sub(count);
+                if stack.count == 0 {
+                    *slot = None;
+                }
+            }
+        }
     }
 
     #[cfg(test)]
@@ -154,6 +182,18 @@ mod tests {
         assert_eq!(hotbar.equipped, Some(0));
         assert_eq!(hotbar.take(Item::Wood), 0);
         assert_eq!(hotbar.take(Item::Axe), 0);
+    }
+
+    #[test]
+    fn spending_leaves_the_rest_and_empties_the_slot_with_the_last() {
+        let mut hotbar = Hotbar::default();
+        hotbar.add(Item::Wood, 3);
+        hotbar.add(Item::Mushroom, 1);
+        hotbar.spend(Item::Wood, 2);
+        assert_eq!(hotbar.count(Item::Wood), 1);
+        hotbar.spend(Item::Wood, 1);
+        assert_eq!(hotbar.slots[0], None);
+        assert_eq!(hotbar.count(Item::Mushroom), 1);
     }
 
     #[test]

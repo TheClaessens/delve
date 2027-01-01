@@ -1,6 +1,7 @@
 mod cursor;
 #[cfg(debug_assertions)]
 mod dev;
+mod forage;
 mod gamepad;
 mod ground;
 mod hotbar;
@@ -10,10 +11,12 @@ mod placement;
 mod save;
 mod simulation;
 mod sound;
+mod stove;
 mod trees;
 mod wind;
 mod zoom;
 use bevy::app::PluginGroupBuilder;
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::input_focus::pointer_focus::PointerFocusPlugin;
 use bevy::settings::SettingsPlugin;
 use bevy::sprite::Anchor;
@@ -64,6 +67,9 @@ struct ArrowStrip {
 enum Count {
     Stored,
     Ready,
+    StoveWood,
+    StoveMushrooms,
+    Stews,
 }
 
 fn main() {
@@ -120,7 +126,10 @@ fn windowed(game: Game) -> App {
 }
 
 fn install(app: &mut App, game: Game) {
+    // The engine lays out texts only while one is in view and forgets what changed meanwhile.
+    app.register_required_components::<Text2d, NoFrustumCulling>();
     app.add_plugins((cursor::plugin, trees::plugin, wind::plugin))
+        .add_plugins((forage::plugin, stove::plugin))
         .insert_resource(Session(game, None))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
@@ -143,6 +152,7 @@ fn install(app: &mut App, game: Game) {
                 animate_belt,
                 counts,
                 hud::show,
+                hud::hunger,
             )
                 .chain(),
         );
@@ -193,9 +203,14 @@ fn counter(kind: Count, x: f32, y: f32) -> impl Bundle {
     )
 }
 
+const STOCK_WIDTH: f32 = 102.;
+
 fn stock_panel(commands: &mut Commands, town: &Handle<Image>, at: Vec3, item: Count) -> Entity {
     commands
-        .spawn((block(102., 50., 0x302432), Transform::from_translation(at)))
+        .spawn((
+            block(STOCK_WIDTH, 50., 0x302432),
+            Transform::from_translation(at),
+        ))
         .with_children(|c| {
             c.spawn((block(98., 44., 0x523e48), Transform::from_xyz(0., 0., 1.)));
             c.spawn(counter(item, 16., 0.));
@@ -204,6 +219,9 @@ fn stock_panel(commands: &mut Commands, town: &Handle<Image>, at: Vec3, item: Co
                     c.spawn((tile(town, 10, 8, 1, 36.), Transform::from_xyz(-26., 0., 2.)));
                 }
                 Count::Ready => planks(c, -26.),
+                Count::StoveWood | Count::StoveMushrooms | Count::Stews => {
+                    unreachable!("the stove has its own panel")
+                }
             }
         })
         .id()
@@ -225,6 +243,9 @@ fn setup(
         let gold = t.at.0 + t.at.1 > 10. || i % 7 == 2;
         let sprite = tile(&town, if gold { 3 } else { 4 }, 0, 2, TILE);
         commands.spawn(trees::bundle(i, t, sprite));
+    }
+    for (i, patch) in session.0.patches.iter().enumerate() {
+        commands.spawn(forage::bundle(i, patch, &assets));
     }
     for &(item, at) in &session.0.drops {
         let p = pos(at);
@@ -248,6 +269,7 @@ fn setup(
                 Transform::default(),
                 Visibility::Hidden,
             ));
+            c.spawn(forage::held_food());
         });
     for selector in [Selector::Swing, Selector::Interact] {
         commands
@@ -317,8 +339,8 @@ fn follow(
     let half = window.size() * 0.5 * zoom.scale();
     let edge = Vec2::splat((EDGE as f32 + 0.5) * TILE);
     let limit = (edge - half).max(Vec2::ZERO);
-    // The camera may pass the southern edge, so the bar never covers the player.
-    let south = (edge + Vec2::Y * hud::BAR_HEIGHT * zoom.scale() - half).max(Vec2::ZERO);
+    // The camera may pass the southern edge, so the bar and the meter never cover the player.
+    let south = (edge + Vec2::Y * hud::HEIGHT * zoom.scale() - half).max(Vec2::ZERO);
     let center = pos(session.0.player).clamp(-south, limit);
     // The corner of the view goes on the pixel grid, also when the window has an odd size.
     let center = zoom.snap(center - half) + half;
@@ -438,13 +460,9 @@ fn highlight(
     for (selector, mut t, mut visible) in &mut selectors {
         let p = match selector {
             Selector::Swing => axe_target.map(|i| pos(g.trees[i].at) + Vec2::Y * TREE_RISE * TILE),
-            Selector::Interact => g.target().map(|target| {
-                let machine = match target {
-                    Target::Feeder => 0,
-                    Target::Mill => 1,
-                };
-                pos(g.machines[machine].unwrap()) + Vec2::Y * 9.
-            }),
+            Selector::Interact => g
+                .target()
+                .map(|target| pos(g.standing()[target as usize].unwrap()) + Vec2::Y * 9.),
         };
         let Some(p) = p else {
             *visible = Visibility::Hidden;
@@ -476,6 +494,9 @@ fn counts(session: Res<Session>, mut labels: Query<(&Count, &mut Text2d)>) {
         let value = match kind {
             Count::Stored => g.line.stored,
             Count::Ready => g.line.ready,
+            Count::StoveWood => g.stove.wood,
+            Count::StoveMushrooms => g.stove.mushrooms,
+            Count::Stews => g.stove.ready,
         }
         .to_string();
         if label.0 != value {
@@ -826,6 +847,36 @@ mod tests {
             app.world().get::<Visibility>(axe),
             Some(&Visibility::Hidden)
         );
+    }
+
+    // The engine loses a change to a text while no text at all is in view.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn counters_that_change_out_of_view_are_drawn_anew() {
+        use bevy::text::TextLayoutInfo;
+        use dev::stage::{FRAME, Stage};
+        let mut game = simulation::test_game();
+        assert!(game.place(Target::Stove, Point(0., 3.)));
+        let mut stage = Stage::new(game, false).unwrap();
+        let drawn = |stage: &mut Stage, count: u32| {
+            let g = &mut stage.app().world_mut().resource_mut::<Session>().0;
+            (g.line.stored, g.line.ready) = (count, count);
+            (g.stove.wood, g.stove.ready) = (count, count);
+            g.stove.mushrooms = 0;
+            for _ in 0..5 {
+                stage.frame(FRAME, vec![]);
+            }
+            let world = stage.app().world_mut();
+            let mut labels = world.query::<(&Count, &TextLayoutInfo)>();
+            let digits = labels.iter(world).map(|(_, text)| text.glyphs.len());
+            let mut digits: Vec<usize> = digits.collect();
+            digits.sort();
+            digits
+        };
+        assert_eq!(drawn(&mut stage, 1), [1, 1, 1, 1, 1]);
+        stage.app().world_mut().resource_mut::<Session>().0.player = Point(0., -20.);
+        stage.frame(FRAME, vec![]);
+        assert_eq!(drawn(&mut stage, 888), [1, 3, 3, 3, 3]);
     }
 
     #[test]

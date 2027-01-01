@@ -27,6 +27,9 @@ const USAGE: &str = "\
 ./dev list               list the scenarios
 ./dev test [scenario]    play the scripts without a window and check them
 ./dev snap <scenario>    play one script and save its pictures in captures/
+./dev trace <scenario> [at <second> ...]
+                         play one script and print what changed and when, with pictures
+                         at the given seconds
 ./dev video <scenario> [gif]
                          film one script, with an overview picture next to the video
 ./dev video <recording.txt> [gif] last <seconds>
@@ -65,6 +68,7 @@ pub fn main() {
         ["test"] => Scenario::all().and_then(test),
         ["test", name] => Scenario::load(name).and_then(|s| test(vec![s])),
         ["snap", name] => Scenario::load(name).and_then(snap),
+        ["trace", name, ref options @ ..] => Scenario::load(name).and_then(|s| trace(s, options)),
         ["video", name, ref options @ ..] => Scenario::load(name).and_then(|s| video(s, options)),
         ["menu"] => menu(),
         _ => Err(USAGE.into()),
@@ -144,6 +148,24 @@ fn snap(scenario: Scenario) -> Outcome {
         println!("{}", path.display());
     }
     println!("{}", script::describe(run.stage.game()));
+    outcome
+}
+
+fn trace(scenario: Scenario, options: &[&str]) -> Outcome {
+    let pictures: Vec<f32> = match options {
+        [] => vec![],
+        ["at", seconds @ ..] => seconds
+            .iter()
+            .map(|s| scenario::number(s))
+            .collect::<Result<_, _>>()?,
+        _ => return Err(USAGE.into()),
+    };
+    let folder = (!pictures.is_empty()).then(|| folder(&scenario));
+    let mut run = Run::new(&scenario, folder)?;
+    let outcome = run.trace(&scenario, pictures);
+    for path in &run.saved {
+        println!("{}", path.display());
+    }
     outcome
 }
 
