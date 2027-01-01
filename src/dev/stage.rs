@@ -176,6 +176,11 @@ impl Stage {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub fn app(&mut self) -> &mut App {
+        &mut self.app
+    }
+
     pub fn game(&self) -> &Game {
         &self.app.world().resource::<Session>().0
     }

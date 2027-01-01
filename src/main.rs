@@ -94,6 +94,7 @@ fn install(app: &mut App, game: Game) {
     app.insert_resource(Session(game))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
+        .init_resource::<placement::Drag>()
         .add_systems(Startup, (setup, hud::spawn, placement::restore))
         .add_systems(
             Update,

@@ -2,7 +2,10 @@
 // playtests/README.md documents the format.
 use super::*;
 use simulation::REGROW;
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 pub struct Scenario {
     pub name: String,
@@ -89,11 +92,19 @@ fn trace(corners: &[Point]) -> Result<Route, String> {
 }
 
 impl Scenario {
+    pub fn path(name: &str) -> PathBuf {
+        folder().join(format!("{name}.txt"))
+    }
+
     pub fn load(name: &str) -> Result<Self, String> {
-        let path = folder().join(format!("{name}.txt"));
-        let text = fs::read_to_string(&path)
+        Self::read(&Self::path(name))
+    }
+
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let text = fs::read_to_string(path)
             .map_err(|_| format!("There is no scenario `{name}`. Run ./dev list to see them."))?;
-        Ok(Self::parse(name, &text))
+        Ok(Self::parse(&name, &text))
     }
 
     pub fn all() -> Result<Vec<Self>, String> {

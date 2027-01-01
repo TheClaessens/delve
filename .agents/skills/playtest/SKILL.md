@@ -25,6 +25,6 @@ A script replaces the temporary input and screenshot systems that earlier work a
 1. Write `playtests/<name>.txt`. Start as close to the interesting moment as possible: machines placed, items in hand, `run` past the boring part.
 2. Put what to try and what should happen in the comment at the top. It appears in the terminal at launch.
 3. Check that it builds with `./dev test <name>`.
-4. Give the creator the exact command: `./dev play <name>`.
+4. Give the creator the exact command: `./dev play <name>`, and mention the live keys: `P` pause, `N` one frame, `I`/`O` slower or faster, `Backspace` restart, `G` collisions.
 
 Keep a scenario if it will be useful again. Delete one that served a single question.

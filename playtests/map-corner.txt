@@ -2,7 +2,6 @@
 # Walk along both edges and resize the window. The hotbar stays centered and never covers the player.
 clear 20,-26 26,-20
 player 25,-25
-give axe
 ---
 press S 1
 press D 1

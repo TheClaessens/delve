@@ -3,7 +3,7 @@ use super::*;
 #[derive(Component)]
 pub struct Installed;
 
-#[derive(Default)]
+#[derive(Resource, Default)]
 pub struct Drag {
     // Machine index, cell and validity of the placement ghost.
     ghost: Option<(usize, Point, bool)>,
@@ -156,7 +156,7 @@ pub fn swing_aim(game: &Game, world: Vec2) -> Option<Point> {
 
 pub fn pointer(
     mut commands: Commands,
-    mut drag: Local<Drag>,
+    mut drag: ResMut<Drag>,
     mut session: ResMut<Session>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -375,6 +375,7 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<hud::ItemDrag>()
+            .init_resource::<Drag>()
             .insert_resource(Session(Game::new()))
             .add_event::<WindowCreated>()
             .add_event::<WindowResized>()

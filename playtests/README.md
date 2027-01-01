@@ -21,6 +21,20 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 | `load 12` | Puts logs in the feeder |
 | `run 7.5` | Lets the factory run for some seconds before play starts |
 
+## Live controls
+
+`./dev` and `./dev play` add these keys to the game. `./run.command` does not have them. They work while the window has focus, and are the same keys on QWERTY and AZERTY.
+
+| Key | Effect |
+| --- | --- |
+| `P` | Pauses and continues. You can still place things and press `E` |
+| `N` | While paused, plays one frame of 1/60 s |
+| `I`, `O` | Slower and faster: 0.1x, 0.25x, 0.5x, 1x, 2x, 4x, 8x |
+| `Backspace` | Starts again and reads the scenario file again. A file with a mistake keeps the current game |
+| `G` | Shows the tile grid, the player's centre and reach, and where that centre cannot go |
+
+The window title shows the scenario, the speed, the pause and, with the overlay on, the tile under the cursor.
+
 ## Scripts
 
 Lines below `---` play the scenario. `./dev test` plays every script without a window and checks it, also as part of `cargo test`. `./dev snap <scenario>` plays one script and saves pictures in `captures/<scenario>/`, always including the start and the end. `./dev video <scenario>` films it to `video.mp4` in the same folder, or to a looping `video.gif` with `gif` at the end. Next to it, `video.png` shows evenly spaced moments of the video in reading order. Videos need macOS. When you play by hand, the script is ignored.

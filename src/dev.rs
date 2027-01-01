@@ -1,6 +1,7 @@
 // Development tools. Debug builds only, so none of this ships.
 mod film;
 mod input;
+mod live;
 mod scenario;
 mod script;
 mod stage;
@@ -27,8 +28,13 @@ pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let outcome = match args[..] {
-        [] | ["play"] => {
+        // `./run.command` is the game as a player gets it.
+        [] => {
             windowed(Game::new()).run();
+            Ok(())
+        }
+        ["play"] => {
+            start(Game::new(), None);
             Ok(())
         }
         ["play", name] => Scenario::load(name).and_then(play),
@@ -49,9 +55,17 @@ pub fn main() {
 
 fn play(scenario: Scenario) -> Outcome {
     let game = scenario.build()?;
-    println!("{}\n\n{}", scenario.name, scenario.note);
-    windowed(game).run();
+    println!("{}\n\n{}\n", scenario.name, scenario.note);
+    start(game, Some(Scenario::path(&scenario.name)));
     Ok(())
+}
+
+// A window with the live controls.
+fn start(game: Game, scenario: Option<PathBuf>) {
+    println!("{}", live::KEYS);
+    let mut app = windowed(game);
+    live::install(&mut app, scenario);
+    app.run();
 }
 
 fn test(scenarios: Vec<Scenario>) -> Outcome {
@@ -113,7 +127,7 @@ fn menu() -> Outcome {
     stdin().read_line(&mut line).map_err(|e| e.to_string())?;
     match line.trim().parse::<usize>() {
         Ok(0) => {
-            windowed(Game::new()).run();
+            start(Game::new(), None);
             Ok(())
         }
         Ok(i) if i <= scenarios.len() => play(scenarios.swap_remove(i - 1)),
