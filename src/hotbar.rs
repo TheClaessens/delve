@@ -51,6 +51,7 @@ impl Hotbar {
         true
     }
 
+    #[cfg(test)]
     pub fn take(&mut self, item: Item) -> u32 {
         self.slots
             .iter_mut()

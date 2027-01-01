@@ -1,5 +1,5 @@
-use crate::catalog::{Item, MachineKind, SourceKind, Stack};
-use crate::factory::{Factory, Route};
+use crate::catalog::{Item, MachineKind, SourceKind, Stack, Work};
+use crate::factory::{Factory, Route, whole_rounds};
 use crate::hotbar::Hotbar;
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
@@ -557,7 +557,7 @@ impl Game {
         self.events.push(Event::Spilled(at));
     }
 
-    // Collects what the machine in reach has made, and fills it if that is done by hand.
+    // Collects what the machine in reach has made, and fills it from the bar.
     pub fn interact(&mut self) {
         let Some(i) = self.target() else { return };
         let machine = &mut self.factory.machines[i];
@@ -572,24 +572,27 @@ impl Game {
         if collected {
             self.events.push(Event::Collected(machine.at));
         }
-        if machine.kind.takes_belts() {
-            return;
-        }
-        // What is held goes in alone. Otherwise everything that is of use does: for a feeder
-        // that is up to the machine at the other end of its belt.
+        // What is held goes in alone, as a whole stack. Otherwise a machine that processes takes
+        // only complete rounds, and a feeder everything that is of use to the machine at the
+        // other end of its belt.
         let kind = machine.kind;
         let user = match self.factory.belt_at(i) {
             Some(belt) => self.factory.machines[belt.to].kind,
             None => kind,
         };
-        let items: Vec<Item> = match self.hotbar.held() {
-            Some(held) if kind.accepts(held) => vec![held],
-            _ => user.inputs().collect(),
-        };
         let machine = &mut self.factory.machines[i];
+        let all = |item| (item, self.hotbar.count(item));
+        let load: Vec<(Item, u32)> = match (self.hotbar.held(), kind.spec().work) {
+            (Some(held), _) if kind.accepts(held) => vec![all(held)],
+            (_, Work::Passes) => user.inputs().map(all).collect(),
+            (_, Work::Processes { .. }) => {
+                let rounds = whole_rounds(kind.spec().recipes, &machine.stock, &self.hotbar);
+                rounds.stacks().iter().map(|s| (s.item, s.count)).collect()
+            }
+        };
         let mut loaded = 0;
-        for item in items {
-            let count = self.hotbar.take(item);
+        for (item, count) in load {
+            self.hotbar.spend(item, count);
             machine.stock.add(item, count);
             loaded += count;
         }
@@ -816,14 +819,16 @@ mod tests {
         g.hotbar.add(Item::Wood, 1);
         g.interact();
         g.interact();
+        // The same press that collects puts the carried log in.
         assert_eq!(
             (
                 g.mill().ready.count(Item::Planks),
                 g.hotbar.count(Item::Planks),
                 g.hotbar.count(Item::Wood)
             ),
-            (0, 2, 1)
+            (0, 2, 0)
         );
+        assert!(g.mill().working.is_some());
     }
 
     #[test]
@@ -1003,6 +1008,7 @@ mod tests {
         };
         // Mushrooms wait for wood.
         g.hotbar.add(Item::Mushroom, 2);
+        g.hold(Item::Mushroom);
         g.interact();
         g.update(COOK * 2., Point::default());
         assert_eq!(
@@ -1058,6 +1064,53 @@ mod tests {
         // One of each is on the fire.
         assert_eq!(inside(&g), (2, 2));
         assert!(g.machine(MachineKind::Stove).working.is_some());
+    }
+
+    #[test]
+    fn e_fills_a_furnace_whether_or_not_a_belt_reaches_it() {
+        for belted in [false, true] {
+            let mut g = two_belts();
+            if !belted {
+                g.factory.relocate(3, Point(3., -3.));
+            }
+            assert_eq!(g.factory.belt_at(3).is_some(), belted);
+            g.player = Point(g.factory.machines[3].at.0, g.factory.machines[3].at.1 + 1.);
+            g.hotbar.add(Item::BronzeOre, 3);
+            g.interact();
+            assert_eq!(g.hotbar.count(Item::BronzeOre), 0, "{belted}");
+            run(&mut g, 10);
+            g.interact();
+            assert_eq!(g.hotbar.count(Item::BronzeBar), 3, "{belted}");
+        }
+    }
+
+    #[test]
+    fn e_loads_the_stove_with_complete_rounds_only() {
+        let mut g = kitchen();
+        let inside = |g: &Game| {
+            let stock = &g.machine(MachineKind::Stove).stock;
+            [Item::Wood, Item::Mushroom].map(|item| stock.count(item))
+        };
+        let carried = |g: &Game| [Item::Wood, Item::Mushroom].map(|item| g.hotbar.count(item));
+        // Wood alone stays in the bar.
+        g.hotbar.add(Item::Wood, 8);
+        g.interact();
+        assert_eq!((carried(&g), g.events.len()), ([8, 0], 0));
+        g.hotbar.add(Item::Mushroom, 3);
+        g.interact();
+        assert_eq!(carried(&g), [5, 0]);
+        // One round is on the fire.
+        assert_eq!(inside(&g), [2, 2]);
+    }
+
+    #[test]
+    fn a_held_stack_goes_in_whole() {
+        let mut g = kitchen();
+        g.hotbar.add(Item::Wood, 8);
+        g.equip(0);
+        g.interact();
+        assert_eq!(g.hotbar.count(Item::Wood), 0);
+        assert_eq!(g.machine(MachineKind::Stove).stock.count(Item::Wood), 8);
     }
 
     #[test]

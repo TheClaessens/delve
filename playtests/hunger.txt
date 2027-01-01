@@ -1,7 +1,7 @@
 # Hunger: the row of mushrooms above the hotbar empties by itself, and an empty one slows you down.
 # Walk over mushrooms to pick them. Hold them and click to eat: one fills one mushroom of the row.
-# The red stove has a slot for wood and one for mushrooms. E puts in what you hold, or else both.
-# It cooks while it has both. A stew fills four.
+# The red stove has a slot for wood and one for mushrooms. E puts in what you hold, or else what makes
+# whole stews. It cooks while it has both. A stew fills four.
 clear -9,-5 9,5
 player 0,-2
 give axe
@@ -14,6 +14,8 @@ hunger 60
 expect hunger 60
 # Wood goes in ahead and waits for something to cook.
 walk 1,-1
+press 4
+expect holding wood
 press E
 wait 0.5
 expect wood 0

@@ -31,10 +31,11 @@ expect holding nothing
 walk 0,-2
 press E
 expect stove working
-expect wood 0
+# Two mushrooms make two stews, so one log stays in the bar.
+expect wood 1
 expect mushroom 0
 expect stove mushroom 1
-expect stove wood 2
+expect stove wood 1
 until stove ready 1
 snap ready
 press E

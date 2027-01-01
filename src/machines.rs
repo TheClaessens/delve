@@ -1,7 +1,7 @@
 // How machines show what they hold, what they do and what is ready.
 use super::*;
 use crate::catalog::MachineKind;
-use crate::factory::Machine;
+use crate::factory::{Factory, Machine};
 
 const HEIGHT: f32 = 50.;
 const MIN_WIDTH: f32 = 102.;
@@ -106,13 +106,13 @@ fn flame(c: &mut ChildSpawnerCommands, machine: usize) {
     });
 }
 
-// A feeder has a slot for each kind that waits in it. Of the others, only what is filled by hand
-// shows its slots, because on a belt the cargo is in sight.
-fn slots(machine: &Machine) -> Vec<Item> {
-    let kind = machine.kind;
+// A feeder has a slot for each kind that waits in it. The others show a slot for each input
+// while they have no belt, because on a belt the cargo is in sight.
+fn slots(factory: &Factory, machine: usize) -> Vec<Item> {
+    let Machine { kind, stock, .. } = &factory.machines[machine];
     if kind.feeds_belts() {
-        machine.stock.stacks().iter().map(|s| s.item).collect()
-    } else if kind.takes_belts() {
+        stock.stacks().iter().map(|s| s.item).collect()
+    } else if factory.belt_at(machine).is_some() {
         vec![]
     } else {
         kind.inputs().collect()
@@ -148,7 +148,7 @@ pub fn panels(
     let factory = &session.0.factory;
     for (entity, mut panel, mut place) in &mut panels {
         let machine = &factory.machines[panel.machine];
-        let (slots, output) = (slots(machine), product(machine));
+        let (slots, output) = (slots(factory, panel.machine), product(machine));
         let same = |(s, o): &(Vec<Item>, Option<Item>)| *s == slots && *o == output;
         if panel.drawn.as_ref().is_some_and(same) {
             continue;
@@ -292,6 +292,16 @@ pub fn counts(session: Res<Session>, mut labels: Query<(&Count, &mut Text2d)>) {
 mod tests {
     use super::*;
     use simulation::test_game;
+
+    #[test]
+    fn a_machine_shows_its_input_slots_while_no_belt_reaches_it() {
+        let mut game = test_game();
+        assert_eq!(slots(&game.factory, 1), [Item::Wood]);
+        game.factory.connect(0, 1, simulation::test_route());
+        assert_eq!(slots(&game.factory, 1), []);
+        game.factory.relocate(1, Point(3., 4.));
+        assert_eq!(slots(&game.factory, 1), [Item::Wood]);
+    }
 
     #[test]
     fn a_feeder_shows_a_slot_for_each_kind_in_it_and_nothing_while_empty() {

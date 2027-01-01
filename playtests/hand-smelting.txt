@@ -1,0 +1,25 @@
+# A furnace with no belt, and three ore in the bar. Press E next to it to load them, walk away
+# while it smelts, and come back and press E for the three bars. Its panel shows what waits in it.
+empty
+player 0,-1
+furnace 0,0
+give bronze-ore 3
+---
+expect furnace idle
+wait 0.1
+snap empty
+press E
+expect bronze-ore 0
+expect furnace working
+wait 1.5
+snap working
+walk 0,-5
+until furnace ready 3
+walk 0,-1
+expect furnace idle
+snap ready
+press E
+expect bronze-bar 3
+expect furnace ready 0
+wait 0.5
+snap collected

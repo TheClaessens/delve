@@ -1,7 +1,7 @@
 // The machines and the belts between them. Every machine follows the same rules: it takes what
 // its recipe in the catalog needs, works on it and keeps what it made until somebody collects.
 use crate::catalog::{Item, MachineKind, Recipe, Stack};
-use crate::hotbar::MOST;
+use crate::hotbar::{Hotbar, MOST};
 use crate::simulation::Point;
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 use std::collections::VecDeque;
@@ -84,6 +84,24 @@ impl Stock {
 fn choose<'a>(recipes: &'a [Recipe], stock: &Stock) -> Option<&'a Recipe> {
     let has = |&(item, count): &(Item, u32)| stock.count(item) >= count;
     recipes.iter().find(|r| r.inputs.iter().all(has))
+}
+
+// What to take from the bar so that, together with what waits in the machine, it makes up
+// complete rounds and nothing more. The first recipe takes what it can, the next one what is left.
+pub fn whole_rounds(recipes: &[Recipe], stock: &Stock, bar: &Hotbar) -> Stock {
+    let (mut stock, mut bar, mut load) = (stock.clone(), bar.clone(), Stock::default());
+    for recipe in recipes {
+        let have = |&(item, count): &(Item, u32)| (stock.count(item) + bar.count(item)) / count;
+        let rounds = recipe.inputs.iter().map(have).min().unwrap_or(0);
+        for &(item, count) in recipe.inputs {
+            let needed = rounds * count;
+            let waiting = needed.min(stock.count(item));
+            stock.remove(item, waiting);
+            bar.spend(item, needed - waiting);
+            load.add(item, needed - waiting);
+        }
+    }
+    load
 }
 
 #[derive(Clone, Debug, Default, Reflect)]
@@ -513,6 +531,45 @@ mod tests {
         // With everything for both, the list decides.
         let both = [(Item::Wood, 1), (Item::BronzeOre, 2)];
         assert_eq!(chosen(&both), Some(Item::BronzeBar));
+    }
+
+    #[test]
+    fn only_complete_rounds_are_taken_from_the_bar() {
+        let recipes = [
+            Recipe {
+                inputs: &[(Item::Wood, 2), (Item::Stone, 1)],
+                output: (Item::Planks, 1),
+                seconds: 1.,
+            },
+            Recipe {
+                inputs: &[(Item::Wood, 1), (Item::Mushroom, 1)],
+                output: (Item::Stew, 1),
+                seconds: 1.,
+            },
+        ];
+        let loaded = |waiting: &[(Item, u32)], carried: &[(Item, u32)]| {
+            let mut stock = Stock::default();
+            for &(item, count) in waiting {
+                stock.add(item, count);
+            }
+            let mut bar = Hotbar::default();
+            for &(item, count) in carried {
+                bar.add(item, count);
+            }
+            let load = whole_rounds(&recipes, &stock, &bar);
+            [Item::Wood, Item::Stone, Item::Mushroom].map(|item| load.count(item))
+        };
+        assert_eq!(loaded(&[], &[(Item::Wood, 9)]), [0, 0, 0]);
+        // The stone allows two rounds, and one wood is left over.
+        let carried = [(Item::Wood, 5), (Item::Stone, 2)];
+        assert_eq!(loaded(&[], &carried), [4, 2, 0]);
+        // What waits counts, and what already waits in plenty is not added to.
+        let waiting = [(Item::Wood, 3)];
+        assert_eq!(loaded(&waiting, &[(Item::Stone, 5)]), [0, 1, 0]);
+        assert_eq!(loaded(&[(Item::Stone, 9)], &[(Item::Wood, 3)]), [2, 0, 0]);
+        // The second recipe gets the wood that the first one does not use.
+        let carried = [(Item::Wood, 6), (Item::Stone, 1), (Item::Mushroom, 3)];
+        assert_eq!(loaded(&[], &carried), [5, 1, 3]);
     }
 
     #[test]
