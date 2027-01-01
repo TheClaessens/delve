@@ -122,6 +122,8 @@ fn play(
             Event::PickedUp(_) => ("pickup", 0.7),
             Event::Placed(_) => ("place", 0.35),
             Event::Connected(_) => ("connect", 0.2),
+            // A knock of metal, which the pickup of the product follows.
+            Event::Crafted(_) => ("connect", 0.35),
             Event::Spilled(_) => ("load", 0.15),
             Event::Loaded(_) => ("load", 0.3),
             Event::Collected(_) => ("collect", 0.3),
@@ -272,6 +274,7 @@ mod tests {
             (Event::PickedUp(at), "pickup"),
             (Event::Placed(at), "place"),
             (Event::Connected(at), "connect"),
+            (Event::Crafted(at), "connect"),
             (Event::Loaded(at), "load"),
             (Event::Spilled(at), "load"),
             (Event::Collected(at), "collect"),

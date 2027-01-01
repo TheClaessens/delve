@@ -1,4 +1,4 @@
-use crate::catalog::{Item, MachineKind, SourceKind, Stack, Work};
+use crate::catalog::{HAND_RECIPES, Item, MachineKind, Recipe, SourceKind, Stack, Work};
 use crate::factory::{Factory, Machine, Route, whole_rounds};
 use crate::hotbar::{Hotbar, MOST};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
@@ -132,6 +132,15 @@ pub struct Patch {
     pub cooldown: f32,
 }
 
+// Where the player crafts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub enum Workplace {
+    Hands,
+    // The id of a station.
+    Machine(u32),
+}
+
 // What a swing can hit.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 pub enum Target {
@@ -182,6 +191,8 @@ pub enum Event {
     Loaded(Point),
     Collected(Point),
     Ate,
+    // Something was crafted at this place.
+    Crafted(Point),
     Equipped,
 }
 
@@ -649,6 +660,61 @@ impl Game {
         );
         self.throw(item, 1, end, at, TOSS);
         self.events.push(Event::Spilled(at));
+    }
+
+    // The only way to a list of recipes. A machine that is gone or does not craft has none.
+    pub fn recipes_at(&self, workplace: Workplace) -> &'static [Recipe] {
+        match workplace {
+            Workplace::Hands => HAND_RECIPES,
+            Workplace::Machine(id) => self.factory.get(id).map_or(&[], |m| m.kind.crafted()),
+        }
+    }
+
+    // Where a product comes from, if the workplace is there and close enough to use.
+    fn workbench(&self, workplace: Workplace) -> Option<Point> {
+        match workplace {
+            Workplace::Hands => Some(self.player),
+            Workplace::Machine(id) => {
+                let at = self.factory.get(id)?.at;
+                (self.player.distance(at) <= REACH).then_some(at)
+            }
+        }
+    }
+
+    // Whether the player can use this workplace from where they stand.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn in_reach(&self, workplace: Workplace) -> bool {
+        self.workbench(workplace).is_some()
+    }
+
+    // The recipe for this, if the player is at its workplace and has all it takes.
+    fn craftable(&self, workplace: Workplace, output: Item) -> Option<(&'static Recipe, Point)> {
+        let from = self.workbench(workplace)?;
+        let mut recipes = self.recipes_at(workplace).iter();
+        let recipe = recipes.find(|r| r.output.0 == output)?;
+        let has = |&(item, count): &(Item, u32)| self.hotbar.count(item) >= count;
+        recipe.inputs.iter().all(has).then_some((recipe, from))
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn can_craft(&self, workplace: Workplace, output: Item) -> bool {
+        self.craftable(workplace, output).is_some()
+    }
+
+    // Spends the ingredients and throws the product to the player, who picks it up as loot. It
+    // stays on the ground while the bar has no room, so nothing is lost.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn craft(&mut self, workplace: Workplace, output: Item) -> bool {
+        let Some((recipe, from)) = self.craftable(workplace, output) else {
+            return false;
+        };
+        for &(item, count) in recipe.inputs {
+            self.hotbar.spend(item, count);
+        }
+        let (item, count) = recipe.output;
+        self.throw(item, count, from, self.player, TOSS);
+        self.events.push(Event::Crafted(from));
+        true
     }
 
     // Collects what the machine in reach has made, and fills it from the bar.
@@ -2190,6 +2256,90 @@ mod tests {
         assert_eq!(left, [2, 0]);
         assert_eq!(g.hotbar.count(Item::Planks), 4);
         assert_eq!(g.events, [Event::Collected(MACHINE)]);
+    }
+
+    fn with(items: &[(Item, u32)]) -> Game {
+        let mut g = Game {
+            player: Point(0., 0.),
+            ..Game::default()
+        };
+        for &(item, count) in items {
+            g.hotbar.add(item, count);
+        }
+        g
+    }
+
+    #[test]
+    fn crafting_spends_the_exact_cost_and_the_product_is_picked_up() {
+        let mut g = with(&[(Item::Wood, 3), (Item::Stone, 2)]);
+        assert!(g.can_craft(Workplace::Hands, Item::Axe));
+        assert!(g.craft(Workplace::Hands, Item::Axe));
+        assert_eq!(g.hotbar.count(Item::Wood), 1);
+        assert_eq!(g.hotbar.count(Item::Stone), 0);
+        assert_eq!(g.events, [Event::Crafted(g.player)]);
+        // It pops out first, and is not in the bar before it lands.
+        assert_eq!((g.drops.len(), g.hotbar.count(Item::Axe)), (1, 0));
+        g.update(TOSS, Point::default());
+        g.update(0.1, Point::default());
+        assert_eq!((g.drops.len(), g.hotbar.count(Item::Axe)), (0, 1));
+    }
+
+    #[test]
+    fn a_missing_ingredient_or_an_unknown_product_changes_nothing() {
+        let mut g = with(&[(Item::Wood, 2), (Item::Stone, 1)]);
+        for output in [Item::Axe, Item::Furnace, Item::Wood] {
+            assert!(!g.can_craft(Workplace::Hands, output));
+            assert!(!g.craft(Workplace::Hands, output));
+        }
+        assert_eq!(g.hotbar.count(Item::Wood), 2);
+        assert_eq!(g.hotbar.count(Item::Stone), 1);
+        assert!(g.drops.is_empty() && g.events.is_empty());
+    }
+
+    #[test]
+    fn a_station_works_only_in_reach_and_only_from_its_own_list() {
+        let mut g = with(&[(Item::Wood, 20), (Item::Stone, 20), (Item::BronzeBar, 5)]);
+        assert!(g.set_up(MachineKind::Bench, Point(2., 0.)));
+        assert!(g.set_up(MachineKind::Furnace, Point(0., 1.)));
+        let (bench, furnace) = (g.factory.machines[0].id, g.factory.machines[1].id);
+        let at_bench = Workplace::Machine(bench);
+        g.events.clear();
+        // A furnace has recipes, but nobody crafts them.
+        assert!(g.recipes_at(Workplace::Machine(furnace)).is_empty());
+        assert!(!g.craft(Workplace::Machine(furnace), Item::BronzeBar));
+        assert!(!g.craft(at_bench, Item::Axe));
+        assert!(!g.craft(Workplace::Hands, Item::Furnace));
+        g.player = Point(2. - REACH - 0.01, 0.);
+        assert!(!g.in_reach(at_bench) && !g.craft(at_bench, Item::Furnace));
+        assert!(g.events.is_empty() && g.hotbar.count(Item::Wood) == 20);
+        g.player = Point(2. - REACH, 0.);
+        assert!(g.craft(at_bench, Item::Furnace));
+        // It comes out of the station and lands where the player stands.
+        let loot = g.drops[0];
+        assert_eq!((loot.from, loot.at), (Point(2., 0.), g.player));
+        assert_eq!(g.events, [Event::Crafted(Point(2., 0.))]);
+        g.factory.remove(bench);
+        assert!(g.recipes_at(at_bench).is_empty() && !g.in_reach(at_bench));
+    }
+
+    #[test]
+    fn a_product_without_room_in_the_bar_waits_on_the_ground() {
+        let mut g = with(&[(Item::Wood, 9), (Item::Stone, 9)]);
+        let tool = Stack {
+            item: Item::Pickaxe,
+            count: 1,
+        };
+        for slot in g.hotbar.slots.iter_mut().filter(|s| s.is_none()) {
+            *slot = Some(tool);
+        }
+        assert!(g.craft(Workplace::Hands, Item::Axe));
+        for _ in 0..60 {
+            g.update(1. / 30., Point::default());
+        }
+        assert_eq!(g.drops.len(), 1);
+        g.hotbar.slots[17] = None;
+        g.update(1. / 30., Point::default());
+        assert_eq!((g.drops.len(), g.hotbar.count(Item::Axe)), (0, 1));
     }
 
     #[test]

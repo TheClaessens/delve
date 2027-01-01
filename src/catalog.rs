@@ -214,7 +214,6 @@ pub struct Recipe {
 }
 
 // What the player crafts without a station.
-#[cfg(test)]
 pub const HAND_RECIPES: &[Recipe] = &[
     Recipe {
         inputs: &[(Item::Wood, 2), (Item::Stone, 2)],
@@ -322,6 +321,14 @@ impl MachineKind {
         match self.spec().work {
             Work::Processes { .. } => self.spec().recipes,
             Work::Passes | Work::Crafts => &[],
+        }
+    }
+
+    // The recipes the player crafts from at it.
+    pub fn crafted(self) -> &'static [Recipe] {
+        match self.spec().work {
+            Work::Crafts => self.spec().recipes,
+            Work::Passes | Work::Processes { .. } => &[],
         }
     }
 
