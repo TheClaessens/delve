@@ -1,0 +1,9 @@
+# The mill is busy and logs are on the way. Move the mill and connect it again.
+# No log may disappear: twelve logs must become twenty-four planks.
+clear -6,-3 6,4
+player 0,-2
+feeder -3,0
+mill 3,2
+belt 0,0 0,2
+load 12
+run 7

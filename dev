@@ -1,0 +1,21 @@
+#!/bin/zsh
+# Development tools for Delve. `./dev help` lists the commands.
+set -eu
+cd "${0:A:h}"
+if [[ ${1-} == check ]]; then
+    # Debug and release builds use separate folders, so they can run side by side.
+    log=$(mktemp)
+    trap 'rm -f $log' EXIT
+    ./run.command clippy --release --locked -- -D warnings >$log 2>&1 &
+    release=$!
+    failed=()
+    ./run.command fmt --check || failed+=format
+    ./run.command clippy --all-targets --locked -- -D warnings || failed+=clippy
+    ./run.command test --locked || failed+=tests
+    wait $release || { cat $log; failed+=release; }
+    (( $#failed )) && { print -u2 "Failed: $failed"; exit 1; }
+    print "All checks passed."
+    exit
+fi
+(( $# )) || set -- menu
+exec ./run.command run --quiet --locked -- "$@"

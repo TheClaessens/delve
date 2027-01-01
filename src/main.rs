@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+mod dev;
 mod hotbar;
 mod hud;
 mod placement;
@@ -55,28 +57,40 @@ enum Count {
 }
 
 fn main() {
-    App::new()
-        .insert_resource(Session(Game::new()))
-        .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
-        .init_resource::<hud::ItemDrag>()
-        .add_plugins(
-            DefaultPlugins
-                .set(ImagePlugin::default_nearest())
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "Delve".into(),
-                        resolution: (1152_f32, 720_f32).into(),
-                        resize_constraints: WindowResizeConstraints {
-                            min_width: hud::MIN_WINDOW_WIDTH,
-                            min_height: 360.,
-                            ..default()
-                        },
+    #[cfg(debug_assertions)]
+    dev::main();
+    #[cfg(not(debug_assertions))]
+    windowed(Game::new()).run();
+}
+
+fn windowed(game: Game) -> App {
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(ImagePlugin::default_nearest())
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Delve".into(),
+                    resolution: (1152_f32, 720_f32).into(),
+                    resize_constraints: WindowResizeConstraints {
+                        min_width: hud::MIN_WINDOW_WIDTH,
+                        min_height: 360.,
                         ..default()
-                    }),
+                    },
                     ..default()
                 }),
-        )
-        .add_systems(Startup, (setup, hud::spawn))
+                ..default()
+            }),
+    );
+    install(&mut app, game);
+    app
+}
+
+fn install(app: &mut App, game: Game) {
+    app.insert_resource(Session(game))
+        .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
+        .init_resource::<hud::ItemDrag>()
+        .add_systems(Startup, (setup, hud::spawn, placement::restore))
         .add_systems(
             Update,
             (
@@ -94,8 +108,7 @@ fn main() {
                 hud::show_drag,
             )
                 .chain(),
-        )
-        .run();
+        );
 }
 
 fn pos(p: Point) -> Vec2 {

@@ -55,7 +55,7 @@ const TICKS_PER_TILE: usize = 40;
 pub const CYCLE: f32 = 2.;
 pub const PLANKS_PER_LOG: u32 = 2;
 const REACH: f32 = 1.65;
-const REGROW: f32 = 40.;
+pub const REGROW: f32 = 40.;
 const SPEED: f32 = 4.5;
 const PICKUP: f32 = 0.5;
 pub const SWING: f32 = 0.3;
@@ -292,7 +292,7 @@ impl Game {
         true
     }
 
-    fn plant(&mut self, x: i32, y: i32) {
+    pub fn plant(&mut self, x: i32, y: i32) {
         self.trees.push(Tree {
             at: Point(x as f32, y as f32),
             cooldown: 0.,
@@ -374,7 +374,7 @@ impl Game {
         }
     }
 
-    fn clear(&self, p: Point) -> bool {
+    pub fn clear(&self, p: Point) -> bool {
         !self
             .machines
             .iter()

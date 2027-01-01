@@ -280,6 +280,16 @@ pub fn pointer(
     rebuild(&mut commands, &session.0, &installed, &assets);
 }
 
+// Draws the machines and belt of a game that starts with them in place.
+pub fn restore(
+    mut commands: Commands,
+    session: Res<Session>,
+    installed: Query<Entity, With<Installed>>,
+    assets: Res<AssetServer>,
+) {
+    rebuild(&mut commands, &session.0, &installed, &assets);
+}
+
 fn rebuild(
     commands: &mut Commands,
     game: &Game,
