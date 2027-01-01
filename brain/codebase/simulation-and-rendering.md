@@ -6,6 +6,7 @@
 - `placement::pointer` is the only system that turns a left click into a world action. Order: bar, place a held machine, start a belt, swing the axe. Add new tools there, because a second click system would see the same press.
 - `placement::swing_aim` and `Game::tree_at` decide both the tree highlight and the swing target. Keep them shared.
 - Everything that stands on the ground is depth-sorted by row: trees at `50 - y`, the worker at `50.5 - y`, machines at `49.9 - y`. Keep child offsets well below 1 so they do not cover the next row.
+- `src/trees.rs` owns how trees look. A tree sprite is anchored at the foot of its trunk, so its `Transform` is not the art's centre. It has an `AnimationPlayer` only while it falls or grows, which keeps an idle map free of animation work.
 - Wheel units differ by platform. macOS sends trackpads as pixels and mouse notches as speed-scaled lines. Windows touchpads send fractions of a line.
 - Solid placements are refused on `Game.drops`, otherwise a machine could make a ground item unreachable.
 - `src/placement.rs` converts pointer input to a grid path. A preview may include a temporary endpoint. Committed routes run from feeder to mill regardless of drag direction.
