@@ -13,7 +13,7 @@ bevy = { version = "=0.20.1", default-features = false, features = [
 
 [features]
 # Engine features for development only. ./dev turns them on.
-dev = ["bevy/file_watcher"]
+dev = ["bevy/file_watcher", "bevy/bevy_dev_tools", "bevy/render_dev_tools"]
 
 [profile.dev]
 debug = 1

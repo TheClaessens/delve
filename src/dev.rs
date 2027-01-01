@@ -2,6 +2,8 @@
 mod film;
 mod input;
 mod live;
+#[cfg(feature = "dev")]
+mod performance;
 mod recording;
 mod scenario;
 mod script;
@@ -69,6 +71,8 @@ fn play(scenario: Scenario) -> Outcome {
 fn start(game: Game, scenario: Option<PathBuf>) {
     println!("{}", live::KEYS);
     let mut app = windowed(game);
+    #[cfg(feature = "dev")]
+    app.add_plugins(performance::PerformancePlugin);
     live::install(&mut app, scenario, &scenario::root().join("captures"));
     app.run();
 }

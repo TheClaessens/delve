@@ -33,6 +33,7 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 | `Backspace` | Starts again and reads the scenario file again. A file with a mistake keeps the current game |
 | `B` | Saves a report in `captures/`: a picture and a recording since the last start |
 | `G` | Shows the tile grid, the player's centre and reach, and where that centre cannot go |
+| `F` | Shows the frame rate, a graph of frame times and the number of entities. Off at the start, and a restart keeps it. The rate holds still while paused |
 
 The window title shows the scenario, the speed, the pause and, with the overlay on, the tile under the cursor.
 

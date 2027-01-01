@@ -72,10 +72,16 @@ fn extent(size: Vec2) -> Extent3d {
 
 impl Stage {
     pub fn new(game: Game, draws: bool) -> Result<Self, String> {
-        Self::with_assets(game, draws, "assets".into())
+        Self::with(game, draws, "assets", |_| {})
     }
 
-    fn with_assets(game: Game, draws: bool, assets: String) -> Result<Self, String> {
+    // Reads the sprite sheets from `assets` and lets `more` add plugins.
+    pub fn with(
+        game: Game,
+        draws: bool,
+        assets: &str,
+        more: impl FnOnce(&mut App),
+    ) -> Result<Self, String> {
         let mut app = App::new();
         let mut render = RenderPlugin {
             // Otherwise the first pictures miss everything that is still compiling.
@@ -89,15 +95,14 @@ impl Stage {
             }
             .into();
         }
-        let plugins = DefaultPlugins
-            .set(ImagePlugin::default_nearest())
+        let plugins = default_plugins()
             .set(WindowPlugin {
                 primary_window: Some(window()),
                 ..default()
             })
             .set(render)
             .set(AssetPlugin {
-                file_path: assets,
+                file_path: assets.into(),
                 ..default()
             })
             .disable::<WinitPlugin>()
@@ -115,6 +120,7 @@ impl Stage {
             plugins.disable::<LogPlugin>()
         });
         install(&mut app, game);
+        more(&mut app);
         // Recorded frames may be longer than the limit that protects a live game.
         app.world_mut()
             .resource_mut::<Time<Virtual>>()
@@ -161,9 +167,11 @@ impl Stage {
         );
         image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
         let picture = world.resource_mut::<Assets<Image>>().add(image);
-        let mut targets = world.query::<&mut RenderTarget>();
-        *targets.single_mut(world).map_err(|e| e.to_string())? =
-            RenderTarget::Image(picture.clone().into());
+        let mut targets = world.query::<(Entity, &mut RenderTarget)>();
+        let (camera, mut target) = targets.single_mut(world).map_err(|e| e.to_string())?;
+        *target = RenderTarget::Image(picture.clone().into());
+        // Otherwise UI looks for a camera on the window, which nothing draws.
+        world.entity_mut(camera).insert(IsDefaultUiCamera);
         self.picture = Some(picture);
         // The system cursor is not part of a picture, so draw one.
         world
@@ -308,8 +316,8 @@ mod tests {
         for sheet in ["town.png", "factory.png"] {
             fs::copy(original.join(sheet), folder.join(sheet)).unwrap();
         }
-        let path = folder.to_str().unwrap().into();
-        let mut stage = Stage::with_assets(Game::new(), true, path).unwrap();
+        let path = folder.to_str().unwrap();
+        let mut stage = Stage::with(Game::new(), true, path, |_| {}).unwrap();
         let before = stage.snapshot().unwrap();
 
         // Written in place: the factory art takes the place of the town art.

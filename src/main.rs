@@ -4,6 +4,7 @@ mod hotbar;
 mod hud;
 mod placement;
 mod simulation;
+use bevy::app::PluginGroupBuilder;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
@@ -76,16 +77,20 @@ fn window() -> Window {
     }
 }
 
+fn default_plugins() -> PluginGroupBuilder {
+    let plugins = DefaultPlugins.build().set(ImagePlugin::default_nearest());
+    // The development features add an overlay for 3D rendering, which panics without it.
+    #[cfg(feature = "dev")]
+    let plugins = plugins.disable::<bevy::dev_tools::render_debug::RenderDebugOverlayPlugin>();
+    plugins
+}
+
 fn windowed(game: Game) -> App {
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(ImagePlugin::default_nearest())
-            .set(WindowPlugin {
-                primary_window: Some(window()),
-                ..default()
-            }),
-    );
+    app.add_plugins(default_plugins().set(WindowPlugin {
+        primary_window: Some(window()),
+        ..default()
+    }));
     install(&mut app, game);
     app
 }
