@@ -54,7 +54,16 @@ fn extend(path: &mut Vec<Point>, goal: Point, endpoints: [Point; 2]) {
 impl Drag {
     // Whether Escape has something to cancel here: a belt drag or a held machine.
     pub fn can_cancel(&self, held: Option<Item>) -> bool {
-        !self.path.is_empty() || held.and_then(machine_index).is_some()
+        self.laying_belt() || held.and_then(machine_index).is_some()
+    }
+
+    // Whether the machine in the ghost can go where it is shown.
+    pub fn ghost_valid(&self) -> Option<bool> {
+        self.ghost.map(|(_, _, valid)| valid)
+    }
+
+    pub fn laying_belt(&self) -> bool {
+        !self.path.is_empty()
     }
 
     fn clear(&mut self, commands: &mut Commands) {

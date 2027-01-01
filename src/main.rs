@@ -1,3 +1,4 @@
+mod cursor;
 #[cfg(debug_assertions)]
 mod dev;
 mod gamepad;
@@ -110,7 +111,7 @@ fn windowed(game: Game) -> App {
 }
 
 fn install(app: &mut App, game: Game) {
-    app.add_plugins(trees::plugin)
+    app.add_plugins((cursor::plugin, trees::plugin))
         .insert_resource(Session(game, None))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()

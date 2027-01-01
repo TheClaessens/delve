@@ -49,6 +49,11 @@ impl ItemDrag {
             .map(|p| p.slot)
     }
 
+    // The slot under the cursor.
+    pub fn hovered(&self) -> Option<usize> {
+        self.hit
+    }
+
     // While true, the world ignores the cursor and the cancel buttons.
     pub fn blocks_world(&self) -> bool {
         self.cancelled || self.source().is_some()
