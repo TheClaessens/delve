@@ -92,6 +92,8 @@ pub struct Swing {
     pub elapsed: f32,
     // World position in tile units, fixed when the swing starts.
     pub aim: Point,
+    // Chosen at the click, so walking on does not turn a highlighted hit into a miss.
+    target: Option<usize>,
     // Where the player stood then, so the drawn arc keeps its direction while walking.
     pub from: Point,
 }
@@ -313,15 +315,17 @@ impl Game {
         target
     }
 
-    // The front tree under the point takes the aim, even when it is out of reach.
+    // The standing tree drawn in front at this point, in reach or not.
+    pub fn front_tree(&self, aim: Point) -> Option<usize> {
+        (0..self.trees.len())
+            .filter(|&i| self.trees[i].cooldown == 0. && self.trees[i].covers(aim))
+            .min_by(|&a, &b| self.trees[a].at.1.total_cmp(&self.trees[b].at.1))
+    }
+
+    // The front tree takes the aim, even when it is out of reach.
     pub fn tree_at(&self, aim: Point) -> Option<usize> {
-        let (i, tree) = self
-            .trees
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.cooldown == 0. && t.covers(aim))
-            .min_by(|(_, a), (_, b)| a.at.1.total_cmp(&b.at.1))?;
-        (self.player.distance(tree.at) <= REACH).then_some(i)
+        self.front_tree(aim)
+            .filter(|&i| self.player.distance(self.trees[i].at) <= REACH)
     }
 
     pub fn swing_at(&mut self, aim: Point) {
@@ -329,6 +333,7 @@ impl Game {
             self.swing = Some(Swing {
                 elapsed: 0.,
                 aim,
+                target: self.tree_at(aim),
                 from: self.player,
             });
         }
@@ -345,7 +350,7 @@ impl Game {
         swing.elapsed += dt;
         if before < IMPACT
             && swing.elapsed >= IMPACT
-            && let Some(i) = self.tree_at(swing.aim)
+            && let Some(i) = swing.target
         {
             self.trees[i].cooldown = REGROW;
             self.hotbar.add(Item::Wood, 1);
@@ -766,13 +771,20 @@ mod tests {
     }
 
     #[test]
-    fn reach_is_checked_at_impact() {
+    fn reach_is_decided_at_the_click() {
         let mut g = lumberjack(&[(2, 0)]);
         assert!(chop(&mut g, Point(2., 0.)).is_empty());
         g.player = Point(0.5, 0.);
         g.swing_at(Point(2., 0.));
         g.update(IMPACT, Point(-1., 0.));
-        assert!(g.trees[0].cooldown == 0.);
+        assert_eq!(g.tree_at(Point(2., 0.)), None);
+        assert!(g.trees[0].cooldown > 0.);
+        // Walking into reach does not rescue a miss.
+        let mut g = lumberjack(&[(2, 0)]);
+        g.swing_at(Point(2., 0.));
+        g.update(IMPACT, Point(1., 0.));
+        assert_eq!(g.tree_at(Point(2., 0.)), Some(0));
+        assert_eq!(g.trees[0].cooldown, 0.);
     }
 
     #[test]

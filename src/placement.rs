@@ -140,12 +140,18 @@ pub fn cursor_world(window: &Window, camera: &Camera, transform: &GlobalTransfor
         .ok()
 }
 
-// Where a click here would aim a swing. A connectable machine takes the click for its belt.
+// Where a click here would aim a swing. A connectable machine takes the click for its belt,
+// unless the axe points at a tree drawn in front of it.
 pub fn swing_aim(game: &Game, world: Vec2) -> Option<Point> {
-    let belt = game
-        .endpoints()
-        .is_some_and(|ends| machine_at(world, ends).is_some());
-    (!belt).then_some(Point(world.x / TILE, world.y / TILE))
+    let aim = Point(world.x / TILE, world.y / TILE);
+    let machine = game.endpoints().and_then(|ends| machine_at(world, ends));
+    let in_front = |machine: Point| {
+        game.hotbar.held() == Some(Item::Axe)
+            && game
+                .front_tree(aim)
+                .is_some_and(|i| game.trees[i].at.1 <= machine.1)
+    };
+    machine.is_none_or(in_front).then_some(aim)
 }
 
 pub fn pointer(
@@ -300,10 +306,11 @@ fn rebuild(
             .spawn((
                 Installed,
                 tile(&factory, 3, 8 - slot as u32, 1, MACHINE_SIZE),
-                Transform::from_translation((center + Vec2::Y * 9.).extend(50.)),
+                // Ordered by row with trees and the worker, and behind both on its own row.
+                Transform::from_translation((center + Vec2::Y * 9.).extend(49.9 - at.1)),
             ))
             .with_children(|c| {
-                c.spawn((icon, Transform::from_xyz(0., 10., 1.)));
+                c.spawn((icon, Transform::from_xyz(0., 10., 0.05)));
             });
         let count = if slot == 0 {
             Count::Stored
@@ -804,6 +811,46 @@ mod tests {
         step(&mut app, window, FEEDER, true);
         assert!(game(&app).swing.is_none());
         assert!(sprites(&mut app) > 0);
+    }
+
+    #[test]
+    fn a_tree_in_front_of_a_machine_takes_the_axe_but_not_a_belt_press() {
+        let (mut app, window) = app();
+        arm(&mut app, window);
+        // Tree 0 stands at (-2, -2), so its crown covers the lower half of this machine.
+        let behind = Point(-2., -1.);
+        let crown = Point(-2., -0.9);
+        app.world_mut().resource_mut::<Session>().0.machines = [Some(behind), Some(MACHINE)];
+        assert!(machine_at(pos(crown), [behind, MACHINE]).is_some());
+        // Above the crown the machine is visible and takes the press.
+        assert_eq!(swing_aim(game(&app), pos(Point(-2., -0.4))), None);
+        assert_eq!(click(&mut app, window, crown), [0]);
+        app.world_mut().resource_mut::<Session>().0.trees[0].cooldown = 0.;
+        app.world_mut().resource_mut::<Session>().0.hotbar.unequip();
+        step(&mut app, window, crown, true);
+        assert!(sprites(&mut app) > 0);
+    }
+
+    #[test]
+    fn machines_are_drawn_by_row() {
+        let (mut app, window) = app();
+        let at = Point(3., 2.);
+        tap(&mut app, window, at, KeyCode::Digit1);
+        step(&mut app, window, at, true);
+        let world = app.world_mut();
+        let machine = world
+            .query_filtered::<(&Transform, &Sprite), With<Installed>>()
+            .iter(world)
+            .find(|(_, s)| s.custom_size == Some(Vec2::splat(MACHINE_SIZE)))
+            .unwrap()
+            .0
+            .translation
+            .z;
+        // The worker stands at 50.5 - y and a tree at 50 - y.
+        let worker = |y: f32| 50.5 - y;
+        assert!(worker(at.1 - 0.8) > machine + 0.05);
+        assert!(worker(at.1 + 0.8) < machine);
+        assert!(50. - (at.1 - 1.) > machine + 0.05);
     }
 
     #[test]

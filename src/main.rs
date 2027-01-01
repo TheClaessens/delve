@@ -2,8 +2,8 @@ mod hotbar;
 mod hud;
 mod placement;
 mod simulation;
-use bevy::prelude::*;
 use bevy::sprite::Anchor;
+use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
 use simulation::{CYCLE, EDGE, Game, IMPACT, Point, Route, SWING, TREE_RISE, Target, noise};
 
@@ -66,6 +66,11 @@ fn main() {
                     primary_window: Some(Window {
                         title: "Delve".into(),
                         resolution: (1152_f32, 720_f32).into(),
+                        resize_constraints: WindowResizeConstraints {
+                            min_width: hud::MIN_WINDOW_WIDTH,
+                            min_height: 360.,
+                            ..default()
+                        },
                         ..default()
                     }),
                     ..default()

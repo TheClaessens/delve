@@ -9,6 +9,9 @@ const MARGIN: f32 = 12.;
 // An equipped slot grows past its click rectangle by this much on every side.
 const GROW: f32 = 3.;
 pub const BAR_HEIGHT: f32 = MARGIN + SLOT + GROW;
+const BAR_WIDTH: f32 = (SLOTS - 1) as f32 * SPACING + SLOT;
+// Narrower windows would push the outer slots off screen.
+pub const MIN_WINDOW_WIDTH: f32 = BAR_WIDTH + 2. * MARGIN;
 // Trackpad pixels per slot.
 const SCROLL_STEP: f32 = 40.;
 // Screen pixels a press may wobble and still count as a click.
@@ -20,7 +23,8 @@ struct Press {
     slot: usize,
     at: Vec2,
     item: Option<Item>,
-    dragging: bool,
+    // Stays set once the cursor has strayed, also by leaving the window.
+    moved: bool,
 }
 
 #[derive(Resource, Default)]
@@ -33,7 +37,10 @@ pub struct ItemDrag {
 impl ItemDrag {
     // The slot whose item is on the cursor.
     pub fn source(&self) -> Option<usize> {
-        self.press.as_ref().filter(|p| p.dragging).map(|p| p.slot)
+        self.press
+            .as_ref()
+            .filter(|p| p.moved && p.item.is_some())
+            .map(|p| p.slot)
     }
 
     // While true, the world ignores the cursor and the cancel buttons.
@@ -44,8 +51,7 @@ impl ItemDrag {
 
 // Logical screen pixels with a top-left origin, like the cursor position.
 pub fn slot_rect(window: Vec2, index: usize) -> Rect {
-    let width = (SLOTS - 1) as f32 * SPACING + SLOT;
-    let left = ((window.x - width) / 2.).round() + index as f32 * SPACING;
+    let left = ((window.x - BAR_WIDTH) / 2.).round() + index as f32 * SPACING;
     let top = window.y - MARGIN - SLOT;
     Rect::new(left, top, left + SLOT, top + SLOT)
 }
@@ -223,11 +229,9 @@ pub fn equip(
         return;
     }
     // Dropping the press also makes the coming release do nothing.
-    if drag.source().is_some()
-        && (keys.just_pressed(Escape) || mouse.just_pressed(MouseButton::Right))
-    {
+    if keys.just_pressed(Escape) || mouse.just_pressed(MouseButton::Right) {
+        drag.cancelled = drag.source().is_some();
         drag.press = None;
-        drag.cancelled = true;
     }
     let rows = [
         [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7],
@@ -248,22 +252,17 @@ pub fn equip(
             slot,
             at,
             item: item_in(&session, slot),
-            dragging: false,
+            moved: false,
         });
     }
-    let moved = drag
-        .press
-        .as_ref()
-        .zip(cursor)
-        .is_some_and(|(press, p)| press.at.distance(p) > DRAG_START);
     if let Some(press) = &mut drag.press {
-        press.dragging |= moved && press.item.is_some();
+        press.moved |= cursor.is_none_or(|p| press.at.distance(p) > DRAG_START);
     }
     // The stack can empty under the cursor, for instance by loading the feeder.
     if drag
         .press
         .as_ref()
-        .is_some_and(|p| p.dragging && item_in(&session, p.slot) != p.item)
+        .is_some_and(|p| p.moved && item_in(&session, p.slot) != p.item)
     {
         drag.press = None;
     }
@@ -271,11 +270,11 @@ pub fn equip(
     if mouse.just_released(MouseButton::Left)
         && let Some(press) = drag.press.take()
     {
-        if press.dragging {
+        if press.moved && press.item.is_some() {
             if let Some(to) = hit {
                 session.0.hotbar.swap(press.slot, to);
             }
-        } else if hit == Some(press.slot) || !moved {
+        } else if hit == Some(press.slot) || !press.moved {
             session.0.hotbar.equip(press.slot);
         }
     }
@@ -284,21 +283,24 @@ pub fn equip(
     if y == 0. || mouse.pressed(MouseButton::Left) {
         return;
     }
-    match wheel.unit {
-        MouseScrollUnit::Line => {
-            *scroll = 0.;
-            session.0.hotbar.step(y < 0.);
-        }
-        MouseScrollUnit::Pixel => {
-            if y * *scroll < 0. {
-                *scroll = 0.;
-            }
-            *scroll += y;
-            if scroll.abs() >= SCROLL_STEP {
-                session.0.hotbar.step(*scroll < 0.);
-                *scroll %= SCROLL_STEP;
-            }
-        }
+    let y = slots_scrolled(wheel.unit, y, cfg!(target_os = "macos"));
+    if y * *scroll < 0. {
+        *scroll = 0.;
+    }
+    *scroll += y;
+    if scroll.abs() >= 1. {
+        session.0.hotbar.step(*scroll < 0.);
+        *scroll %= 1.;
+    }
+}
+
+// macOS reports trackpads in pixels and scales wheel notches by speed, so there any line delta
+// is a full notch. Elsewhere touchpads and fine wheels send fractions of a line.
+fn slots_scrolled(unit: MouseScrollUnit, y: f32, macos: bool) -> f32 {
+    match unit {
+        MouseScrollUnit::Pixel => y / SCROLL_STEP,
+        MouseScrollUnit::Line if macos => y.signum(),
+        MouseScrollUnit::Line => y,
     }
 }
 
@@ -400,11 +402,42 @@ mod tests {
         assert_eq!(scroll(&mut app, Line, -1.), Some(0));
         assert_eq!(mouse(&mut app, 2, false), Some(2));
 
+        // Leaving the window aborts a press, even on an empty slot.
+        mouse(&mut app, 4, true);
+        let mut w = app.world_mut().get_mut::<Window>(window).unwrap();
+        w.set_cursor_position(None);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        assert_eq!(frame(&mut app), Some(2));
+        // So does Escape, before the press becomes a drag.
+        mouse(&mut app, 0, true);
+        assert_eq!(key(&mut app, KeyCode::Escape), Some(2));
+        assert_eq!(mouse(&mut app, 0, false), Some(2));
+
         app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
         assert_eq!(key(&mut app, KeyCode::Digit5), Some(2));
         assert_eq!(scroll(&mut app, Line, -1.), Some(2));
         assert_eq!(mouse(&mut app, 4, true), Some(2));
         assert_eq!(mouse(&mut app, 4, false), Some(2));
+    }
+
+    #[test]
+    fn fractional_lines_add_up_except_on_macos() {
+        use MouseScrollUnit::{Line, Pixel};
+        assert_eq!(slots_scrolled(Line, 0.1, false), 0.1);
+        assert_eq!(slots_scrolled(Line, -0.1, true), -1.);
+        assert_eq!(slots_scrolled(Line, 3., true), 1.);
+        for macos in [true, false] {
+            assert_eq!(slots_scrolled(Pixel, SCROLL_STEP, macos), 1.);
+        }
+    }
+
+    #[test]
+    fn the_whole_bar_fits_the_smallest_window() {
+        let window = Vec2::new(MIN_WINDOW_WIDTH, 360.);
+        assert!(slot_rect(window, 0).min.x >= GROW);
+        assert!(slot_rect(window, SLOTS - 1).max.x <= window.x - GROW);
     }
 
     #[test]
@@ -474,7 +507,7 @@ mod tests {
             slot: 0,
             at: slot_rect(window, 0).center(),
             item: Some(Item::Feeder),
-            dragging: true,
+            moved: true,
         });
         app.update();
         let icon_at = |app: &App| {
