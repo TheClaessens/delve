@@ -1,0 +1,75 @@
+# The cursor shows what a click will do.
+# Move over the bar, a tree, the machines and the ground, and drag an item and a belt.
+# Open hand: something to grab. Closed hand: dragging. Cross: the axe will hit.
+# Forbidden sign: the machine you hold cannot go there.
+clear -5,-4 5,4
+player 0,-1
+tree 1,-1 5,3
+give axe
+---
+point 3,2
+expect cursor default
+
+# The bar: a slot with an item, then an empty one.
+point slot:1
+expect cursor grab
+point slot:6
+expect cursor default
+
+# Dragging an item, over the bar and over the world.
+point slot:3
+frame 16666667 +mouse
+point slot:5
+expect cursor grabbing
+point 3,2
+expect cursor grabbing
+point slot:3
+frame 16666667 -mouse
+expect cursor grab
+
+# Holding a machine: free ground, then the player's own tile and a tree.
+press 1
+point -3,0
+expect cursor default
+point 0,-1
+expect cursor not-allowed
+point 1,-1
+expect cursor not-allowed
+snap blocked
+click -3,0
+expect feeder at -3,0
+expect cursor default
+press 2
+click 3,0
+expect mill at 3,0
+expect cursor grab
+
+# The axe: a tree in reach, one out of reach, bare ground.
+press 3
+point 1,-1
+expect cursor crosshair
+snap aiming
+point 5,3
+expect cursor default
+point 2,2
+expect cursor default
+
+# A belt from the feeder to the mill.
+point -3,0
+expect cursor grab
+frame 16666667 +mouse
+expect cursor grabbing
+point 0,2
+expect cursor grabbing
+point 3,0
+frame 16666667 -mouse
+expect belt 9
+expect cursor grab
+
+# A window without focus keeps the arrow.
+point 1,-1
+expect cursor crosshair
+frame 16666667 blur
+expect cursor default
+frame 16666667 focus
+expect cursor crosshair

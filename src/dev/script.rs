@@ -329,6 +329,12 @@ impl Run {
                 self.frame(vec![Input::Size(Vec2::new(x, y))]);
                 self.frame(vec![]);
             }
+            ["expect", "cursor", shape] => {
+                let shown = format!("{:?}", self.stage.cursor_icon());
+                if !shown.eq_ignore_ascii_case(&shape.replace('-', "")) {
+                    return Err(format!("the cursor is {shown}"));
+                }
+            }
             ["expect", ref state @ ..] => {
                 if !holds(self.stage.game(), state)? {
                     return Err("this is not the case".into());

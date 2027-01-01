@@ -16,6 +16,7 @@ use bevy::render::{
 };
 use bevy::time::TimeUpdateStrategy;
 use bevy::ui::{IsDefaultUiCamera, UiSystems};
+use bevy::window::{CursorIcon, SystemCursorIcon};
 use bevy::winit::WinitPlugin;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -210,6 +211,16 @@ impl Stage {
 
     pub fn cursor(&mut self) -> Option<Vec2> {
         self.window().cursor_position()
+    }
+
+    // The shape of the system cursor. The window has no icon until it first changes.
+    pub fn cursor_icon(&mut self) -> SystemCursorIcon {
+        let world = self.app.world_mut();
+        let mut icons = world.query::<&CursorIcon>();
+        match icons.single(world) {
+            Ok(CursorIcon::System(shape)) => *shape,
+            _ => SystemCursorIcon::Default,
+        }
     }
 
     // The cursor position that points at a hotbar slot.

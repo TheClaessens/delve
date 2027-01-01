@@ -66,6 +66,7 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | `wait 2` | Lets time pass |
 | `until ready 4` | Waits up to two minutes for something to be true |
 | `expect wood 3` | Fails unless this is true |
+| `expect cursor grab` | Fails unless the mouse cursor is `default`, `grab`, `grabbing`, `crosshair` or `not-allowed` |
 | `snap running` | Saves a picture with this name |
 | `speed 10` | Speeds up the video from here, until `speed 1`. The game itself does not change |
 | `log` | Prints the state of the game |

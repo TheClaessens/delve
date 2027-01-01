@@ -52,6 +52,15 @@ fn extend(path: &mut Vec<Point>, goal: Point, endpoints: [Point; 2]) {
 }
 
 impl Drag {
+    // Whether the machine in the ghost can go where it is shown.
+    pub fn ghost_valid(&self) -> Option<bool> {
+        self.ghost.map(|(_, _, valid)| valid)
+    }
+
+    pub fn laying_belt(&self) -> bool {
+        !self.path.is_empty()
+    }
+
     fn clear(&mut self, commands: &mut Commands) {
         self.ghost = None;
         for id in self.preview.drain(..) {

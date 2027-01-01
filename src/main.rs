@@ -1,3 +1,4 @@
+mod cursor;
 #[cfg(debug_assertions)]
 mod dev;
 mod hotbar;
@@ -91,7 +92,8 @@ fn windowed(game: Game) -> App {
 }
 
 fn install(app: &mut App, game: Game) {
-    app.insert_resource(Session(game))
+    app.add_plugins(cursor::plugin)
+        .insert_resource(Session(game))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
