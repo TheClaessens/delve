@@ -313,7 +313,7 @@ fn wield(
     assets: Res<AssetServer>,
     mut tools: Query<(&mut HeldTool, &mut Sprite)>,
 ) {
-    let held = session.0.hotbar.held().filter(|i| i.is_tool());
+    let held = session.0.hotbar.held().filter(|i| i.swings());
     let Some(tool) = held else { return };
     for (mut shown, mut sprite) in &mut tools {
         if shown.0 != tool {
@@ -336,7 +336,7 @@ fn draw(
     let walk = walking(&keys, &stick);
     // Walking almost straight up or down keeps the facing.
     let sideways = walk.x.abs() > walk.length() / 4.;
-    let held = g.hotbar.held().is_some_and(Item::is_tool);
+    let held = g.hotbar.held().is_some_and(Item::swings);
     let swing = g.swing.as_ref().filter(|_| held);
     let aim = swing.map_or(Vec2::ZERO, |s| pos(s.aim) - pos(s.from));
     let swung = swing.map_or(0., |s| s.elapsed / SWING);

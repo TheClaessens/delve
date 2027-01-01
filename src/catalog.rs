@@ -88,8 +88,9 @@ impl Item {
         self.row().1
     }
 
-    pub fn is_tool(self) -> bool {
-        self.role() == Role::Tool
+    // Whether a click swings it. Only a tool does something to a source.
+    pub fn swings(self) -> bool {
+        matches!(self.role(), Role::Tool | Role::Weapon)
     }
 
     pub fn food(self) -> Option<f32> {
@@ -449,7 +450,7 @@ mod tests {
         }
         for kind in SourceKind::ALL {
             let spec = kind.spec();
-            assert!(spec.tool.is_tool(), "{kind:?}");
+            assert_eq!(spec.tool.role(), Role::Tool, "{kind:?}");
             assert!(spec.hits > 0 && !spec.drops.is_empty());
         }
     }

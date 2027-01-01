@@ -481,7 +481,7 @@ impl Game {
     }
 
     pub fn swing_at(&mut self, aim: Point) {
-        let tool = self.hotbar.held().filter(|i| i.is_tool());
+        let tool = self.hotbar.held().filter(|i| i.swings());
         if self.swing.is_none()
             && let Some(tool) = tool
         {
@@ -1683,6 +1683,17 @@ mod tests {
         g.player = Point::default();
         g.update(TREE.regrow, Point::default());
         assert_eq!(g.sources[0].cooldown, 0.);
+    }
+
+    #[test]
+    fn a_sword_swings_but_leaves_a_tree_alone() {
+        let mut g = lumberjack(&[(1, 0)]);
+        g.hotbar.add(Item::BronzeSword, 1);
+        g.hotbar.equip(1);
+        assert_eq!(g.source_at(Point(1., 0.)), None);
+        assert!(chop(&mut g, Point(1., 0.)).is_empty());
+        assert_eq!(g.events, [Event::Swung(Point(1., 0.))]);
+        assert_eq!((g.sources[0].cooldown, g.sources[0].hits), (0., 0));
     }
 
     #[test]
