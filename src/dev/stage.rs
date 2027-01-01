@@ -248,6 +248,10 @@ impl Stage {
         Ok(point)
     }
 
+    pub fn zoom(&self) -> f32 {
+        self.app.world().resource::<zoom::Zoom>().size()
+    }
+
     fn window(&mut self) -> &Window {
         let world = self.app.world_mut();
         let mut windows = world.query::<&Window>();

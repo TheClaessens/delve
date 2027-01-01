@@ -10,6 +10,7 @@ mod save;
 mod simulation;
 mod sound;
 mod trees;
+mod zoom;
 use bevy::input_focus::pointer_focus::PointerFocusPlugin;
 use bevy::settings::SettingsPlugin;
 use bevy::sprite::Anchor;
@@ -115,7 +116,7 @@ fn install(app: &mut App, game: Game) {
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
         .add_message::<Happened>()
-        .add_plugins((sound::plugin, gamepad::plugin, pause::plugin))
+        .add_plugins((sound::plugin, gamepad::plugin, pause::plugin, zoom::plugin))
         .add_systems(Startup, (setup, hud::spawn, placement::restore))
         .add_systems(
             Update,
@@ -207,7 +208,7 @@ fn setup(
     let town = assets.load("town.png");
     let factory = assets.load("factory.png");
     // Multisampling samples past the edge of a tile, which shows as dotted lines along a falling
-    // tree.
+    // tree and as seams between zoom levels.
     commands.spawn((Camera2d, Msaa::Off));
     ground::spawn(&mut commands, &mut images);
     for (i, t) in session.0.trees.iter().enumerate() {
@@ -298,16 +299,19 @@ fn announce(mut session: ResMut<Session>, mut happened: MessageWriter<Happened>)
 
 fn follow(
     session: Res<Session>,
+    zoom: Res<zoom::Zoom>,
     windows: Query<&Window>,
     mut camera: Query<&mut Transform, With<Camera2d>>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let half = window.size() * 0.5;
+    let half = window.size() * 0.5 * zoom.scale();
     let edge = Vec2::splat((EDGE as f32 + 0.5) * TILE);
     let limit = (edge - half).max(Vec2::ZERO);
     // The camera may pass the southern edge, so the bar never covers the player.
-    let south = (edge + Vec2::Y * hud::BAR_HEIGHT - half).max(Vec2::ZERO);
-    let center = pos(session.0.player).clamp(-south, limit).round();
+    let south = (edge + Vec2::Y * hud::BAR_HEIGHT * zoom.scale() - half).max(Vec2::ZERO);
+    let center = pos(session.0.player).clamp(-south, limit);
+    // The corner of the view goes on the pixel grid, also when the window has an odd size.
+    let center = zoom.snap(center - half) + half;
     for mut t in &mut camera {
         t.translation = center.extend(t.translation.z);
     }
@@ -350,6 +354,7 @@ fn draw(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     stick: Res<gamepad::Stick>,
+    zoom: Res<zoom::Zoom>,
     mut worker: Query<(&mut Transform, &mut Sprite), With<Worker>>,
     mut axe: Query<(&mut Transform, &mut Sprite, &mut Visibility), AxeOnly>,
     mut progress: Query<(&mut Transform, &mut Visibility), ProgressBar>,
@@ -376,7 +381,8 @@ fn draw(
             sprite.flip_x = aim.x < 0.;
         }
         left = sprite.flip_x;
-        t.translation = p.round().extend(50.5 - g.player.1);
+        // On the camera's grid, so the worker stays still in the middle of the view.
+        t.translation = zoom.snap(p).extend(50.5 - g.player.1);
     }
     let swung = swing.map_or(0., |s| s.elapsed / SWING);
     let (angle, offset) = axe_pose(swung, aim, left);
@@ -770,6 +776,7 @@ mod tests {
         app.init_resource::<Time>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<gamepad::Stick>()
+            .init_resource::<zoom::Zoom>()
             .insert_resource(Session(game, None))
             .add_systems(Update, draw);
         let world = app.world_mut();

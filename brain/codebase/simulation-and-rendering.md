@@ -13,6 +13,8 @@
 - `src/gamepad.rs` translates a pad into the mouse button, keys, wheel and cursor, so game systems do not read `Gamepad`. Only analog walking has its own resource, `Stick`, which recordings store. It documents the controls.
 - The stage disables `GilrsPlugin`, and tests spawn a `Gamepad` entity. The engine clears its `just_pressed` before the translation runs, and stick values arrive with their dead zones still in them.
 - `src/trees.rs` owns how trees look. A tree sprite is anchored at the foot of its trunk, so its `Transform` is not the art's centre. It has an `AnimationPlayer` only while it falls or grows, which keeps an idle map free of animation work.
+- Zoom is view state in `src/zoom.rs`. A level is a whole number of physical pixels for each pixel of the art, so the camera and the worker are snapped to that grid. The camera has multisampling off, which otherwise draws seams between tiles while zoom eases.
+- The zoom eases on `Time`, so a recording replays it. A zoom key takes effect at once when no time passes, because pictures are taken with extra frames of zero length that must not change anything.
 - Wheel units differ by platform. macOS sends trackpads as pixels and mouse notches as speed-scaled lines. Windows touchpads send fractions of a line.
 - Solid placements are refused on `Game.drops`, otherwise a machine could make a ground item unreachable.
 - `src/placement.rs` converts pointer input to a grid path. A preview may include a temporary endpoint. Committed routes run from feeder to mill regardless of drag direction.

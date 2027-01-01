@@ -3,6 +3,8 @@
 use super::input::{Input, parse, write};
 use super::live::Live;
 use super::*;
+use bevy::input::gestures::PinchGesture;
+use bevy::input::keyboard::Key;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::fs::{self, File};
@@ -87,6 +89,8 @@ fn record(
     mouse: Res<ButtonInput<MouseButton>>,
     wheel: Res<AccumulatedMouseScroll>,
     stick: Res<gamepad::Stick>,
+    characters: Res<ButtonInput<Key>>,
+    mut pinches: MessageReader<PinchGesture>,
     windows: Query<&Window>,
 ) {
     let Ok(window) = windows.single() else { return };
@@ -130,10 +134,23 @@ fn record(
                     .map(|&b| Input::Button(b, false)),
             );
         inputs.extend(buttons);
+        for (c, _) in zoom::CHARACTERS {
+            let key = zoom::character(c);
+            let pressed = characters.pressed(key.clone());
+            if characters.just_pressed(key.clone()) && pressed == down {
+                inputs.extend([Input::Typed(c, !down), Input::Typed(c, down)]);
+            } else if !down
+                && characters.just_released(key.clone())
+                && !characters.just_pressed(key)
+            {
+                inputs.push(Input::Typed(c, false));
+            }
+        }
     }
     if wheel.delta.y != 0. {
         inputs.push(Input::Wheel(wheel.unit, wheel.delta.y));
     }
+    inputs.extend(pinches.read().map(|p| Input::Pinch(p.0)));
     let mut line = format!("frame {}", time.delta().as_nanos());
     for input in inputs.into_iter().filter_map(write) {
         line.push(' ');
@@ -230,6 +247,16 @@ mod tests {
             (3, vec![Input::Focus(false), Input::Key(w, false)]),
             (3, vec![Input::Focus(true), Input::Cursor(None)]),
             (40, vec![Input::Key(a, false)]),
+            (3, vec![Input::Typed('-', true)]),
+            (9, vec![Input::Typed('-', false)]),
+            (1, vec![Input::Key(KeyCode::SuperLeft, true)]),
+            (
+                3,
+                vec![Input::Wheel(bevy::input::mouse::MouseScrollUnit::Line, -1.)],
+            ),
+            (1, vec![Input::Key(KeyCode::SuperLeft, false)]),
+            (1, vec![Input::Pinch(0.3), Input::Pinch(0.21)]),
+            (2, vec![Input::Pinch(0.07)]),
         ];
         let mut n = 0;
         for (frames, mut inputs) in script {
@@ -252,6 +279,8 @@ mod tests {
         let mut run = Run::new(&recording, None).unwrap();
         run.play(&recording).unwrap();
         assert_eq!(exact(run.stage.game()), exact(stage.game()));
+        // The last pinch has not settled, so this also compares a size between levels.
+        assert_eq!(run.stage.zoom().to_bits(), stage.zoom().to_bits());
         fs::remove_dir_all(folder).unwrap();
         run
     }

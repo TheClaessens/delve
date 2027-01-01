@@ -58,6 +58,14 @@ fn spot(text: &str) -> Result<Spot, String> {
     }
 }
 
+// A key by name, or a zoom key by the character it types.
+fn press(name: &str, down: bool) -> Result<Input, String> {
+    match zoom::CHARACTERS.iter().find(|c| name == c.0.to_string()) {
+        Some(&(c, _)) => Ok(Input::Typed(c, down)),
+        None => Ok(Input::Key(key(name)?, down)),
+    }
+}
+
 // Plays every script without pictures, a few at a time.
 pub fn play_all(scenarios: &[Scenario]) -> Vec<Outcome> {
     let next = AtomicUsize::new(0);
@@ -298,6 +306,21 @@ impl Run {
         }
     }
 
+    fn holds(&self, words: &[&str]) -> Result<bool, String> {
+        match *words {
+            ["zoom", size] => Ok((self.stage.zoom() - number::<f32>(size)?).abs() < 0.001),
+            _ => holds(self.stage.world(), words),
+        }
+    }
+
+    // Down, which is toward the next slot, for a positive number.
+    fn scroll(&mut self, slots: i32) {
+        for _ in 0..slots.abs() {
+            let y = -slots.signum() as f32;
+            self.frame(vec![Input::Wheel(MouseScrollUnit::Line, y)]);
+        }
+    }
+
     pub fn snap(&mut self, name: &str) -> Outcome {
         let Some(folder) = &self.folder else {
             return Ok(());
@@ -319,14 +342,14 @@ impl Run {
                 self.wait(seconds.clamp(0., 600.));
             }
             ["press", name] => {
-                self.frame(vec![Input::Key(key(name)?, true)]);
-                self.frame(vec![Input::Key(key(name)?, false)]);
+                self.frame(vec![press(name, true)?]);
+                self.frame(vec![press(name, false)?]);
             }
             ["press", name, seconds] => {
                 let seconds: f32 = number(seconds)?;
-                self.frame(vec![Input::Key(key(name)?, true)]);
+                self.frame(vec![press(name, true)?]);
                 self.wait(seconds.clamp(0., 600.));
-                self.frame(vec![Input::Key(key(name)?, false)]);
+                self.frame(vec![press(name, false)?]);
             }
             ["walk", ref stops @ ..] => {
                 for stop in stops {
@@ -338,11 +361,19 @@ impl Run {
             ["click", at] => self.click(MouseButton::Left, &[at])?,
             ["right-click"] => self.click(MouseButton::Right, &[])?,
             ["drag", _, _, ..] => self.click(MouseButton::Left, &words[1..])?,
-            ["scroll", slots] => {
-                let slots: i32 = number(slots)?;
-                for _ in 0..slots.abs() {
-                    let y = -slots.signum() as f32;
-                    self.frame(vec![Input::Wheel(MouseScrollUnit::Line, y)]);
+            ["scroll", slots] => self.scroll(number(slots)?),
+            ["scroll", slots, held @ ("Control" | "Command")] => {
+                let slots = number(slots)?;
+                self.frame(vec![press(held, true)?]);
+                self.scroll(slots);
+                self.frame(vec![press(held, false)?]);
+            }
+            ["pinch", amount] => {
+                // Spread over a few frames, as fingers would.
+                const FRAMES: u8 = 12;
+                let amount: f32 = number(amount)?;
+                for _ in 0..FRAMES {
+                    self.frame(vec![Input::Pinch(amount / f32::from(FRAMES))]);
                 }
             }
             ["size", size] => {
@@ -354,13 +385,13 @@ impl Run {
                 self.frame(vec![]);
             }
             ["expect", ref state @ ..] => {
-                if !holds(self.stage.world(), state)? {
+                if !self.holds(state)? {
                     return Err("this is not the case".into());
                 }
             }
             ["until", ref state @ ..] => {
                 let mut frames = 0;
-                while !holds(self.stage.world(), state)? {
+                while !self.holds(state)? {
                     if frames == PATIENCE {
                         return Err("this did not happen within two minutes".into());
                     }
@@ -459,6 +490,20 @@ mod tests {
             assert!(error.contains(expected), "{error}");
             assert!(error.contains("hotbar 1 feeder, 1 mill"), "{error}");
         }
+    }
+
+    // `frame` steps give the keys a layout would: one frame, each key and what it types.
+    #[test]
+    fn zoom_keys_follow_the_typed_character() {
+        run(
+            // A French `-` is on the 6 key. It zooms and leaves the hotbar alone, and with
+            // the game paused it does so at once.
+            "---\npress 2\nframe 0 +6 typed:+-\nframe 0 -6 typed:--\nexpect zoom 2\n\
+             expect holding mill\n\
+             frame 16666667 +Shift typed:++\nframe 16666667 -Shift\nframe 16666667 typed:-=\n\
+             press +\nwait 0.5\nexpect zoom 4",
+        )
+        .unwrap();
     }
 
     #[test]

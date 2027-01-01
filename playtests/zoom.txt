@@ -1,0 +1,73 @@
+# Zoom with - and =, with Ctrl or Cmd and the wheel, or by pinching the trackpad.
+# Zoom out at the production line, drag a belt there and fell a tree, then zoom back in.
+# Scrolling alone still moves through the hotbar. Walk into a corner of the map at the widest view.
+clear -6,-26 26,4
+player -3,-1
+feeder -3,0
+mill 3,2
+tree -4,-2 5,3 -6,3
+give axe
+give wood 20
+hold axe
+---
+expect zoom 3
+snap start-level
+press -
+wait 0.05
+snap easing
+wait 0.5
+expect zoom 2
+press -
+press -
+wait 0.5
+# Without a Retina screen the widest level is one screen pixel for each pixel of the art.
+expect zoom 1
+snap widest
+drag -3,0 0,0 0,2 3,2
+expect belt 7
+press 3
+click -4,-2
+wait 2.5
+expect tree -4,-2 felled
+snap worked
+scroll -1 Command
+wait 0.5
+expect zoom 2
+expect holding axe
+scroll 1 Control
+wait 0.5
+expect zoom 1
+scroll -2 Control
+wait 0.5
+expect zoom 3
+press +
+press =
+press =
+wait 0.5
+expect zoom 5
+snap closest
+press E
+wait 2
+pinch -0.4
+snap pinching
+wait 0.1
+snap settling
+wait 0.5
+expect zoom 3
+pinch -0.9
+wait 0.5
+expect zoom 1
+speed 8
+walk 26,-1 26,-26
+speed 1
+wait 0.5
+expect player 26,-26
+snap corner
+press =
+wait 0.5
+snap corner-2
+press =
+press =
+press =
+wait 0.5
+snap corner-closest

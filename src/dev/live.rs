@@ -2,6 +2,7 @@
 use super::recording::{self, Recorder};
 use super::stage::FRAME;
 use super::*;
+use bevy::input::keyboard::Key;
 use pause::GameState;
 use simulation::{REACH, SOLID_GAP, TREE_GAP};
 use std::path::{Path, PathBuf};
@@ -70,6 +71,8 @@ pub fn restart(world: &mut World, game: Game) {
     world.insert_resource(placement::Drag::default());
     world.insert_resource(gamepad::Pad::default());
     world.insert_resource(gamepad::Stick::default());
+    world.insert_resource(zoom::Zoom::default());
+    world.resource_mut::<ButtonInput<Key>>().reset_all();
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     world.resource_mut::<Time<Virtual>>().unpause();
@@ -145,6 +148,7 @@ fn overlay(
     live: Res<Live>,
     session: Res<Session>,
     windows: Query<&Window>,
+    zoom: Res<zoom::Zoom>,
     camera: Query<&Transform, With<Camera2d>>,
 ) {
     if !live.overlay {
@@ -157,7 +161,7 @@ fn overlay(
 
     // Only the grid lines in view, and none outside the map.
     let center = camera.translation.truncate();
-    let half = window.size() / 2.;
+    let half = window.size() / 2. * zoom.scale();
     let edge = Vec2::splat((EDGE as f32 + 0.5) * TILE);
     let low = (center - half).max(-edge);
     let high = (center + half).min(edge);
