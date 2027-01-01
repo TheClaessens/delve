@@ -14,6 +14,8 @@ pub enum Input {
     Wheel(MouseScrollUnit, f32),
     Size(Vec2),
     Focus(bool),
+    // What a gamepad adds to the walking keys.
+    Stick(Vec2),
 }
 
 // What happens in the coming frame.
@@ -114,6 +116,7 @@ pub fn write(input: Input) -> Option<String> {
         Input::Size(size) => format!("size:{},{}", size.x, size.y),
         Input::Focus(true) => "focus".into(),
         Input::Focus(false) => "blur".into(),
+        Input::Stick(at) => format!("stick:{},{}", at.x, at.y),
     })
 }
 
@@ -126,6 +129,7 @@ pub fn parse(word: &str) -> Result<Input, String> {
             ("lines", y) => Input::Wheel(MouseScrollUnit::Line, number(y)?),
             ("pixels", y) => Input::Wheel(MouseScrollUnit::Pixel, number(y)?),
             ("size", size) => Input::Size(vector(size)?),
+            ("stick", at) => Input::Stick(vector(at)?),
             _ => return Err(format!("`{word}` is not a recorded input")),
         });
     }
@@ -148,6 +152,7 @@ pub fn apply(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut wheel: ResMut<AccumulatedMouseScroll>,
+    mut stick: ResMut<gamepad::Stick>,
     mut windows: Query<(Entity, &mut Window)>,
     mut resized: MessageWriter<WindowResized>,
 ) {
@@ -168,6 +173,7 @@ pub fn apply(
                 }
             }
             Input::Focus(focused) => window.focused = focused,
+            Input::Stick(at) => stick.0 = at,
             Input::Size(size) => {
                 window.resolution.set(size.x, size.y);
                 resized.write(WindowResized {

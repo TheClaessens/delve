@@ -18,6 +18,7 @@ pub struct Recorder {
     cursor: Option<Vec2>,
     size: Vec2,
     focused: bool,
+    stick: Vec2,
 }
 
 pub fn install(app: &mut App, folder: &Path) {
@@ -27,6 +28,7 @@ pub fn install(app: &mut App, folder: &Path) {
         cursor: None,
         size: Vec2::ZERO,
         focused: true,
+        stick: Vec2::ZERO,
     })
     .add_systems(
         Update,
@@ -47,6 +49,7 @@ impl Recorder {
         self.cursor = None;
         self.size = Vec2::ZERO;
         self.focused = true;
+        self.stick = Vec2::ZERO;
         self.file = None;
         let file = fs::create_dir_all(&self.folder).and_then(|_| File::create(self.latest()));
         match file {
@@ -83,6 +86,7 @@ fn record(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     wheel: Res<AccumulatedMouseScroll>,
+    stick: Res<gamepad::Stick>,
     windows: Query<&Window>,
 ) {
     let Ok(window) = windows.single() else { return };
@@ -98,6 +102,10 @@ fn record(
     if recorder.cursor != window.cursor_position() {
         recorder.cursor = window.cursor_position();
         inputs.push(Input::Cursor(recorder.cursor));
+    }
+    if recorder.stick != stick.0 {
+        recorder.stick = stick.0;
+        inputs.push(Input::Stick(stick.0));
     }
     // A quick tap goes down and up in one frame. What is down at the end comes last.
     for down in [false, true] {
@@ -236,6 +244,57 @@ mod tests {
         let mut run = Run::new(&recording, None).unwrap();
         run.play(&recording).unwrap();
         assert_eq!(exact(run.stage.game()), exact(stage.game()));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_game_played_with_a_pad_replays_exactly() {
+        let folder = std::env::temp_dir().join(format!("delve-pad-{}", std::process::id()));
+        let setup = Scenario::load("chop-in-the-woods").unwrap();
+        let mut stage = Stage::new(setup.build().unwrap(), false).unwrap();
+        live::install(
+            stage.app(),
+            Some(Scenario::path("chop-in-the-woods")),
+            &folder,
+        );
+        let pad = stage.app().world_mut().spawn(Gamepad::default()).id();
+        let (mut n, mut start) = (0, None);
+        // Walking slowly at changing angles, aiming, swinging and stepping through the bar.
+        let script = [
+            (40, Vec2::new(0.3, 0.55), Vec2::ZERO, None),
+            (20, Vec2::new(-0.71, 0.2), Vec2::new(0.4, -0.3), None),
+            (5, Vec2::ZERO, Vec2::ZERO, Some(GamepadButton::South)),
+            (25, Vec2::new(0.1, -0.9), Vec2::new(-0.9, 0.7), None),
+            (5, Vec2::ZERO, Vec2::ZERO, Some(GamepadButton::RightTrigger)),
+            (5, Vec2::ZERO, Vec2::ZERO, Some(GamepadButton::DPadLeft)),
+        ];
+        for (frames, walk, aim, button) in script {
+            let mut gamepad = stage.app().world_mut().get_mut::<Gamepad>(pad).unwrap();
+            gamepad.digital_mut().release_all();
+            if let Some(button) = button {
+                gamepad.digital_mut().press(button);
+            }
+            let analog = gamepad.analog_mut();
+            analog.set(GamepadAxis::LeftStickX, walk.x);
+            analog.set(GamepadAxis::LeftStickY, walk.y);
+            analog.set(GamepadAxis::RightStickX, aim.x);
+            analog.set(GamepadAxis::RightStickY, aim.y);
+            for _ in 0..frames {
+                n += 1;
+                let time = Duration::from_nanos(7_000_003 + n * n * 1_234_577 % 30_000_000);
+                stage.frame(time, vec![]);
+                start.get_or_insert(stage.game().player);
+            }
+        }
+        assert_ne!(Some(stage.game().player), start);
+        assert!(stage.cursor().is_some());
+        stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
+
+        let recording = Scenario::read(&folder.join("report-1.txt")).unwrap();
+        let mut run = Run::new(&recording, None).unwrap();
+        run.play(&recording).unwrap();
+        assert_eq!(exact(run.stage.game()), exact(stage.game()));
+        assert_eq!(run.stage.cursor(), stage.cursor());
         fs::remove_dir_all(folder).unwrap();
     }
 }

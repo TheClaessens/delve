@@ -1,11 +1,11 @@
 // Development tools. Debug builds only, so none of this ships.
 mod film;
-mod input;
+pub mod input;
 mod live;
 mod recording;
 mod scenario;
 mod script;
-mod stage;
+pub mod stage;
 
 use super::*;
 use scenario::Scenario;

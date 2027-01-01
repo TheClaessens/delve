@@ -60,6 +60,8 @@ pub fn restart(world: &mut World, game: Game) {
     world.insert_resource(Session(game));
     world.insert_resource(hud::ItemDrag::default());
     world.insert_resource(placement::Drag::default());
+    world.insert_resource(gamepad::Pad::default());
+    world.insert_resource(gamepad::Stick::default());
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     world.resource_mut::<Time<Virtual>>().unpause();

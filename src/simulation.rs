@@ -418,6 +418,8 @@ impl Game {
         if length == 0. {
             return;
         }
+        // A shorter input walks slower, and a longer one is no faster.
+        let length = length.max(1.);
         // Substeps keep collisions solid on slow frames. Resolve axes separately to slide.
         let steps = (SPEED * dt / 0.15).ceil().max(1.);
         let scale = SPEED * dt / (steps * length);
@@ -841,6 +843,19 @@ mod tests {
         g.player = Point(0., 2.);
         g.update(10., Point(-1., 0.));
         assert_eq!(g.player.0, -(EDGE as f32));
+    }
+
+    #[test]
+    fn a_short_input_walks_slower_and_a_long_one_is_no_faster() {
+        let walked = |input| {
+            let mut g = Game::default();
+            g.update(0.1, input);
+            g.player.distance(Point::default())
+        };
+        let full = walked(Point(1., 0.));
+        assert!((walked(Point(0.5, 0.)) - full / 2.).abs() < 0.001);
+        assert!((walked(Point(0.3, 0.4)) - full / 2.).abs() < 0.001);
+        assert!((walked(Point(3., 4.)) - full).abs() < 0.001);
     }
 
     #[test]

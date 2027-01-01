@@ -5,6 +5,7 @@ use super::*;
 use bevy::app::{PluginsState, TerminalCtrlCHandlerPlugin};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{RenderTarget, visibility::VisibilitySystems};
+use bevy::gilrs::GilrsPlugin;
 use bevy::input::InputSystems;
 use bevy::log::{Level, LogPlugin};
 use bevy::render::{
@@ -93,6 +94,8 @@ impl Stage {
             })
             .set(render)
             .disable::<WinitPlugin>()
+            // A pad on this computer must not play along.
+            .disable::<GilrsPlugin>()
             // Draws each frame before `update` returns.
             .disable::<PipelinedRenderingPlugin>()
             // It would wait for a run loop that does not exist here.
@@ -113,7 +116,10 @@ impl Stage {
             .set_max_delta(Duration::from_secs(3600));
         app.init_resource::<Pending>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
-            .add_systems(PreUpdate, apply.after(InputSystems))
+            .add_systems(
+                PreUpdate,
+                apply.after(InputSystems).before(gamepad::translate),
+            )
             .add_systems(
                 PostUpdate,
                 draw_cursor
@@ -188,6 +194,11 @@ impl Stage {
     #[cfg(test)]
     pub fn app(&mut self) -> &mut App {
         &mut self.app
+    }
+
+    #[cfg(test)]
+    pub fn app_ref(&self) -> &App {
+        &self.app
     }
 
     pub fn game(&self) -> &Game {
