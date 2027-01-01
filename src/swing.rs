@@ -11,8 +11,6 @@ pub const SHADER: &str = "shaders/swoosh.wesl";
 const SIZE: f32 = 48. * TILE / 16.;
 // What the tool turns around, relative to the worker.
 const CHEST: Vec2 = Vec2::new(0., -8.);
-// The outer corner of the axe's blade from the hand, for a worker that faces right.
-const BLADE: Vec2 = Vec2::new(16., 32.);
 const IMPACT_AT: f32 = IMPACT / SWING;
 // When the tool stops going back and comes down.
 const STRIKE: f32 = IMPACT_AT * 0.6;
@@ -133,20 +131,45 @@ pub fn lunge(progress: f32, aim: Vec2) -> Vec2 {
     aim.normalize_or_zero() * lean * LUNGE
 }
 
+// The outermost point of the blade from the hand, for a worker that faces right. The trail
+// follows it. Nothing else is ever swung.
+fn blade_point(item: Item) -> Vec2 {
+    match item {
+        // The outer corner. The pickaxe swings as if it had the shape of the axe.
+        Item::Axe | Item::Pickaxe => Vec2::new(16., 32.),
+        // The tip, straight above the grip.
+        Item::BronzeSword => Vec2::new(0., 36.),
+        Item::Feeder
+        | Item::Mill
+        | Item::Stove
+        | Item::Furnace
+        | Item::Bench
+        | Item::Anvil
+        | Item::Wood
+        | Item::Planks
+        | Item::Stone
+        | Item::BronzeOre
+        | Item::BronzeBar
+        | Item::Mushroom
+        | Item::Stew => Vec2::ZERO,
+    }
+}
+
 // Where the edge of the blade is, from the worker's chest.
-fn blade(progress: f32, aim: Vec2, left: bool, hits: bool) -> Vec2 {
+fn blade(item: Item, progress: f32, aim: Vec2, left: bool, hits: bool) -> Vec2 {
     let (angle, hand) = tool_pose(progress, aim, left, hits);
+    let point = blade_point(item);
     let edge = if left {
-        BLADE * Vec2::new(-1., 1.)
+        point * Vec2::new(-1., 1.)
     } else {
-        BLADE
+        point
     };
     hand + Vec2::from_angle(angle).rotate(edge) - CHEST
 }
 
 // The stretch the blade went through: the angle and distance of its tail, how far it
 // turned since and its distance now. Nothing while the tool is not coming down.
-fn arc(progress: f32, aim: Vec2, left: bool, hits: bool) -> Option<Vec4> {
+fn arc(item: Item, progress: f32, aim: Vec2, left: bool, hits: bool) -> Option<Vec4> {
     const PARTS: usize = 12;
     let closed = (progress - CLOSING.0) / (CLOSING.1 - CLOSING.0);
     let tail = STRIKE + (STOP - STRIKE) * closed.clamp(0., 1.);
@@ -156,7 +179,7 @@ fn arc(progress: f32, aim: Vec2, left: bool, hits: bool) -> Option<Vec4> {
     }
     let at = |i: usize| {
         let part = i as f32 / PARTS as f32;
-        blade(tail + (head - tail) * part, aim, left, hits)
+        blade(item, tail + (head - tail) * part, aim, left, hits)
     };
     // In small steps, because a turn of more than half a circle has no direction of its own.
     let turn: f32 = (0..PARTS).map(|i| at(i).angle_to(at(i + 1))).sum();
@@ -173,9 +196,11 @@ fn cut(
     let g = &session.0;
     let left = workers.single().is_ok_and(|s| s.flip_x);
     let swing = g.swing.as_ref();
-    let arc = swing
-        .filter(|s| g.hotbar.held() == Some(s.tool))
-        .and_then(|s| arc(s.elapsed / SWING, pos(s.aim) - pos(s.from), left, s.hits()));
+    let arc = swing.filter(|s| g.hotbar.held() == s.tool).and_then(|s| {
+        let aim = pos(s.aim) - pos(s.from);
+        // Bare hands leave no trail.
+        arc(s.tool?, s.elapsed / SWING, aim, left, s.hits())
+    });
     for (material, mut visible) in &mut trails {
         visible.set_if_neq(if arc.is_some() {
             Visibility::Inherited
@@ -190,6 +215,9 @@ fn cut(
     }
 }
 
+// The metal and the wood of a machine.
+const MACHINE_SPLINTERS: [u32; 3] = [0xc0cbdc, 0xbd6c4a, 0x5a6988];
+
 // Splinters fly back at the player and leaves fall from a crown. What breaks loses more.
 fn splinter(
     mut commands: Commands,
@@ -198,18 +226,28 @@ fn splinter(
     time: Res<Time>,
 ) {
     for &Happened(event) in happened.read() {
+        // A machine has no kind of source, and no crown.
         let (kind, at, splinters, leaves) = match event {
-            Event::Struck(kind, at) => (kind, at, 6, 3),
-            Event::Broke(kind, at) => (kind, at, 4, 9),
+            // What is harvested by hand is not chopped into, and loses a few crumbs.
+            Event::Struck(kind, at) if kind.spec().tool.is_some() => (Some(kind), at, 6, 3),
+            Event::Broke(kind, at) => (Some(kind), at, 4, 9),
+            Event::Knocked(at) => (None, at, 6, 3),
+            Event::Dismantled(at) => (None, at, 4, 9),
             _ => continue,
         };
-        let sources = &session.0.sources;
-        let Some(index) = sources.iter().position(|s| s.at == at) else {
-            continue;
+        let (colors, crown) = match kind {
+            Some(kind) => {
+                let sources = &session.0.sources;
+                let Some(index) = sources.iter().position(|s| s.at == at) else {
+                    continue;
+                };
+                let look = sources::look(kind, index, at);
+                (look.splinters, look.leaves)
+            }
+            None => (MACHINE_SPLINTERS, None),
         };
-        let look = sources::look(kind, index, at);
         // Without a crown, all of them are splinters.
-        let (splinters, leaves) = match look.leaves {
+        let (splinters, leaves) = match crown {
             Some(_) => (splinters, leaves),
             None => (splinters + leaves / 2, 0),
         };
@@ -222,7 +260,7 @@ fn splinter(
             // Three numbers from -1 to 1.
             let n = noise(now, i + 100 * splinters);
             let [a, b, c] = [0, 8, 16].map(|s| ((n >> s) & 255) as f32 / 127.5 - 1.);
-            let leaf = look.leaves.filter(|_| i >= splinters);
+            let leaf = crown.filter(|_| i >= splinters);
             let (chip, color, size) = if let Some(colors) = leaf {
                 let chip = Chip {
                     from: foot + Vec2::new(a * 20., 45. + b * 18.),
@@ -245,7 +283,7 @@ fn splinter(
                 };
                 (
                     chip,
-                    look.splinters[i as usize % 3],
+                    colors[i as usize % 3],
                     if i % 2 == 0 { 6. } else { 3. },
                 )
             };
@@ -308,19 +346,29 @@ mod tests {
 
     #[test]
     fn the_trail_follows_the_blade_and_closes_before_the_swing_ends() {
-        for aim in AIMS {
-            assert_eq!(arc(0., aim, false, true), None);
-            assert_eq!(arc(STRIKE, aim, false, true), None);
-            assert_eq!(arc(1., aim, false, false), None);
-            let hit = arc(IMPACT_AT, aim, false, true).unwrap();
+        let swung = Item::ALL.into_iter().filter(|i| i.swings());
+        for (item, aim) in swung.flat_map(|i| AIMS.map(|a| (i, a))) {
+            assert_eq!(arc(item, 0., aim, false, true), None);
+            assert_eq!(arc(item, STRIKE, aim, false, true), None);
+            assert_eq!(arc(item, 1., aim, false, false), None);
+            let hit = arc(item, IMPACT_AT, aim, false, true).unwrap();
             // Clockwise for a worker that faces right, and it ends at the blade.
-            assert!((-3.5..-1.5).contains(&hit.z), "{aim}: {hit}");
+            assert!((-3.5..-1.5).contains(&hit.z), "{item:?} {aim}: {hit}");
             let end = Vec2::from_angle(hit.x + hit.z) * hit.w;
-            assert!((end - blade(IMPACT_AT, aim, false, true)).length() < 0.01);
-            assert!(end.length() < SIZE / 2., "{aim}: {end}");
+            let tip = blade(item, IMPACT_AT, aim, false, true);
+            assert!((end - tip).length() < 0.01);
+            assert!(end.length() < SIZE / 2., "{item:?} {aim}: {end}");
             // A miss swings through.
-            let through = |hits| arc(0.7, aim, false, hits).unwrap().z;
-            assert!(through(false) < through(true) - 0.5, "{aim}");
+            let through = |hits| arc(item, 0.7, aim, false, hits).unwrap().z;
+            assert!(through(false) < through(true) - 0.5, "{item:?} {aim}");
+        }
+    }
+
+    // Every swung item has a blade, and nothing else does.
+    #[test]
+    fn each_item_that_swings_has_a_blade() {
+        for item in Item::ALL {
+            assert_eq!(blade_point(item) != Vec2::ZERO, item.swings(), "{item:?}");
         }
     }
 

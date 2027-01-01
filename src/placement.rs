@@ -1,5 +1,6 @@
 use super::*;
 use crate::catalog::MachineKind;
+use crate::factory::Machine;
 
 #[derive(Component)]
 pub struct Installed;
@@ -17,10 +18,11 @@ pub struct Drag {
 }
 
 // The machine drawn at this point, if a belt can start there.
-fn machine_at(game: &Game, world: Vec2) -> Option<usize> {
+fn machine_at(game: &Game, world: Vec2) -> Option<&Machine> {
     let f = &game.factory;
-    let drawn = |at| (world - pos(at) - Vec2::Y * 9.).abs().max_element() <= MACHINE_SIZE / 2.;
-    (0..f.machines.len()).find(|&i| drawn(f.machines[i].at) && !f.partners(i).is_empty())
+    let at = Point(world.x / TILE, world.y / TILE);
+    let mut machines = f.machines.iter();
+    machines.find(|m| m.drawn_over(at) && !f.partners(m.id).is_empty())
 }
 
 // Fill skipped cells during fast drags, and erase the tail when retracing.
@@ -123,7 +125,7 @@ impl Drag {
 
     // Lines around a machine.
     fn frame(&mut self, commands: &mut Commands, machine: Point, color: Color) {
-        let center = pos(machine) + Vec2::Y * 9.;
+        let center = pos(machine) + MACHINE_LIFT;
         for side in [-1., 1.] {
             for axis in [Vec2::X, Vec2::Y] {
                 let size = axis * 3. + axis.perp().abs() * 72.;
@@ -166,10 +168,12 @@ pub fn cursor_world(window: &Window, camera: &Camera, transform: &GlobalTransfor
 }
 
 // Where a click here would aim a swing. A connectable machine takes the click for its belt,
-// unless the held tool points at something it fits in front of it.
+// unless what is held takes it apart or points at something it fits in front of it.
 pub fn swing_aim(game: &Game, world: Vec2) -> Option<Point> {
     let aim = Point(world.x / TILE, world.y / TILE);
-    let machine = machine_at(game, world).map(|i| game.factory.machines[i].at.1);
+    let machine = machine_at(game, world)
+        .filter(|m| !game.takes_apart(m.kind))
+        .map(|m| m.at.1);
     machine
         .is_none_or(|row| game.aims_before(aim, row))
         .then_some(aim)
@@ -182,9 +186,9 @@ pub fn pointer(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     item_drag: Res<hud::ItemDrag>,
+    crafting: Res<crafting::Crafting>,
     windows: Query<&Window>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
-    installed: Query<Entity, With<Installed>>,
     assets: Res<AssetServer>,
 ) {
     let left = MouseButton::Left;
@@ -195,6 +199,12 @@ pub fn pointer(
     let machine = session.0.hotbar.held().and_then(Item::machine);
     // An item on the cursor hides the ghost, and its cancel leaves the machine held.
     if item_drag.blocks_world() {
+        drag.clear(&mut commands);
+        drag.path.clear();
+        return;
+    }
+    // The press that closes the crafting panel does nothing else, so a held machine stays.
+    if crafting.cancelled {
         drag.clear(&mut commands);
         drag.path.clear();
         return;
@@ -210,8 +220,9 @@ pub fn pointer(
         }
         return;
     }
-    let over_bar = item_drag.over_bar;
-    let pressed = mouse.just_pressed(left) && !over_bar;
+    // The world is hidden behind the bar and the crafting panel.
+    let covered = item_drag.over_bar || crafting.covers;
+    let pressed = mouse.just_pressed(left) && !covered;
     // Equipping a machine ends a belt drag, and putting it away removes its ghost.
     if (machine.is_some() && !drag.path.is_empty()) || (machine.is_none() && drag.ghost.is_some()) {
         drag.clear(&mut commands);
@@ -223,7 +234,7 @@ pub fn pointer(
     let world = cursor_world(window, camera, transform);
     let factory = assets.load("factory.png");
     if let Some(kind) = machine {
-        let Some(p) = world.filter(|_| !over_bar) else {
+        let Some(p) = world.filter(|_| !covered) else {
             drag.clear(&mut commands);
             return;
         };
@@ -232,9 +243,8 @@ pub fn pointer(
         if pressed && session.0.place(kind, at) {
             drag.clear(&mut commands);
             session.0.hotbar.unequip();
-            rebuild(&mut commands, &session.0, &installed, &assets);
         } else {
-            let valid = session.0.can_place(kind, at);
+            let valid = session.0.can_place(at);
             if drag.ghost == Some((kind, at, valid)) {
                 return;
             }
@@ -246,13 +256,8 @@ pub fn pointer(
             } else {
                 Color::srgba(1., 0.25, 0.2, 0.8)
             };
-            let t = Transform::from_translation((pos(at) + Vec2::Y * 9.).extend(110.));
-            let color = ghost.color;
+            let t = Transform::from_translation((pos(at) + MACHINE_LIFT).extend(110.));
             drag.preview.push(commands.spawn((ghost, t)).id());
-            // Shows which machine would leave its place.
-            if let Some(i) = session.0.moved_by(kind, at) {
-                drag.frame(&mut commands, session.0.factory.machines[i].at, color);
-            }
         }
         return;
     }
@@ -267,13 +272,12 @@ pub fn pointer(
         drag.path.clear();
         return;
     }
-    let machines = &session.0.factory.machines;
     let hit = world.and_then(|p| machine_at(&session.0, p));
     if pressed {
         let Some(start) = hit else { return };
-        drag.path = vec![machines[start].at];
-        drag.goals = session.0.factory.partners(start);
-        drag.backward = machines[start].kind.takes_belts();
+        drag.path = vec![start.at];
+        drag.goals = session.0.factory.partners(start.id);
+        drag.backward = start.kind.takes_belts();
         drag.preview(&mut commands, &session.0, &factory);
     }
     if drag.path.is_empty() {
@@ -285,7 +289,7 @@ pub fn pointer(
             .clamp(Vec2::splat(-EDGE as f32), Vec2::splat(EDGE as f32));
         let start = drag.path[0];
         let hit = hit
-            .map(|i| machines[i].at)
+            .map(|m| m.at)
             .filter(|at| *at == start || drag.goals.contains(at));
         let goal = hit.unwrap_or(Point(grid.x, grid.y));
         if drag.path.last() != Some(&goal) {
@@ -302,25 +306,41 @@ pub fn pointer(
         return;
     }
     drag.clear(&mut commands);
-    // Released over the machine that the path has reached.
-    let over = hit.map(|i| session.0.factory.machines[i].at);
+    // Released over the machine that the path has reached, and not over what covers it.
+    let over = hit.map(|m| m.at).filter(|_| !covered);
     let complete = over.is_some() && over == drag.reached();
     let route = drag.route();
     drag.path.clear();
     let known = session.0.factory.belts.iter().any(|b| b.route == route);
-    if !complete || known || !session.0.connect(route) {
-        return;
+    if complete && !known {
+        session.0.connect(route);
     }
-    rebuild(&mut commands, &session.0, &installed, &assets);
 }
 
-// Draws the machines and belt of a game that starts with them in place.
-pub fn restore(
+// What is drawn of the factory: each machine and where it stands, and the route of each belt.
+#[derive(Resource, Default)]
+pub struct Drawn {
+    machines: Vec<(u32, Point)>,
+    belts: Vec<Route>,
+}
+
+// Draws the machines and belts again once they are no longer what is drawn, whatever changed
+// them.
+pub fn redraw(
     mut commands: Commands,
     session: Res<Session>,
+    mut drawn: ResMut<Drawn>,
     installed: Query<Entity, With<Installed>>,
     assets: Res<AssetServer>,
 ) {
+    let factory = &session.0.factory;
+    let machines = || factory.machines.iter().map(|m| (m.id, m.at));
+    let belts = || factory.belts.iter().map(|b| &b.route);
+    if drawn.machines.iter().copied().eq(machines()) && drawn.belts.iter().eq(belts()) {
+        return;
+    }
+    drawn.machines = machines().collect();
+    drawn.belts = belts().cloned().collect();
     rebuild(&mut commands, &session.0, &installed, &assets);
 }
 
@@ -334,17 +354,18 @@ fn rebuild(
         commands.entity(entity).despawn();
     }
     let factory = assets.load("factory.png");
-    for (i, machine) in game.factory.machines.iter().enumerate() {
-        let (kind, at) = (machine.kind, machine.at);
+    for machine in &game.factory.machines {
+        let (id, kind, at) = (machine.id, machine.kind, machine.at);
         commands
             .spawn((
                 Installed,
                 machines::body(kind, assets),
                 // Ordered by row with trees and the worker, and behind both on its own row.
-                Transform::from_translation((pos(at) + Vec2::Y * 9.).extend(49.9 - at.1)),
+                Transform::from_translation((pos(at) + MACHINE_LIFT).extend(49.9 - at.1)),
+                sources::Jolts::new(machine),
             ))
-            .with_children(|c| machines::front(c, kind, i, assets));
-        commands.spawn((Installed, machines::Panel::new(i)));
+            .with_children(|c| machines::front(c, kind, id, assets));
+        commands.spawn((Installed, machines::Panel::new(id)));
     }
     for (belt, Belt { route, .. }) in game.factory.belts.iter().enumerate() {
         for i in 0..route.len() {
@@ -377,10 +398,20 @@ mod tests {
     // An 800x600 window with the camera on the map origin.
     fn app() -> (App, Entity) {
         let (mut app, window) = hud::tests::app();
-        app.init_resource::<Drag>().add_systems(
-            Update,
-            (hud::equip, pointer, (move_cargo, dress_cargo), animate_belt).chain(),
-        );
+        app.init_resource::<Drag>()
+            .init_resource::<crafting::Crafting>()
+            .init_resource::<Drawn>()
+            .add_systems(
+                Update,
+                (
+                    hud::equip,
+                    pointer,
+                    redraw,
+                    (move_cargo, dress_cargo),
+                    animate_belt,
+                )
+                    .chain(),
+            );
         (app, window)
     }
 
@@ -421,9 +452,13 @@ mod tests {
         &app.world().resource::<Session>().0
     }
 
+    // The sprites of a preview: none that belong to the factory as it is drawn.
+    type Preview = (Without<Installed>, Without<ChildOf>);
+
     fn sprites(app: &mut App) -> usize {
         let world = app.world_mut();
-        world.query::<&Sprite>().iter(world).count()
+        let mut sprites = world.query_filtered::<&Sprite, Preview>();
+        sprites.iter(world).count()
     }
 
     #[test]
@@ -449,7 +484,8 @@ mod tests {
         let (mut app, window) = app();
         let ghost = |app: &mut App| {
             let world = app.world_mut();
-            let sprites: Vec<_> = world.query::<&Sprite>().iter(world).collect();
+            let mut sprites = world.query_filtered::<&Sprite, Preview>();
+            let sprites: Vec<_> = sprites.iter(world).collect();
             assert!(sprites.len() <= 1);
             sprites.first().map(|s| s.rect.unwrap().min.y)
         };
@@ -517,8 +553,8 @@ mod tests {
         step(&mut app, window, bar(3), true);
         assert!(sprites(&mut app) > 0);
         tap(&mut app, window, FEEDER, KeyCode::Digit2);
-        // The ghost, and four lines around the mill that would move.
-        assert_eq!(sprites(&mut app), 5);
+        // Only the ghost.
+        assert_eq!(sprites(&mut app), 1);
         assert_eq!(game(&app).spots()[1], Some(MACHINE));
     }
 
@@ -684,17 +720,58 @@ mod tests {
         assert_eq!(route.len(), 9);
         assert_eq!(route.0[0], FEEDER);
         assert_eq!(w.query::<&BeltCargo>().iter(w).count(), 9);
-        // Equip the only feeder from the bar, then relocate it. The old belt must disappear.
-        w.resource_mut::<Session>().0.hotbar.slots[0]
-            .as_mut()
-            .unwrap()
-            .count = 1;
-        step(&mut app, window, bar(0), true);
-        step(&mut app, window, bar(0), false);
-        step(&mut app, window, Point(-4., 0.), true);
+        // The pickaxe takes the feeder away, and the drawing of its belt goes with it.
+        let g = &mut w.resource_mut::<Session>().0;
+        g.player = Point(FEEDER.0, FEEDER.1 - 1.);
+        g.hotbar.add(Item::Pickaxe, 1);
+        // The mill has left its slot, so the pickaxe is the second.
+        tap(&mut app, window, FEEDER, KeyCode::Digit2);
+        for _ in 0..simulation::MACHINE_HITS {
+            click(&mut app, window, FEEDER);
+        }
+        step(&mut app, window, FEEDER, false);
+        assert_eq!(game(&app).spots(), [None, Some(MACHINE)]);
         let w = app.world_mut();
-        assert_eq!(w.resource::<Session>().0.spots()[0], Some(Point(-4., 0.)));
         assert_eq!(w.query::<&BeltCargo>().iter(w).count(), 0);
+    }
+
+    #[test]
+    fn with_the_pickaxe_a_press_on_a_machine_swings_and_starts_no_belt() {
+        let (mut app, window) = app();
+        app.add_systems(Update, highlight.after(pointer));
+        let highlight = app
+            .world_mut()
+            .spawn((Selector::Swing, Transform::default(), Visibility::Hidden))
+            .id();
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.install(FEEDER, MACHINE);
+        g.player = Point(FEEDER.0, FEEDER.1 - 1.);
+        g.hotbar.add(Item::Pickaxe, 1);
+        tap(&mut app, window, Point(0., 0.), KeyCode::Digit3);
+        // The marker is on the feeder only while the cursor is, and it can be reached.
+        let shown = |app: &App| {
+            let seen = app.world().get::<Visibility>(highlight) == Some(&Visibility::Visible);
+            let place = app.world().get::<Transform>(highlight).unwrap();
+            seen.then(|| place.translation.truncate())
+        };
+        step(&mut app, window, FEEDER, false);
+        assert_eq!(shown(&app), Some(pos(FEEDER) + MACHINE_LIFT));
+        step(&mut app, window, MACHINE, false);
+        assert_eq!(shown(&app), None);
+        step(&mut app, window, FEEDER, true);
+        assert!(
+            game(&app)
+                .swing
+                .as_ref()
+                .is_some_and(simulation::Swing::hits)
+        );
+        assert_eq!(sprites(&mut app), 0);
+        step(&mut app, window, FEEDER, false);
+        // One that is out of reach is swung at and missed, and still starts no belt.
+        app.world_mut().resource_mut::<Session>().0.swing = None;
+        step(&mut app, window, MACHINE, true);
+        assert!(game(&app).swing.as_ref().is_some_and(|s| !s.hits()));
+        assert_eq!(sprites(&mut app), 0);
     }
 
     // Stand beside the first tree with the axe in hand.

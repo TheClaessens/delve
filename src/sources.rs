@@ -1,7 +1,8 @@
-// How trees and rocks look: how they shake when hit, break and come back. Only looks: `Game`
-// decides what stands.
+// How sources look: how they shake when hit, break and come back. A machine that is hit
+// jolts like a rock. Only looks: `Game` decides what stands.
 use super::*;
 use crate::catalog::SourceKind;
+use crate::factory::Machine;
 use crate::simulation::{Source, noise};
 use bevy::animation::{AnimatedBy, AnimationTargetId, animated_field};
 use bevy::curve::adaptors::LinearReparamCurve;
@@ -15,6 +16,22 @@ pub struct SourceSprite {
     index: usize,
     standing: bool,
     hits: u32,
+}
+
+// On the sprite of a machine, with the hits that it has shown.
+#[derive(Component)]
+pub struct Jolts {
+    machine: u32,
+    hits: u32,
+}
+
+impl Jolts {
+    pub fn new(machine: &Machine) -> Self {
+        Self {
+            machine: machine.id,
+            hits: machine.hits,
+        }
+    }
 }
 
 // Its art moves in the wind. See src/wind.rs.
@@ -56,6 +73,22 @@ pub fn look(kind: SourceKind, index: usize, at: Point) -> Look {
             splinters: [0xffd896, 0xe38628, STONE[1]],
             leaves: None,
         },
+        SourceKind::Mushroom => Look {
+            art: ("town.png", 5, 2),
+            // Crumbs of the soil it leaves.
+            splinters: [0xbd6c4a, 0x763b36, 0x5a6988],
+            leaves: None,
+        },
+        SourceKind::Branch => Look {
+            art: ("delve.png", 10, 0),
+            splinters: [0xeaa56c, 0xbd6c4a, 0x763b36],
+            leaves: None,
+        },
+        SourceKind::Pebble => Look {
+            art: ("delve.png", 11, 0),
+            splinters: STONE,
+            leaves: None,
+        },
     }
 }
 
@@ -72,6 +105,7 @@ struct Animations {
     fall: Sides,
     jolt: Sides,
     crumble: AnimationNodeIndex,
+    pluck: AnimationNodeIndex,
     grow: AnimationNodeIndex,
 }
 
@@ -79,7 +113,12 @@ impl Animations {
     fn hit(&self, kind: SourceKind) -> Sides {
         match kind {
             SourceKind::Tree => self.shake,
-            SourceKind::Rock | SourceKind::BronzeRock => self.jolt,
+            // A find goes with its first hit, so it never shows one.
+            SourceKind::Rock
+            | SourceKind::BronzeRock
+            | SourceKind::Mushroom
+            | SourceKind::Branch
+            | SourceKind::Pebble => self.jolt,
         }
     }
 
@@ -87,13 +126,16 @@ impl Animations {
         match kind {
             SourceKind::Tree => self.fall,
             SourceKind::Rock | SourceKind::BronzeRock => Sides([self.crumble; 2]),
+            SourceKind::Mushroom | SourceKind::Branch | SourceKind::Pebble => {
+                Sides([self.pluck; 2])
+            }
         }
     }
 }
 
 pub fn plugin(app: &mut App) {
     app.add_systems(PreStartup, load)
-        .add_systems(Update, animate.after(play));
+        .add_systems(Update, (animate.after(play), jolt.after(placement::redraw)));
 }
 
 pub fn spawn(commands: &mut Commands, index: usize, source: &Source, assets: &AssetServer) {
@@ -195,6 +237,23 @@ fn crumble(target: AnimationTargetId) -> AnimationClip {
     clip
 }
 
+// Stretches up out of the ground and is gone.
+fn pluck(target: AnimationTargetId) -> AnimationClip {
+    use EaseFunction::*;
+    let squat = Vec3::new(1.2, 0.8, 1.);
+    let long = Vec3::new(0.7, 1.5, 1.);
+    let size = ease(Vec3::ONE, squat, 0.04, QuadraticOut)
+        .chain(ease(squat, long, 0.07, QuadraticOut))
+        .and_then(|c| c.chain(ease(long, Vec3::ZERO, 0.07, QuadraticIn)))
+        .expect("the stretches are bounded");
+    let mut clip = AnimationClip::default();
+    clip.add_curve_to_target(
+        target,
+        AnimatableCurve::new(animated_field!(Transform::scale), size),
+    );
+    clip
+}
+
 fn grow(target: AnimationTargetId) -> AnimationClip {
     let mut clip = AnimationClip::default();
     let size = ease(Vec3::ZERO, Vec3::ONE, 0.5, EaseFunction::BackOut);
@@ -221,6 +280,7 @@ fn load(
             shake(target, -1., 3.),
             shake(target, 1., 3.),
             crumble(target),
+            pluck(target),
             grow(target),
         ]
         .map(|c| clips.add(c)),
@@ -232,7 +292,8 @@ fn load(
         fall: Sides([nodes[2], nodes[3]]),
         jolt: Sides([nodes[4], nodes[5]]),
         crumble: nodes[6],
-        grow: nodes[7],
+        pluck: nodes[7],
+        grow: nodes[8],
     });
 }
 
@@ -276,23 +337,61 @@ fn animate(
             } else {
                 animations.broken(source.kind).0[side]
             });
-            commands.entity(entity).insert((
-                player,
-                AnimationGraphHandle(animations.graph.clone()),
-                animations.target,
-                AnimatedBy(entity),
-            ));
+            start(&mut commands, entity, &animations, player);
         } else if player.is_some_and(AnimationPlayer::all_finished) {
             (t.rotation, t.scale) = (Quat::IDENTITY, Vec3::ONE);
             if !standing {
                 *visible = Visibility::Hidden;
             }
-            commands.entity(entity).remove::<(
-                AnimationPlayer,
-                AnimationGraphHandle,
-                AnimationTargetId,
-                AnimatedBy,
-            )>();
+            stop(&mut commands, entity);
+        }
+    }
+}
+
+fn start(
+    commands: &mut Commands,
+    entity: Entity,
+    animations: &Animations,
+    player: AnimationPlayer,
+) {
+    commands.entity(entity).insert((
+        player,
+        AnimationGraphHandle(animations.graph.clone()),
+        animations.target,
+        AnimatedBy(entity),
+    ));
+}
+
+fn stop(commands: &mut Commands, entity: Entity) {
+    commands.entity(entity).remove::<(
+        AnimationPlayer,
+        AnimationGraphHandle,
+        AnimationTargetId,
+        AnimatedBy,
+    )>();
+}
+
+fn jolt(
+    mut commands: Commands,
+    session: Res<Session>,
+    animations: Res<Animations>,
+    mut machines: Query<(Entity, &mut Jolts, &mut Transform, Option<&AnimationPlayer>)>,
+) {
+    for (entity, mut shown, mut t, player) in &mut machines {
+        let Some(machine) = session.0.factory.get(shown.machine) else {
+            continue;
+        };
+        let hit = machine.hits > shown.hits;
+        shown.hits = machine.hits;
+        if hit {
+            t.rotation = Quat::IDENTITY;
+            let mut player = AnimationPlayer::default();
+            let side = usize::from(falls_right(machine.at, session.0.player));
+            player.play(animations.jolt.0[side]);
+            start(&mut commands, entity, &animations, player);
+        } else if player.is_some_and(AnimationPlayer::all_finished) {
+            t.rotation = Quat::IDENTITY;
+            stop(&mut commands, entity);
         }
     }
 }
@@ -392,6 +491,41 @@ mod tests {
         assert!(crumble.iter().all(|t| t.1 == 0.));
         watch(&mut app, rock, 0.);
         assert_eq!(*app.world().get::<Transform>(rock).unwrap(), resting);
+    }
+
+    #[test]
+    fn a_harvested_mushroom_stretches_upwards_and_is_gone() {
+        let (mut app, mushroom) = app(SourceKind::Mushroom);
+        let resting = *app.world().get::<Transform>(mushroom).unwrap();
+        let regrow = SourceKind::Mushroom.spec().regrow;
+        let pull = watch(&mut app, mushroom, regrow);
+        assert!((2..=5).contains(&pull.len()), "{}", pull.len());
+        assert!(pull.iter().any(|t| t.0 > 1.2));
+        assert!(pull.iter().all(|t| t.1 == 0.));
+        watch(&mut app, mushroom, 0.);
+        assert_eq!(*app.world().get::<Transform>(mushroom).unwrap(), resting);
+    }
+
+    #[test]
+    fn a_hit_machine_jolts_and_settles() {
+        let (mut app, _) = app(SourceKind::Rock);
+        let machine = &app.world().resource::<Session>().0.factory.machines[0];
+        let (id, jolts) = (machine.id, Jolts::new(machine));
+        let resting = Transform::from_xyz(1., 2., 3.);
+        let body = app.world_mut().spawn((jolts, resting)).id();
+        app.update();
+        assert!(app.world().get::<AnimationPlayer>(body).is_none());
+        let mut session = app.world_mut().resource_mut::<Session>();
+        session.0.factory.get_mut(id).unwrap().hits = 1;
+        let mut most: f32 = 0.;
+        for _ in 0..20 {
+            app.update();
+            let t = app.world().get::<Transform>(body).unwrap();
+            most = most.max(t.rotation.to_euler(EulerRot::ZYX).0.abs());
+        }
+        assert!(most > 0.01 && most < 0.06, "{most}");
+        assert_eq!(*app.world().get::<Transform>(body).unwrap(), resting);
+        assert!(app.world().get::<AnimationPlayer>(body).is_none());
     }
 
     #[test]

@@ -1,0 +1,231 @@
+# A new game, from empty hands to a bronze sword. Point at a branch or a pebble beside you and
+# press E. Make an axe and then a pickaxe in the panel that C opens, and fell trees and break
+# rocks with them. Make a crafting bench, set it down and press E at it for a furnace. Fill the
+# furnace with E while bronze ore is in your bar, and take the bars with E once they are done.
+# The bench then makes an anvil, and E at the anvil makes the sword. Swing it with a click.
+---
+expect loot 0
+wait 0.5
+snap start
+# Two pebbles and two branches beside the start make the axe.
+point 1,-3
+press E
+walk 1,-1
+point 2,-1
+press E
+walk 0,0
+point -1,0
+press E
+point 1,1
+press E
+wait 1
+expect wood 2
+expect stone 2
+press C
+wait 0.2
+snap hand-panel
+click recipe:axe
+wait 1
+expect axe 1
+press C
+press 1
+expect holding axe
+snap first-tool
+# West for the wood and stone of the pickaxe, and the first tree.
+walk -3,0 -3,-2
+point -4,-1
+press E
+point -3,-3
+press E
+click -2,-2
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+expect tree -2,-2 felled
+walk -2,-2
+wait 0.5
+expect wood 5
+walk -3,-2 -6,-2
+point -6,-3
+press E
+walk -6,-6 -4,-6
+point -3,-6
+press E
+walk -4,-4 4,-4 4,-2
+point 4,-1
+press E
+wait 1
+expect stone 3
+press C
+click recipe:pickaxe
+wait 1
+expect pickaxe 1
+press C
+# Two more trees make the eight wood of a bench.
+click 5,-2
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+walk 5,-2
+wait 0.5
+walk 4,-2 4,2
+click 5,2
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+walk 5,2
+wait 0.5
+expect wood 9
+walk 4,2 4,-1 3,-1
+press C
+click recipe:bench
+wait 1
+expect bench 1
+press C
+press 4
+expect holding bench
+click 3,0
+expect bench at 3,0
+# South, east and north: rocks for the stone of a furnace, and three bronze rocks.
+press 3
+expect holding pickaxe
+walk 3,-5
+click 4,-5
+wait 0.4
+click
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+walk 4,-5
+wait 0.5
+walk 3,-5 3,-4 5,-4 5,-6 6,-6
+click 6,-7
+wait 0.4
+click
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+walk 6,-7
+wait 0.5
+walk 6,-6 7,-6 7,-4
+press 1
+click 7,-3
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+walk 7,-3
+wait 0.5
+walk 7,-4 8,-4 8,-2 7,-2
+press 3
+click 7,-1
+wait 0.4
+click
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+walk 7,-1
+wait 0.5
+walk 7,-2 8,-2 8,2
+click 9,2
+wait 0.4
+click
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+walk 9,2
+wait 0.5
+walk 8,2 6,2 6,4
+click 6,5
+wait 0.4
+click
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+walk 6,5
+wait 0.5
+expect bronze-ore 9
+walk 6,4 4,4 4,-1 3,-1
+point 3,0
+press E
+expect crafting open
+wait 0.2
+snap bench
+click recipe:furnace
+wait 1
+expect furnace 1
+press E
+press 2
+expect holding furnace
+click 1,0
+expect furnace at 1,0
+# The furnace takes all the ore at once and needs three seconds for each bar.
+walk 1,-1
+press E
+expect bronze-ore 0
+expect furnace working
+wait 1
+snap smelting
+# The sword needs two wood, which there is time for.
+walk -1,-2
+press 1
+click -2,-2
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+walk -2,-2
+wait 0.5
+walk -1,-2 1,-1
+until furnace ready 9
+press E
+wait 1
+expect bronze-bar 9
+walk 3,-1
+point 3,0
+press E
+click recipe:anvil
+wait 1
+expect anvil 1
+press E
+press 6
+expect holding anvil
+click 5,0
+expect anvil at 5,0
+walk 5,-1
+point 5,0
+press E
+expect crafting open
+wait 0.2
+snap anvil
+click recipe:bronze-sword
+wait 1
+expect bronze-sword 1
+press E
+press 6
+expect holding bronze-sword
+walk 1,-1
+point 0,-1
+snap sword
+click
+wait 0.17
+snap swing
+wait 1

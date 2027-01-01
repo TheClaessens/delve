@@ -1,9 +1,10 @@
 # Build and verify
 
-- There is no CI. The creator declined it, so do not add it unless asked. Run `./dev check` before every pull request.
+- There is no CI. The creator declined it, so do not add it unless asked. Run `./dev check` before every pull request. It prints only failures and takes about 40 seconds. Commit with `./dev check && git commit`, without a pipe in between.
 - Base separate pull requests on `main`. Put work that depends on other open work in one combined pull request: a stacked one merges into the branch below it, so its work can miss `main`.
 - `cargo` may be missing from an agent shell's PATH. `./run.command` finds it and passes its arguments on: `./run.command test --locked`, `./run.command clippy --all-targets --locked`, `./run.command fmt --check`. Without arguments it starts the game, which continues from the player's save. `new` starts over and keeps the old save under another name.
 - Engine features for development sit behind this crate's `dev` cargo feature, which `./dev` passes and `./run.command` does not. Tests that need one run only with `--features dev`, as in `./dev check`. The `dev` module itself is gated on `debug_assertions`, so plain `cargo test` still plays the scripts. Cargo caches both builds side by side, so switching between the two costs nothing.
+- A second worktree is ready at once after `cp -cR <main checkout>/target ./target`, which copies nothing on APFS and saves building the engine. Two agents can then work in parallel on parts that touch different rules.
 - Conflicting Bevy queries compile, and tests that register only some systems can miss them, but the full schedule panics at launch. The scripted playtests in `cargo test` run the full schedule.
 - When running the built binary directly, set `BEVY_ASSET_ROOT` to the repository root so assets load.
 - `./dev test` plays the scripts in `playtests/` through the complete game without a window. `./dev snap <name>` also saves pictures. Use these instead of temporary screenshot systems. The `playtest` skill explains when, `playtests/README.md` explains the format.

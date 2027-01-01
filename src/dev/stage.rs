@@ -306,6 +306,22 @@ impl Stage {
         hud::rect(slot.expect("the bar has every slot").1).center()
     }
 
+    // The cursor position that points at a recipe in the crafting panel.
+    pub fn recipe(&mut self, output: Item) -> Result<Vec2, String> {
+        let world = self.app.world_mut();
+        let mut choices = world.query::<(&crafting::Choice, hud::Area)>();
+        let choice = choices.iter(world).find(|c| c.0.0 == output);
+        let choice = choice.ok_or("the panel does not list this")?;
+        Ok(hud::rect(choice.1).center())
+    }
+
+    // The cursor position that points at the button beside the bar.
+    pub fn craft_button(&mut self) -> Vec2 {
+        let world = self.app.world_mut();
+        let mut buttons = world.query_filtered::<hud::Area, With<crafting::Toggle>>();
+        hud::rect(buttons.single(world).expect("the bar has its button")).center()
+    }
+
     // The cursor position that points at a tile.
     pub fn screen(&mut self, at: Point) -> Result<Vec2, String> {
         let world = self.app.world_mut();

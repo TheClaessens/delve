@@ -6,11 +6,11 @@ use simulation::STARVING;
 
 const SLOT: f32 = 60.;
 const GAP: f32 = 8.;
-const MARGIN: f32 = 12.;
+pub const MARGIN: f32 = 12.;
 // An equipped slot grows past its click rectangle by this much on every side.
 const GROW: f32 = 3.;
 const ROWS: f32 = (SLOTS / ROW) as f32;
-const BAR_WIDTH: f32 = ROW as f32 * (SLOT + GAP) - GAP + 2. * GROW;
+pub const BAR_WIDTH: f32 = ROW as f32 * (SLOT + GAP) - GAP + 2. * GROW;
 const BAR_HEIGHT: f32 = MARGIN + ROWS * (SLOT + GAP) - GAP + GROW;
 // The hunger meter above the bar: a row of mushrooms, each worth one eaten mushroom.
 const PIPS: usize = 10;
@@ -24,8 +24,11 @@ const METER_LIFT: f32 = 4.;
 const METER_PADDING: f32 = 4.;
 // With this many left, they jump to warn.
 const FEW: f32 = 2.;
+// Where the meter above the bar starts, and how high it is.
+pub const METER_BOTTOM: f32 = BAR_HEIGHT + METER_LIFT;
+pub const METER_HEIGHT: f32 = 11. * PIP_SCALE + 2. * (METER_PADDING + GROW);
 // The strip along the bottom that the bar and the meter cover.
-pub const HEIGHT: f32 = BAR_HEIGHT + METER_LIFT + 11. * PIP_SCALE + 2. * (METER_PADDING + GROW);
+pub const HEIGHT: f32 = METER_BOTTOM + METER_HEIGHT;
 // Narrower windows would push the outer slots off screen, and in lower ones the bar would
 // cover the player.
 pub const MIN_WINDOW: Vec2 = Vec2::new(BAR_WIDTH + 2. * (MARGIN - GROW), 480.);
@@ -139,7 +142,7 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             Node {
                 justify_self: JustifySelf::Center,
                 align_self: AlignSelf::End,
-                margin: UiRect::bottom(px(BAR_HEIGHT + METER_LIFT)),
+                margin: UiRect::bottom(px(METER_BOTTOM)),
                 padding: px(METER_PADDING).all(),
                 border: px(GROW).all(),
                 column_gap: px(2.),
@@ -224,8 +227,11 @@ fn tile_of(item: Item) -> (&'static str, u32, u32, f32) {
         Item::Mill => ("factory.png", 3, 7, 44.),
         Item::Stove => ("factory.png", 4, 6, 44.),
         Item::Furnace => ("delve.png", 6, 0, 44.),
+        Item::Bench => ("delve.png", 7, 0, 44.),
+        Item::Anvil => ("delve.png", 8, 0, 44.),
         Item::Axe => ("town.png", 7, 10, 44.),
         Item::Pickaxe => ("town.png", 7, 9, 44.),
+        Item::BronzeSword => ("delve.png", 9, 0, 44.),
         Item::Wood => ("town.png", 10, 8, 40.),
         Item::Planks => ("delve.png", 5, 0, 40.),
         Item::Stone => ("delve.png", 2, 0, 40.),
@@ -251,16 +257,21 @@ pub fn icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
     c.spawn((sprite, Transform::from_xyz(0., 0., 2.)));
 }
 
-// The same picture in the bar.
-fn slot_icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
-    let size = tile_of(item).3;
+// The same picture for the interface, and its size there.
+pub fn picture(item: Item, assets: &AssetServer) -> (ImageNode, f32) {
     let Sprite { image, rect, .. } = icon_tile(item, assets);
+    let picture = ImageNode {
+        image,
+        rect,
+        ..default()
+    };
+    (picture, tile_of(item).3)
+}
+
+fn slot_icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
+    let (picture, size) = picture(item, assets);
     c.spawn((
-        ImageNode {
-            image,
-            rect,
-            ..default()
-        },
+        picture,
         Node {
             width: px(size),
             height: px(size),
@@ -334,15 +345,12 @@ pub fn show(
             continue;
         };
         text.set_if_neq(Text(match hotbar.slots[slot.0] {
-            Some(stack) if stack.item.is_resource() => stack.count.to_string(),
-            // Of several machines, how many are left to put down.
-            Some(stack) if stack.count > 1 => {
-                let left = stack.item.machine().map_or(0, |k| session.0.unplaced(k));
-                if left > 0 {
-                    left.to_string()
-                } else {
-                    String::new()
-                }
+            // One machine needs no number, and neither does a tool.
+            Some(stack)
+                if stack.item.is_resource()
+                    || stack.item.machine().is_some() && stack.count > 1 =>
+            {
+                stack.count.to_string()
             }
             _ => String::new(),
         }));
@@ -498,7 +506,7 @@ pub mod tests {
         .init_resource::<ButtonInput<Key>>()
         .init_resource::<AccumulatedMouseScroll>()
         .init_resource::<ItemDrag>()
-        .insert_resource(Session(Game::new(), None))
+        .insert_resource(Session(simulation::kitted_game(), None))
         .add_systems(Startup, spawn);
         app.world_mut().spawn(Camera2d);
         app.update();
@@ -714,9 +722,11 @@ pub mod tests {
         };
         let (feeder, count, equipped) = slot(&app, 0);
         assert!(feeder.len() == 1 && !equipped);
-        // Two feeders to put down, and one mill, which needs no number.
+        // Two feeders, and one mill, which needs no number.
         assert_eq!((count.as_str(), slot(&app, 1).1.as_str()), ("2", ""));
-        for (x, left) in [(-3., "1"), (0., "")] {
+        let hotbar = &mut app.world_mut().resource_mut::<Session>().0.hotbar;
+        hotbar.add(Item::Feeder, 1);
+        for (x, left) in [(-3., "2"), (0., "")] {
             let game = &mut app.world_mut().resource_mut::<Session>().0;
             assert!(game.place(catalog::MachineKind::Feeder, Point(x, 0.)));
             app.update();

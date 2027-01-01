@@ -1,0 +1,26 @@
+# The first bench shuts you in between the trees, and there is no pickaxe yet. With nothing in
+# hand, click the bench three times: bare hands take back what they can make.
+player -19.3,17
+give bench
+---
+walk -21,17
+press 1
+expect holding bench
+click -20,17
+expect bench at -20,17
+expect holding nothing
+press D 1
+expect bench at -20,17
+point -20,17
+expect cursor crosshair
+snap shut-in
+click
+wait 0.2
+snap hit
+wait 0.3
+click
+wait 0.5
+click
+wait 1.5
+expect bench 1
+walk -19.3,17

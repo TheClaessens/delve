@@ -2,7 +2,7 @@
 // playtests/README.md documents the format.
 use super::*;
 use catalog::{MachineKind, SourceKind};
-use simulation::{Patch, STARVING};
+use simulation::STARVING;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -244,16 +244,6 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
             }
             game.drop(item(what)?, at);
         }
-        ["mushrooms", ref tiles @ ..] => {
-            for tile in tiles {
-                let (x, y) = grid(tile)?;
-                let at = Point(x as f32, y as f32);
-                if !game.is_vacant(at) {
-                    return Err(format!("something is in the way at {tile}"));
-                }
-                game.patches.push(Patch { at, cooldown: 0. });
-            }
-        }
         ["hunger", amount] => {
             let hunger: f32 = number(amount)?;
             if !(0. ..=STARVING).contains(&hunger) {
@@ -277,7 +267,6 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
             };
             game.sources.retain(|s| !inside(s.at));
             game.drops.retain(|l| !inside(l.at));
-            game.patches.retain(|p| !inside(p.at));
         }
         ["load", what, count] => {
             let (what, count) = (item(what)?, number(count)?);
@@ -300,7 +289,7 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
         }
         [name, at] if let Some(kind) = machine(name) => {
             let (x, y) = grid(at)?;
-            if !game.place(kind, Point(x as f32, y as f32)) {
+            if !game.set_up(kind, Point(x as f32, y as f32)) {
                 return Err("something is in the way here".into());
             }
         }
@@ -345,7 +334,11 @@ mod tests {
         .unwrap();
         assert_eq!(game.belt().route, simulation::test_route());
         assert_eq!(game.hotbar.held(), Some(Item::Wood));
-        assert!(game.sources.is_empty() && game.mill().ready > 0 && game.stored() > 0);
+        assert!(
+            game.sources.is_empty()
+                && game.mill().ready.count(Item::Planks) > 0
+                && game.stored() > 0
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // Lets an agent look into a running game over the Bevy Remote Protocol. `./dev play <name> remote`
 // starts the server, on this computer only, and `./dev ask` reads from it.
 use super::*;
+use crate::factory::Stock;
 use bevy::reflect::TypePath;
 use bevy::remote::{
     RemotePlugin,
@@ -28,10 +29,10 @@ struct Summary {
 struct MachineSummary {
     name: String,
     at: Vec2,
-    // What waits in it, such as `4 wood`, and how many products are ready.
+    // What waits in it and what it has made, such as `4 wood`.
     stock: Vec<String>,
     working: bool,
-    ready: u32,
+    ready: Vec<String>,
     // The length in tiles of its belt, and the cargo on it.
     belt: usize,
     cargo: usize,
@@ -80,18 +81,20 @@ fn summarize(session: Res<Session>, clock: Res<Time<Virtual>>, mut summary: ResM
             .factory
             .machines
             .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let belt = g.factory.belt_at(i);
-                let stock = m.stock.stacks().iter();
+            .map(|m| {
+                let belt = g.factory.belt_at(m.id);
+                let stacks = |stock: &Stock| {
+                    let stacks = stock.stacks().iter();
+                    stacks
+                        .map(|s| format!("{} {}", s.count, name(s.item)))
+                        .collect()
+                };
                 MachineSummary {
                     name: name(m.kind.spec().item),
                     at: tile(m.at),
-                    stock: stock
-                        .map(|s| format!("{} {}", s.count, name(s.item)))
-                        .collect(),
-                    working: m.working,
-                    ready: m.ready,
+                    stock: stacks(&m.stock),
+                    working: m.working.is_some(),
+                    ready: stacks(&m.ready),
                     belt: belt.map_or(0, |b| b.route.len()),
                     cargo: belt.map_or(0, |b| b.cargo.len()),
                 }

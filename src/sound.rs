@@ -51,7 +51,8 @@ struct Library(HashMap<&'static str, Handle<AudioSource>>);
 
 #[derive(Component)]
 struct Hum {
-    machine: usize,
+    // The id of the machine.
+    machine: u32,
     // From 0 to 1 while it fades in or out.
     fade: f32,
 }
@@ -111,13 +112,25 @@ fn play(
         let (name, loudness) = match event {
             // Stone has no sound of its own yet: a sharp click, then a knock.
             Event::Struck(SourceKind::Tree, _) => ("chop", 0.3),
-            Event::Struck(SourceKind::Rock | SourceKind::BronzeRock, _) => ("connect", 0.3),
-            Event::Broke(..) => ("place", 0.4),
+            // A machine that is taken apart sounds like a rock.
+            Event::Struck(SourceKind::Rock | SourceKind::BronzeRock, _) | Event::Knocked(_) => {
+                ("connect", 0.3)
+            }
+            // A soft tug. Its loot makes the sound of a pickup when it arrives.
+            Event::Struck(SourceKind::Mushroom | SourceKind::Branch | SourceKind::Pebble, _) => {
+                ("load", 0.3)
+            }
+            Event::Broke(SourceKind::Mushroom | SourceKind::Branch | SourceKind::Pebble, _) => {
+                continue;
+            }
+            Event::Broke(..) | Event::Dismantled(_) => ("place", 0.4),
             // The miss sound is a whoosh, so it fits every swing.
             Event::Swung(_) => ("miss", 0.4),
             Event::PickedUp(_) => ("pickup", 0.7),
             Event::Placed(_) => ("place", 0.35),
             Event::Connected(_) => ("connect", 0.2),
+            // A knock of metal, which the pickup of the product follows.
+            Event::Crafted(_) => ("connect", 0.35),
             Event::Spilled(_) => ("load", 0.15),
             Event::Loaded(_) => ("load", 0.3),
             Event::Collected(_) => ("collect", 0.3),
@@ -139,7 +152,11 @@ fn play(
 fn voice(kind: MachineKind) -> Option<&'static str> {
     match kind {
         MachineKind::Mill => Some("mill"),
-        MachineKind::Feeder | MachineKind::Stove | MachineKind::Furnace => None,
+        MachineKind::Feeder
+        | MachineKind::Stove
+        | MachineKind::Furnace
+        | MachineKind::Bench
+        | MachineKind::Anvil => None,
     }
 }
 
@@ -158,8 +175,9 @@ fn hum(
         Option<&mut SpatialAudioSink>,
     )>,
 ) {
-    let machines = &session.0.factory.machines;
-    for (machine, m) in machines.iter().enumerate().filter(|(_, m)| m.working) {
+    let factory = &session.0.factory;
+    for m in factory.machines.iter().filter(|m| m.working.is_some()) {
+        let machine = m.id;
         let Some(voice) = voice(m.kind) else { continue };
         if hums.iter().any(|(_, hum, ..)| hum.machine == machine) {
             continue;
@@ -178,8 +196,11 @@ fn hum(
     }
     let step = time.delta_secs() / FADE;
     for (entity, mut hum, mut t, sink) in &mut hums {
-        let m = &machines[hum.machine];
-        if m.working {
+        let Some(m) = factory.get(hum.machine) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        if m.working.is_some() {
             t.translation = pos(m.at).extend(0.);
             hum.fade = (hum.fade + step).min(1.);
         } else {
@@ -250,16 +271,18 @@ mod tests {
 
     #[test]
     fn every_event_makes_one_sound_of_its_own() {
-        let mut app = app(Game::new());
+        let mut app = app(simulation::kitted_game());
         let at = Point::default();
         for (event, name) in [
             (Event::Swung(at), "miss"),
             (Event::Struck(SourceKind::Tree, at), "chop"),
             (Event::Struck(SourceKind::Rock, at), "connect"),
             (Event::Broke(SourceKind::Rock, at), "place"),
+            (Event::Struck(SourceKind::Mushroom, at), "load"),
             (Event::PickedUp(at), "pickup"),
             (Event::Placed(at), "place"),
             (Event::Connected(at), "connect"),
+            (Event::Crafted(at), "connect"),
             (Event::Loaded(at), "load"),
             (Event::Spilled(at), "load"),
             (Event::Collected(at), "collect"),
@@ -273,11 +296,18 @@ mod tests {
             assert_eq!(after.len(), before + 1, "{event:?}");
             assert!(after.iter().any(|s| s.0 == name), "{event:?}");
         }
+        // No thump follows the tug of a harvest.
+        let before = sounds(&mut app).len();
+        let broke = Event::Broke(SourceKind::Mushroom, at);
+        game(&mut app).events.push(broke);
+        app.update();
+        app.update();
+        assert_eq!(sounds(&mut app).len(), before);
     }
 
     #[test]
     fn a_repeated_sound_varies_its_pitch_a_little() {
-        let mut app = app(Game::new());
+        let mut app = app(simulation::kitted_game());
         for _ in 0..20 {
             game(&mut app).events.push(Event::Equipped);
             app.update();
@@ -317,18 +347,22 @@ mod tests {
         assert_eq!(run(&mut app, 2.), 0);
         assert_eq!(run(&mut app, 3.), 1);
         assert_eq!(hums(&mut app), [(1., pos(MACHINE).extend(0.))]);
-        // Moving the mill moves the sound with it, while it finishes its log.
-        assert!(game(&mut app).place(MachineKind::Mill, Point(4., 2.)));
-        run(&mut app, 0.1);
-        assert_eq!(hums(&mut app), [(1., pos(Point(4., 2.)).extend(0.))]);
+        // It stops with the log that it saws.
         run(&mut app, 10.);
-        assert!(!game(&mut app).mill().working);
+        assert!(game(&mut app).mill().working.is_none());
+        assert!(hums(&mut app).is_empty());
+        // A mill that is taken away takes its sound with it.
+        game(&mut app).factory.machines[1].stock.add(Item::Wood, 1);
+        game(&mut app).factory.machines[1].start();
+        assert_eq!(run(&mut app, 0.2), 1);
+        assert!(game(&mut app).factory.remove(1).is_some());
+        app.update();
         assert!(hums(&mut app).is_empty());
     }
 
     #[test]
     fn m_mutes_and_unmutes() {
-        let mut app = app(Game::new());
+        let mut app = app(simulation::kitted_game());
         app.world_mut().resource_mut::<Volume>().level = 0.5;
         let mut tap = |key: &str| {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<Key>>();

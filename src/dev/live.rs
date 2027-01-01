@@ -62,6 +62,8 @@ pub fn restart(world: &mut World, game: Game) {
         With<Transform>,
         With<hud::Bar>,
         With<hud::Hunger>,
+        With<crafting::Panel>,
+        With<crafting::Strip>,
         With<AudioPlayer>,
     )>;
     let mut placed = world.query_filtered::<Entity, Placed>();
@@ -75,6 +77,8 @@ pub fn restart(world: &mut World, game: Game) {
     world.insert_resource(Session(game, None));
     world.insert_resource(hud::ItemDrag::default());
     world.insert_resource(placement::Drag::default());
+    world.insert_resource(crafting::Crafting::default());
+    world.insert_resource(placement::Drawn::default());
     world.insert_resource(gamepad::Pad::default());
     world.insert_resource(gamepad::Stick::default());
     world.insert_resource(zoom::Zoom::default());
@@ -86,7 +90,7 @@ pub fn restart(world: &mut World, game: Game) {
     for outcome in [
         world.run_system_cached(setup),
         world.run_system_cached(hud::spawn),
-        world.run_system_cached(placement::restore),
+        world.run_system_cached(crafting::spawn),
     ] {
         outcome.expect("the game can be drawn again");
     }
@@ -347,9 +351,10 @@ mod tests {
             .0
             .factory
             .machines[1]
-            .ready = 9;
+            .ready
+            .add(Item::Planks, 9);
         stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, true)]);
-        assert_eq!(stage.game().mill().ready, 9);
+        assert_eq!(stage.game().mill().ready.count(Item::Planks), 9);
         stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, false)]);
         assert_eq!(sprites(&mut stage), before);
         assert!(!clock(&mut stage).is_paused());
@@ -432,6 +437,23 @@ mod tests {
         let world = stage.app().world_mut();
         let mut meters = world.query_filtered::<(), With<hud::Hunger>>();
         assert_eq!(meters.iter(world).count(), 1);
+    }
+
+    #[test]
+    fn a_restart_closes_the_crafting_panel_and_keeps_one_button() {
+        let mut stage = stage(None);
+        tap(&mut stage, KeyCode::KeyC);
+        let count = |stage: &mut Stage| {
+            let world = stage.app().world_mut();
+            let panels = world.query::<&crafting::Panel>().iter(world).count();
+            let mut buttons = world.query::<&crafting::Toggle>();
+            (panels, buttons.iter(world).count())
+        };
+        assert_eq!(count(&mut stage), (1, 1));
+        tap(&mut stage, KeyCode::Backspace);
+        assert_eq!(count(&mut stage), (0, 1));
+        let open = stage.world().resource::<crafting::Crafting>().open;
+        assert_eq!(open, None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // How machines show what they hold, what they do and what is ready.
 use super::*;
 use crate::catalog::MachineKind;
-use crate::factory::Machine;
+use crate::factory::{Factory, Machine};
 
 const HEIGHT: f32 = 50.;
 const MIN_WIDTH: f32 = 102.;
@@ -12,40 +12,40 @@ const PITCH: f32 = 70.;
 // The room for the product and its count.
 const OUTPUT: f32 = 76.;
 
-// The fire in the mouth of a machine. Like the parts below, it has the machine's place in
-// `Factory.machines`.
+// The fire in the mouth of a machine. Like the parts below, it has the machine's id.
 #[derive(Component)]
-struct Flame(usize);
+struct Flame(u32);
 #[derive(Component)]
 struct Progress {
-    machine: usize,
+    machine: u32,
     width: f32,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Amount {
     Stock(Item),
-    Ready,
+    Ready(Item),
 }
 #[derive(Component, Clone, Copy)]
 pub struct Count {
-    pub machine: usize,
+    pub machine: u32,
     pub of: Amount,
 }
 // The picture in an input slot, dimmed while the slot is empty.
 #[derive(Component)]
 struct Ingredient(Count);
-// What floats beside a machine. `panels` draws it, again each time other slots are needed.
+// What floats beside a machine. `panels` draws it, again each time it has to show other items.
 #[derive(Component)]
 #[require(Transform, Visibility)]
 pub struct Panel {
-    machine: usize,
-    slots: Option<Vec<Item>>,
+    machine: u32,
+    // The input slots and the product that are drawn.
+    drawn: Option<(Vec<Item>, Option<Item>)>,
 }
 
 impl Panel {
-    pub fn new(machine: usize) -> Self {
-        let slots = None;
-        Self { machine, slots }
+    pub fn new(machine: u32) -> Self {
+        let drawn = None;
+        Self { machine, drawn }
     }
 }
 
@@ -53,7 +53,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(
         Update,
         (burn, progress, ingredients)
-            .after(placement::pointer)
+            .after(placement::redraw)
             .run_if(pause::playing),
     );
 }
@@ -66,14 +66,9 @@ pub fn body(kind: MachineKind, assets: &AssetServer) -> Sprite {
 }
 
 // What sits on the body: a saw blade, or a fire that burns while it works.
-pub fn front(
-    c: &mut ChildSpawnerCommands,
-    kind: MachineKind,
-    machine: usize,
-    assets: &AssetServer,
-) {
+pub fn front(c: &mut ChildSpawnerCommands, kind: MachineKind, machine: u32, assets: &AssetServer) {
     match kind {
-        MachineKind::Feeder => {}
+        MachineKind::Feeder | MachineKind::Bench | MachineKind::Anvil => {}
         MachineKind::Mill => {
             let gear = tile(&assets.load("factory.png"), 6, 9, 1, 32.);
             c.spawn((gear, Transform::from_xyz(0., 10., 0.05)));
@@ -83,7 +78,7 @@ pub fn front(
 }
 
 // Drawn from blocks in the size of the machine's pixels.
-fn flame(c: &mut ChildSpawnerCommands, machine: usize) {
+fn flame(c: &mut ChildSpawnerCommands, machine: u32) {
     c.spawn((
         Flame(machine),
         Transform::from_xyz(0., -24., 0.06),
@@ -105,17 +100,27 @@ fn flame(c: &mut ChildSpawnerCommands, machine: usize) {
     });
 }
 
-// A feeder has a slot for each kind that waits in it. Of the others, only what is filled by hand
-// shows its slots, because on a belt the cargo is in sight.
-fn slots(machine: &Machine) -> Vec<Item> {
-    let kind = machine.kind;
+// A feeder has a slot for each kind that waits in it. The others show a slot for each input
+// while they have no belt, because on a belt the cargo is in sight.
+fn slots(factory: &Factory, machine: u32) -> Vec<Item> {
+    let Some(Machine { kind, stock, .. }) = factory.get(machine) else {
+        return vec![];
+    };
     if kind.feeds_belts() {
-        machine.stock.stacks().iter().map(|s| s.item).collect()
-    } else if kind.takes_belts() {
+        stock.stacks().iter().map(|s| s.item).collect()
+    } else if factory.belt_at(machine).is_some() {
         vec![]
     } else {
         kind.inputs().collect()
     }
+}
+
+// The product that the panel shows: one that is ready, else the one being made, else the one
+// of the first recipe.
+fn product(machine: &Machine) -> Option<Item> {
+    let ready = machine.ready.stacks().first().map(|s| s.item);
+    let first = machine.kind.processed().first().map(|r| r.output.0);
+    ready.or(machine.working).or(first)
 }
 
 pub fn counter(count: Count, x: f32) -> impl Bundle {
@@ -138,12 +143,15 @@ pub fn panels(
 ) {
     let factory = &session.0.factory;
     for (entity, mut panel, mut place) in &mut panels {
-        let machine = &factory.machines[panel.machine];
-        let slots = slots(machine);
-        if panel.slots.as_ref() == Some(&slots) {
+        let Some(machine) = factory.get(panel.machine) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        let (slots, output) = (slots(factory, panel.machine), product(machine));
+        let same = |(s, o): &(Vec<Item>, Option<Item>)| *s == slots && *o == output;
+        if panel.drawn.as_ref().is_some_and(same) {
             continue;
         }
-        let output = machine.kind.recipe().map(|r| r.output.0);
         let content = slots.len() as f32 * PITCH + output.map_or(0., |_| OUTPUT);
         let width = content + 4.;
         let width = output.map_or(width, |_| width.max(MIN_WIDTH));
@@ -157,7 +165,7 @@ pub fn panels(
                 draw_panel(c, &assets, panel.machine, &slots, output, content, width)
             });
         }
-        panel.slots = Some(slots);
+        panel.drawn = Some((slots, output));
     }
 }
 
@@ -165,7 +173,7 @@ pub fn panels(
 fn draw_panel(
     c: &mut ChildSpawnerCommands,
     assets: &AssetServer,
-    machine: usize,
+    machine: u32,
     slots: &[Item],
     output: Option<Item>,
     content: f32,
@@ -202,7 +210,7 @@ fn draw_panel(
     let Some(output) = output else { return };
     let count = Count {
         machine,
-        of: Amount::Ready,
+        of: Amount::Ready(output),
     };
     c.spawn((icon(output, 32.), Transform::from_xyz(left + 20., 0., 2.)));
     c.spawn(counter(count, left + 54.));
@@ -228,7 +236,10 @@ fn burn(
 ) {
     let t = time.elapsed_secs();
     for (flame, mut shape, mut visible) in &mut flames {
-        visible.set_if_neq(if session.0.factory.machines[flame.0].working {
+        let Some(machine) = session.0.factory.get(flame.0) else {
+            continue;
+        };
+        visible.set_if_neq(if machine.working.is_some() {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -240,7 +251,10 @@ fn burn(
 
 fn progress(session: Res<Session>, mut bars: Query<(&Progress, &mut Transform, &mut Visibility)>) {
     for (bar, mut t, mut visible) in &mut bars {
-        let fraction = session.0.factory.machines[bar.machine].progress();
+        let Some(machine) = session.0.factory.get(bar.machine) else {
+            continue;
+        };
+        let fraction = machine.progress();
         t.scale.x = fraction;
         t.translation = Vec3::new((fraction - 1.) * bar.width / 2., -28., 1.);
         visible.set_if_neq(if fraction > 0. {
@@ -254,13 +268,15 @@ fn progress(session: Res<Session>, mut bars: Query<(&Progress, &mut Transform, &
 fn amount(machine: &Machine, of: Amount) -> u32 {
     match of {
         Amount::Stock(item) => machine.stock.count(item),
-        Amount::Ready => machine.ready,
+        Amount::Ready(item) => machine.ready.count(item),
     }
 }
 
 fn ingredients(session: Res<Session>, mut icons: Query<(&Ingredient, &mut Sprite)>) {
     for (Ingredient(count), mut sprite) in &mut icons {
-        let machine = &session.0.factory.machines[count.machine];
+        let Some(machine) = session.0.factory.get(count.machine) else {
+            continue;
+        };
         let empty = amount(machine, count.of) == 0;
         let color = Color::WHITE.with_alpha(if empty { 0.3 } else { 1. });
         if sprite.color != color {
@@ -271,7 +287,9 @@ fn ingredients(session: Res<Session>, mut icons: Query<(&Ingredient, &mut Sprite
 
 pub fn counts(session: Res<Session>, mut labels: Query<(&Count, &mut Text2d)>) {
     for (count, mut label) in &mut labels {
-        let machine = &session.0.factory.machines[count.machine];
+        let Some(machine) = session.0.factory.get(count.machine) else {
+            continue;
+        };
         let value = amount(machine, count.of).to_string();
         if label.0 != value {
             label.0 = value;
@@ -283,6 +301,44 @@ pub fn counts(session: Res<Session>, mut labels: Query<(&Count, &mut Text2d)>) {
 mod tests {
     use super::*;
     use simulation::test_game;
+
+    #[test]
+    fn a_machine_shows_its_input_slots_while_no_belt_reaches_it() {
+        let mut game = test_game();
+        assert_eq!(slots(&game.factory, 1), [Item::Wood]);
+        game.factory.connect(0, 1, simulation::test_route());
+        assert_eq!(slots(&game.factory, 1), []);
+        game.factory.belts.clear();
+        assert_eq!(slots(&game.factory, 1), [Item::Wood]);
+    }
+
+    #[test]
+    fn the_parts_of_a_machine_that_is_gone_are_skipped_and_its_panel_goes() {
+        let mut game = test_game();
+        game.factory.machines[1].working = Some(Item::Planks);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .insert_resource(Session(game, None))
+            .add_systems(
+                Update,
+                (panels, burn, progress, ingredients, counts).chain(),
+            );
+        let panel = app.world_mut().spawn(Panel::new(1)).id();
+        app.world_mut()
+            .spawn((Flame(1), Transform::default(), Visibility::Hidden));
+        app.update();
+        assert!(app.world().get::<Children>(panel).is_some());
+        app.world_mut()
+            .resource_mut::<Session>()
+            .0
+            .factory
+            .remove(1);
+        app.update();
+        assert!(app.world().get_entity(panel).is_err());
+        let world = app.world_mut();
+        assert_eq!(world.query::<&Count>().iter(world).count(), 0);
+    }
 
     #[test]
     fn a_feeder_shows_a_slot_for_each_kind_in_it_and_nothing_while_empty() {

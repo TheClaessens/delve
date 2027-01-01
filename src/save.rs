@@ -212,7 +212,7 @@ mod tests {
     use super::*;
     use crate::catalog::{Item, MachineKind, SourceKind, SourceSpec};
     use crate::hotbar::{MOST, SLOTS};
-    use crate::simulation::{FEEDER, Point, SWING, test_line};
+    use crate::simulation::{FEEDER, MACHINE_HITS, Point, SWING, test_line};
 
     const TREE: &SourceSpec = SourceKind::Tree.spec();
 
@@ -307,6 +307,22 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_halfway_is_finished_after_loading() {
+        let mut game = Game::default();
+        assert!(game.set_up(MachineKind::Furnace, Point(3., 0.)));
+        let furnace = &mut game.factory.machines[0];
+        furnace.stock.add(Item::BronzeOre, 1);
+        furnace.start();
+        let half = MachineKind::Furnace.spec().recipes[0].seconds / 2.;
+        game.update(half, Point::default());
+        let mut loaded = decode(encode(&game).unwrap().as_bytes()).unwrap();
+        loaded.update(half + 0.1, Point::default());
+        let furnace = &loaded.factory.machines[0];
+        assert_eq!(furnace.ready.count(Item::BronzeBar), 1);
+        assert_eq!((furnace.working, furnace.elapsed), (None, 0.));
+    }
+
+    #[test]
     fn a_field_that_an_older_save_lacks_gets_its_default() {
         let game = busy();
         let text = encode(&game).unwrap();
@@ -315,16 +331,17 @@ mod tests {
             .lines()
             .filter(|line| {
                 let line = line.trim_start();
-                !["player:", "ready:", "cooldown:", "count:"]
+                !["player:", "elapsed:", "cooldown:", "count:"]
                     .iter()
                     .any(|field| line.starts_with(field))
             })
             .collect();
         let loaded = decode(older.join("\n").as_bytes()).unwrap();
         assert_eq!(loaded.player, Point::default());
-        assert_eq!(loaded.mill().ready, 0);
+        assert_eq!(loaded.mill().elapsed, 0.);
         assert!(loaded.sources.iter().all(|t| t.cooldown == 0.));
         assert!(loaded.hotbar.slots.iter().flatten().all(|s| s.count == 0));
+        assert!(!loaded.drops.is_empty() && loaded.drops.iter().all(|l| l.count == 1));
         // Nothing around them was lost.
         assert_eq!(loaded.sources.len(), game.sources.len());
         assert_eq!(loaded.belt().cargo, game.belt().cargo);
@@ -355,6 +372,9 @@ mod tests {
             broken(|g| g.drops[0].from = Point(f32::NAN, 0.)),
             broken(|g| g.drops[0].wait = -1.),
             broken(|g| g.drops[0].speed = f32::INFINITY),
+            broken(|g| g.drops[0].count = 0),
+            broken(|g| g.drops[0].count = MOST + 1),
+            broken(|g| g.factory.machines[0].hits = MACHINE_HITS),
             broken(|g| g.factory.machines[0].at = Point(-3.5, 0.)),
             broken(|g| g.factory.machines.truncate(1)),
             broken(|g| {

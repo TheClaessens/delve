@@ -1,6 +1,6 @@
-use crate::catalog::{Item, MachineKind, SourceKind, Supply};
-use crate::factory::{Factory, Route};
-use crate::hotbar::Hotbar;
+use crate::catalog::{HAND_RECIPES, Item, MachineKind, Recipe, SourceKind, Stack, Work};
+use crate::factory::{Factory, Machine, Route, whole_rounds};
+use crate::hotbar::{Hotbar, MOST};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
 pub const EDGE: i32 = 26;
@@ -16,9 +16,6 @@ const APPETITE: f32 = STARVING / 300.;
 const PECKISH: f32 = 5.;
 // How fast a starving player walks, as a part of the normal speed.
 const WEAK: f32 = 0.5;
-// Seconds until picked mushrooms are back.
-pub const RESPROUT: f32 = 90.;
-const PICKUP: f32 = 0.5;
 // Seconds that loot is in the air after its source broke.
 pub const TOSS: f32 = 0.35;
 // Loot this close flies to the player,
@@ -28,6 +25,15 @@ const GRAB: f32 = 0.3;
 // Tiles per second at the start of a pull, and what it gains each second.
 const PULL_SPEED: f32 = 2.;
 const PULL_GAIN: f32 = 25.;
+// Several, so that one stray click takes nothing apart.
+pub const MACHINE_HITS: u32 = 3;
+// Seconds after a hit until a machine stands firm again, so that stray clicks do not add up.
+pub const MACHINE_SETTLES: f32 = 3.;
+// The tool that takes any machine back.
+const MACHINE_TOOL: Item = Item::Pickaxe;
+// The sides of a machine's sprite in tiles, and how far its middle is above that of its tile.
+pub const MACHINE_SPAN: f32 = 4. / 3.;
+pub const MACHINE_RISE: f32 = 3. / 16.;
 pub const SWING: f32 = 0.38;
 pub const IMPACT: f32 = 0.15;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
@@ -75,12 +81,14 @@ pub struct Source {
 }
 
 // One piece on the ground.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Default)]
 pub struct Loot {
     // Unique, so the drawing can follow one piece.
     pub id: u32,
     pub item: Item,
+    // How many of the item one piece stands for.
+    pub count: u32,
     pub at: Point,
     // Where it was thrown from.
     pub from: Point,
@@ -88,6 +96,20 @@ pub struct Loot {
     pub wait: f32,
     // Above zero once it is being pulled.
     pub speed: f32,
+}
+
+impl Default for Loot {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            item: Item::default(),
+            count: 1,
+            at: Point::default(),
+            from: Point::default(),
+            wait: 0.,
+            speed: 0.,
+        }
+    }
 }
 
 impl Source {
@@ -101,23 +123,33 @@ impl Source {
     }
 }
 
-// A tile where mushrooms grow.
-#[derive(Default, Reflect)]
-#[reflect(Default)]
-pub struct Patch {
-    pub at: Point,
-    pub cooldown: f32,
+// Where the player crafts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Workplace {
+    Hands,
+    // The id of a station.
+    Machine(u32),
+}
+
+// What a swing can hit.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+pub enum Target {
+    // The place of a source in `Game.sources`.
+    Source(usize),
+    // The id of a machine.
+    Machine(u32),
 }
 
 #[derive(Default, Reflect)]
 #[reflect(Default)]
 pub struct Swing {
-    pub tool: Item,
+    // Nothing for bare hands.
+    pub tool: Option<Item>,
     pub elapsed: f32,
     // World position in tile units, fixed when the swing starts.
     pub aim: Point,
     // Chosen at the click, so walking on does not turn a highlighted hit into a miss.
-    target: Option<usize>,
+    target: Option<Target>,
     // Where the player stood then, so the drawn arc keeps its direction while walking.
     pub from: Point,
 }
@@ -137,6 +169,10 @@ pub enum Event {
     Struck(SourceKind, Point),
     // That was the last bite, and the source breaks.
     Broke(SourceKind, Point),
+    // The tool hits the machine on this tile.
+    Knocked(Point),
+    // That was the last hit, and the machine comes apart.
+    Dismantled(Point),
     PickedUp(Point),
     Placed(Point),
     // A belt was connected to the machine here.
@@ -146,6 +182,8 @@ pub enum Event {
     Loaded(Point),
     Collected(Point),
     Ate,
+    // Something was crafted at this place.
+    Crafted(Point),
     Equipped,
 }
 
@@ -164,7 +202,6 @@ pub struct Game {
     pub factory: Factory,
     // From 0 to `STARVING`.
     pub hunger: f32,
-    pub patches: Vec<Patch>,
     // What happened since somebody last took this list.
     #[reflect(ignore)]
     pub events: Vec<Event>,
@@ -176,9 +213,22 @@ pub fn noise(x: i32, y: i32) -> u32 {
     n ^ (n >> 16)
 }
 
-// Leaves the starting clearing and two travel lanes open.
+// Within a few steps of the start, so that the first tools take no searching. No other branch
+// lies close, so there is wood here for both of them.
+const FIRST_FINDS: [(SourceKind, i32, i32); 7] = [
+    (SourceKind::Branch, 2, -1),
+    (SourceKind::Branch, -3, -3),
+    (SourceKind::Branch, 1, 1),
+    (SourceKind::Branch, -4, -1),
+    (SourceKind::Pebble, 1, -3),
+    (SourceKind::Pebble, -1, 0),
+    (SourceKind::Pebble, 4, -1),
+];
+
+// Leaves the starting clearing, two travel lanes and two tiles south of the clearing open.
 fn is_wild(x: i32, y: i32) -> bool {
-    (x.abs() > 5 || y.abs() > 3) && x != 0 && y != 0
+    let open = matches!((x, y), (2 | 4, -4));
+    (x.abs() > 5 || y.abs() > 3) && x != 0 && y != 0 && !open
 }
 
 impl Game {
@@ -187,30 +237,21 @@ impl Game {
             player: Point(0., -2.),
             ..Self::default()
         };
-        // One for each of two belts.
-        game.hotbar.add(Item::Feeder, 2);
-        game.hotbar.add(Item::Mill, 1);
-        game.drop(Item::Axe, Point(2., -2.));
-        game.drop(Item::Stove, Point(-1., -3.));
-        game.drop(Item::Pickaxe, Point(2., -4.));
-        game.drop(Item::Furnace, Point(4., -4.));
         for (x, y) in [(-2, -2), (-5, 1), (-4, -3), (5, 2), (5, -2)] {
             game.put(SourceKind::Tree, x, y);
         }
         for y in -EDGE..=EDGE {
             for x in -EDGE..=EDGE {
-                let p = Point(x as f32, y as f32);
-                let taken = game.drops.iter().any(|loot| loot.at == p);
-                if is_wild(x, y) && noise(x, y) % 100 < 21 && !taken {
+                if is_wild(x, y) && noise(x, y) % 100 < 21 {
                     game.put(SourceKind::Tree, x, y);
                 }
             }
         }
+        for (kind, x, y) in FIRST_FINDS {
+            game.put(kind, x, y);
+        }
         for p in game.scatter(3, 4) {
-            game.patches.push(Patch {
-                at: p,
-                cooldown: 0.,
-            });
+            game.put(SourceKind::Mushroom, p.0 as i32, p.1 as i32);
         }
         for p in game.scatter(5, 5) {
             let (x, y) = (p.0 as i32, p.1 as i32);
@@ -221,6 +262,13 @@ impl Game {
                 SourceKind::Rock
             };
             game.put(kind, x, y);
+        }
+        // Chosen by eye, so that several of each lie around the clearing.
+        let loose = [(9, 5, SourceKind::Branch), (11, 3, SourceKind::Pebble)];
+        for (use_number, percent, kind) in loose {
+            for p in game.scatter(use_number, percent) {
+                game.put(kind, p.0 as i32, p.1 as i32);
+            }
         }
         game
     }
@@ -235,7 +283,8 @@ impl Game {
             .map(|(x, y)| Point(x as f32, y as f32))
             .filter(|&p| {
                 // The crown of a tree hides the tile behind it.
-                let hides = |s: &Source| s.at == p || s.at == Point(p.0, p.1 - 1.);
+                let crown = |s: &Source| s.kind.spec().tall > 1. && s.at == Point(p.0, p.1 - 1.);
+                let hides = |s: &Source| s.at == p || crown(s);
                 !self.sources.iter().any(hides) && self.free(p)
             })
             .collect()
@@ -252,60 +301,47 @@ impl Game {
                 .iter()
                 .all(|s| s.at.on_map() && time(s.cooldown) && s.hits < s.kind.spec().hits)
             && self.drops.iter().all(|loot| {
-                loot.at.on_map() && loot.from.is_finite() && time(loot.wait) && time(loot.speed)
+                (1..=MOST).contains(&loot.count)
+                    && loot.at.on_map()
+                    && loot.from.is_finite()
+                    && time(loot.wait)
+                    && time(loot.speed)
             })
             && (0. ..=STARVING).contains(&self.hunger)
-            && self
-                .patches
-                .iter()
-                .all(|p| p.at.is_tile() && time(p.cooldown))
             && self.swing.as_ref().is_none_or(|s| {
                 time(s.elapsed)
                     && s.aim.is_finite()
                     && s.from.is_finite()
-                    && s.target.is_none_or(|i| i < self.sources.len())
+                    && s.target.is_none_or(|target| match target {
+                        Target::Source(i) => i < self.sources.len(),
+                        Target::Machine(id) => self.factory.has_given(id),
+                    })
             })
             && self.hotbar.is_sound()
     }
 
-    // How many of these the player can still put down.
-    pub fn unplaced(&self, kind: MachineKind) -> u32 {
-        let placed = self.factory.machines.iter().filter(|m| m.kind == kind);
-        let owned = self.hotbar.count(kind.spec().item);
-        owned.saturating_sub(placed.count() as u32)
-    }
-
-    // The machine that moves when one is placed here: none while there are more to put down,
-    // and the closest of its kind after that.
-    pub fn moved_by(&self, kind: MachineKind, p: Point) -> Option<usize> {
-        if self.unplaced(kind) > 0 {
-            return None;
-        }
-        let machines = self.factory.machines.iter().enumerate();
-        machines
-            .filter(|(_, m)| m.kind == kind)
-            .min_by(|(_, a), (_, b)| a.at.distance(p).total_cmp(&b.at.distance(p)))
-            .map(|(i, _)| i)
-    }
-
-    pub fn can_place(&self, kind: MachineKind, p: Point) -> bool {
-        let moved = self.moved_by(kind, p);
-        let machines = self.factory.machines.iter().enumerate();
+    pub fn can_place(&self, p: Point) -> bool {
         self.free(p)
             && !self.factory.belts.iter().any(|b| b.route.0.contains(&p))
-            && machines
-                .filter(|&(i, _)| Some(i) != moved)
-                .all(|(_, m)| m.at.distance(p) >= 2.)
+            && self.factory.machines.iter().all(|m| m.at.distance(p) >= 2.)
     }
 
+    // Puts a carried machine down.
     pub fn place(&mut self, kind: MachineKind, p: Point) -> bool {
-        if !self.can_place(kind, p) {
+        let item = kind.spec().item;
+        if self.hotbar.count(item) == 0 || !self.set_up(kind, p) {
             return false;
         }
-        match self.moved_by(kind, p) {
-            Some(i) => self.factory.relocate(i, p),
-            None => self.factory.place(kind, p),
+        self.hotbar.spend(item, 1);
+        true
+    }
+
+    // Stands a machine where there is room, whether or not one is carried.
+    pub fn set_up(&mut self, kind: MachineKind, p: Point) -> bool {
+        if !self.can_place(p) {
+            return false;
         }
+        self.factory.place(kind, p);
         self.events.push(Event::Placed(p));
         true
     }
@@ -337,7 +373,6 @@ impl Game {
             && !self.player.overlaps(p)
             && !self.sources.iter().any(|s| s.stands() && s.at == p)
             && !self.drops.iter().any(|loot| loot.at.tile() == p)
-            && !self.patches.iter().any(|m| m.cooldown == 0. && m.at == p)
     }
 
     // From a machine that feeds belts to one that takes them.
@@ -349,8 +384,8 @@ impl Game {
         let [Some(from), Some(to)] = ends.map(|p| f.machine_at(p)) else {
             return false;
         };
-        if !f.machines[from].kind.feeds_belts()
-            || !f.machines[to].kind.takes_belts()
+        if !f.get(from).is_some_and(|m| m.kind.feeds_belts())
+            || !f.get(to).is_some_and(|m| m.kind.takes_belts())
             || !route.is_connected()
             || !route.0.iter().all(|&p| self.allows_belt(p, ends))
         {
@@ -373,14 +408,16 @@ impl Game {
     }
 
     // Lies there at once.
+    #[cfg(any(test, debug_assertions))]
     pub fn drop(&mut self, item: Item, at: Point) {
-        self.throw(item, at, at, 0.);
+        self.throw(item, 1, at, at, 0.);
     }
 
-    fn throw(&mut self, item: Item, from: Point, at: Point, wait: f32) {
+    fn throw(&mut self, item: Item, count: u32, from: Point, at: Point, wait: f32) {
         self.drops.push(Loot {
             id: self.looted,
             item,
+            count,
             at,
             from,
             wait,
@@ -390,17 +427,18 @@ impl Game {
     }
 
     // The closest machine in reach.
-    pub fn target(&self) -> Option<usize> {
-        let machines = self.factory.machines.iter().enumerate();
+    pub fn target(&self) -> Option<u32> {
+        let machines = self.factory.machines.iter();
         machines
-            .map(|(i, m)| (i, self.player.distance(m.at)))
+            .map(|m| (m.id, self.player.distance(m.at)))
             .filter(|&(_, distance)| distance <= REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
+            .map(|(id, _)| id)
     }
 
     fn fits_hand(&self, source: usize) -> bool {
-        self.hotbar.held() == Some(self.sources[source].kind.spec().tool)
+        let tool = self.sources[source].kind.spec().tool;
+        tool.is_some_and(|tool| self.hotbar.held() == Some(tool))
     }
 
     // The standing source drawn in front at this point, in reach or not.
@@ -410,17 +448,55 @@ impl Game {
             .min_by(|&a, &b| self.sources[a].at.1.total_cmp(&self.sources[b].at.1))
     }
 
+    // What E would harvest by hand: the source in front at this point, in reach and in need of
+    // no tool. What is held makes no difference.
+    pub fn find_at(&self, aim: Point) -> Option<usize> {
+        self.front_source(aim).filter(|&i| {
+            let source = &self.sources[i];
+            source.kind.spec().tool.is_none() && self.player.distance(source.at) <= REACH
+        })
+    }
+
+    // Harvests it, and says whether there was something.
+    pub fn harvest(&mut self, aim: Point) -> bool {
+        let find = self.find_at(aim);
+        if let Some(i) = find {
+            self.strike(i);
+        }
+        find.is_some()
+    }
+
     // Whether the held tool points at something it fits, drawn in front of this row.
     pub fn aims_before(&self, aim: Point, row: f32) -> bool {
         self.front_source(aim)
             .is_some_and(|i| self.fits_hand(i) && self.sources[i].at.1 <= row)
     }
 
-    // What a swing of the held tool would hit. The front source takes the aim, even when it is
-    // out of reach or needs another tool.
-    pub fn source_at(&self, aim: Point) -> Option<usize> {
-        self.front_source(aim)
-            .filter(|&i| self.fits_hand(i) && self.player.distance(self.sources[i].at) <= REACH)
+    // Whether a swing of what is held takes such a machine apart, so that a click on one lays
+    // no belt.
+    pub fn takes_apart(&self, kind: MachineKind) -> bool {
+        match self.hotbar.held() {
+            Some(held) => held == MACHINE_TOOL,
+            None => kind.is_handmade(),
+        }
+    }
+
+    // What a swing of the held tool would hit. What is drawn in front takes the aim, even when
+    // it is out of reach or needs another tool. Machines only count for what takes them apart.
+    pub fn target_at(&self, aim: Point) -> Option<Target> {
+        let mut machines = self.factory.machines.iter();
+        let machine = machines.find(|m| self.takes_apart(m.kind) && m.drawn_over(aim));
+        let near = |at| self.player.distance(at) <= REACH;
+        match self.front_source(aim) {
+            // A source on the same row is drawn over the machine.
+            Some(i) if machine.is_none_or(|m| self.sources[i].at.1 <= m.at.1) => {
+                let hit = self.fits_hand(i) && near(self.sources[i].at);
+                hit.then_some(Target::Source(i))
+            }
+            _ => machine
+                .filter(|m| near(m.at))
+                .map(|m| Target::Machine(m.id)),
+        }
     }
 
     pub fn equip(&mut self, slot: usize) {
@@ -437,15 +513,16 @@ impl Game {
     }
 
     pub fn swing_at(&mut self, aim: Point) {
-        let tool = self.hotbar.held().filter(|i| i.is_tool());
-        if self.swing.is_none()
-            && let Some(tool) = tool
-        {
+        let tool = self.hotbar.held();
+        let target = self.target_at(aim);
+        // Bare hands do not swing at the air.
+        let swings = tool.map_or(target.is_some(), Item::swings);
+        if self.swing.is_none() && swings {
             self.swing = Some(Swing {
                 tool,
                 elapsed: 0.,
                 aim,
-                target: self.source_at(aim),
+                target,
                 from: self.player,
             });
             self.events.push(Event::Swung(aim));
@@ -456,16 +533,19 @@ impl Game {
         let Some(mut swing) = self.swing.take() else {
             return;
         };
-        if self.hotbar.held() != Some(swing.tool) {
+        if self.hotbar.held() != swing.tool {
             return;
         }
         let before = swing.elapsed;
         swing.elapsed += dt;
         if before < IMPACT
             && swing.elapsed >= IMPACT
-            && let Some(i) = swing.target
+            && let Some(target) = swing.target
         {
-            self.strike(i);
+            match target {
+                Target::Source(i) => self.strike(i),
+                Target::Machine(id) => self.knock(id),
+            }
         }
         if swing.elapsed < SWING {
             self.swing = Some(swing);
@@ -488,7 +568,54 @@ impl Game {
         }
     }
 
-    // Throws what was in a source over the far side of its own tile.
+    fn knock(&mut self, id: u32) {
+        let Some(machine) = self.factory.get_mut(id) else {
+            return;
+        };
+        machine.hits += 1;
+        machine.settles = MACHINE_SETTLES;
+        let (hits, at) = (machine.hits, machine.at);
+        self.events.push(Event::Knocked(at));
+        if hits == MACHINE_HITS
+            && let Some(machine) = self.factory.remove(id)
+        {
+            self.events.push(Event::Dismantled(at));
+            self.dismantle(&machine);
+        }
+    }
+
+    // Leaves a machine and all that it held on its tile, one piece for each kind. They lie in
+    // zigzag rows of up to three, from the side of the player, so that each can be told apart
+    // and little walking brings them in.
+    fn dismantle(&mut self, machine: &Machine) {
+        const ACROSS: f32 = 0.45;
+        let from = machine.at;
+        let (dx, dy) = (self.player.0 - from.0, self.player.1 - from.1);
+        let (ax, ay) = if dx.abs() >= dy.abs() {
+            (dx.signum(), 0.)
+        } else {
+            (0., dy.signum())
+        };
+        let contents = machine.contents();
+        let pieces = contents.stacks();
+        let rows = pieces.len().div_ceil(3);
+        let back = 0.5 / (rows.max(3) - 1) as f32;
+        let edge = EDGE as f32;
+        for (i, &Stack { item, count }) in pieces.iter().enumerate() {
+            let (row, column) = (i / 3, i % 3);
+            let in_row = (pieces.len() - row * 3).min(3);
+            let across = (column as f32 - (in_row - 1) as f32 / 2.) * ACROSS;
+            let ahead = 0.42 - row as f32 * back - (column % 2) as f32 * 0.38;
+            let at = Point(
+                (from.0 + ax * ahead - ay * across).clamp(-edge, edge),
+                (from.1 + ay * ahead + ax * across).clamp(-edge, edge),
+            );
+            self.throw(item, count, from, at, TOSS + i as f32 * 0.06);
+        }
+    }
+
+    // Throws what was in a source over the far side of its own tile. What is harvested by hand
+    // hops towards the player and then follows from any distance, so it is never left unnoticed.
     fn spill(&mut self, kind: SourceKind, from: Point) {
         let (dx, dy) = (from.0 - self.player.0, from.1 - self.player.1);
         let length = dx.hypot(dy);
@@ -497,6 +624,8 @@ impl Game {
         } else {
             (0., 1.)
         };
+        let by_hand = kind.spec().tool.is_none();
+        let toward = if by_hand { -1. } else { 1. };
         let edge = EDGE as f32;
         let drops = kind.spec().drops.iter();
         let pieces: Vec<Item> = drops
@@ -509,20 +638,25 @@ impl Game {
             } else {
                 0.
             };
-            let (ahead, across) = (0.4 - 0.15 * side.abs(), 0.3 * side);
+            let (ahead, across) = (toward * (0.4 - 0.15 * side.abs()), 0.3 * side);
             let at = Point(
                 (from.0 + dx * ahead - dy * across).clamp(-edge, edge),
                 (from.1 + dy * ahead + dx * across).clamp(-edge, edge),
             );
             let wait = kind.spec().breaks + TOSS + i as f32 * 0.06;
-            self.throw(item, from, at, wait);
+            self.throw(item, 1, from, at, wait);
+            if by_hand && let Some(loot) = self.drops.last_mut() {
+                loot.speed = PULL_SPEED;
+            }
         }
     }
 
     // Drops cargo that the machine at the end of a belt cannot use next to that machine.
     fn spill_over(&mut self, item: Item, belt: usize) {
         let belt = &self.factory.belts[belt];
-        let machine = self.factory.machines[belt.to].at;
+        let Some(&Machine { at: machine, .. }) = self.factory.get(belt.to) else {
+            return;
+        };
         let end = belt.route.tiles().last().copied().unwrap_or(machine);
         let beside = [
             (1., 0.),
@@ -553,40 +687,106 @@ impl Game {
             (tile.0 + x).clamp(-edge, edge),
             (tile.1 + y).clamp(-edge, edge),
         );
-        self.throw(item, end, at, TOSS);
+        self.throw(item, 1, end, at, TOSS);
         self.events.push(Event::Spilled(at));
     }
 
-    // Collects what the machine in reach has made, and fills it if that is done by hand.
+    // The only way to a list of recipes. A machine that is gone or does not craft has none.
+    pub fn recipes_at(&self, workplace: Workplace) -> &'static [Recipe] {
+        match workplace {
+            Workplace::Hands => HAND_RECIPES,
+            Workplace::Machine(id) => self.factory.get(id).map_or(&[], |m| m.kind.crafted()),
+        }
+    }
+
+    // Where a product comes from, if the workplace is there and close enough to use.
+    fn workbench(&self, workplace: Workplace) -> Option<Point> {
+        match workplace {
+            Workplace::Hands => Some(self.player),
+            Workplace::Machine(id) => {
+                let at = self.factory.get(id)?.at;
+                (self.player.distance(at) <= REACH).then_some(at)
+            }
+        }
+    }
+
+    // Whether the player can use this workplace from where they stand.
+    pub fn in_reach(&self, workplace: Workplace) -> bool {
+        self.workbench(workplace).is_some()
+    }
+
+    // The recipe for this, if the player is at its workplace and has all it takes.
+    fn craftable(&self, workplace: Workplace, output: Item) -> Option<(&'static Recipe, Point)> {
+        let from = self.workbench(workplace)?;
+        let mut recipes = self.recipes_at(workplace).iter();
+        let recipe = recipes.find(|r| r.output.0 == output)?;
+        let has = |&(item, count): &(Item, u32)| self.hotbar.count(item) >= count;
+        recipe.inputs.iter().all(has).then_some((recipe, from))
+    }
+
+    pub fn can_craft(&self, workplace: Workplace, output: Item) -> bool {
+        self.craftable(workplace, output).is_some()
+    }
+
+    // Spends the ingredients and throws the product to the player, who picks it up as loot. It
+    // stays on the ground while the bar has no room, so nothing is lost.
+    pub fn craft(&mut self, workplace: Workplace, output: Item) -> bool {
+        let Some((recipe, from)) = self.craftable(workplace, output) else {
+            return false;
+        };
+        for &(item, count) in recipe.inputs {
+            self.hotbar.spend(item, count);
+        }
+        let (item, count) = recipe.output;
+        self.throw(item, count, from, self.player, TOSS);
+        // It follows a player who walks on, who would be out of its pull by the time it lands.
+        if let Some(loot) = self.drops.last_mut() {
+            loot.speed = PULL_SPEED;
+        }
+        self.events.push(Event::Crafted(from));
+        true
+    }
+
+    // Collects what the machine in reach has made, and fills it from the bar.
     pub fn interact(&mut self) {
-        let Some(i) = self.target() else { return };
-        let machine = &mut self.factory.machines[i];
-        let spec = machine.kind.spec();
-        if let Some(recipe) = &spec.recipe
-            && machine.ready > 0
-            && self.hotbar.add(recipe.output.0, machine.ready)
-        {
-            machine.ready = 0;
+        let Some(id) = self.target() else { return };
+        let Some(machine) = self.factory.get_mut(id) else {
+            return;
+        };
+        // A kind that does not fit in the bar stays in the machine.
+        let mut collected = false;
+        for Stack { item, count } in machine.ready.stacks().to_vec() {
+            if self.hotbar.add(item, count) {
+                machine.ready.remove(item, count);
+                collected = true;
+            }
+        }
+        if collected {
             self.events.push(Event::Collected(machine.at));
         }
-        if spec.supply != Supply::Hand {
-            return;
-        }
-        // What is held goes in alone. Otherwise everything that is of use does: for a feeder
-        // that is up to the machine at the other end of its belt.
+        // What is held goes in alone, as a whole stack. Otherwise a machine that processes takes
+        // only complete rounds, and a feeder everything that is of use to the machine at the
+        // other end of its belt.
         let kind = machine.kind;
-        let user = match self.factory.belt_at(i) {
-            Some(belt) => self.factory.machines[belt.to].kind,
-            None => kind,
+        let far_end = self.factory.belt_at(id);
+        let far_end = far_end.and_then(|belt| self.factory.get(belt.to));
+        let user = far_end.map_or(kind, |m| m.kind);
+        let Some(machine) = self.factory.get_mut(id) else {
+            return;
         };
-        let items: Vec<Item> = match self.hotbar.held() {
-            Some(held) if kind.accepts(held) => vec![held],
-            _ => user.inputs().collect(),
+        let all = |item| (item, self.hotbar.count(item));
+        let load: Vec<(Item, u32)> = match (self.hotbar.held(), kind.spec().work) {
+            (Some(held), _) if kind.accepts(held) => vec![all(held)],
+            (_, Work::Passes) => user.inputs().map(all).collect(),
+            (_, Work::Processes { .. }) => {
+                let rounds = whole_rounds(kind.spec().recipes, &machine.stock, &self.hotbar);
+                rounds.stacks().iter().map(|s| (s.item, s.count)).collect()
+            }
+            (_, Work::Crafts) => Vec::new(),
         };
-        let machine = &mut self.factory.machines[i];
         let mut loaded = 0;
-        for item in items {
-            let count = self.hotbar.take(item);
+        for (item, count) in load {
+            self.hotbar.spend(item, count);
             machine.stock.add(item, count);
             loaded += count;
         }
@@ -633,17 +833,6 @@ impl Game {
             }
         }
         self.walk(dt, input);
-        for patch in &mut self.patches {
-            let reached = self.player.distance(patch.at) <= PICKUP;
-            if patch.cooldown == 0. {
-                if reached && self.hotbar.add(Item::Mushroom, 1) {
-                    patch.cooldown = RESPROUT;
-                    self.events.push(Event::PickedUp(patch.at));
-                }
-            } else if !reached && !self.factory.covers(patch.at) {
-                patch.cooldown = (patch.cooldown - dt).max(0.);
-            }
-        }
         self.gather(dt);
         self.advance_swing(dt);
     }
@@ -670,7 +859,7 @@ impl Game {
             }
             let reached = player.distance(loot.at) <= GRAB;
             if reached {
-                self.hotbar.add(loot.item, 1);
+                self.hotbar.add(loot.item, loot.count);
                 self.events.push(Event::PickedUp(loot.at));
             }
             !reached
@@ -707,10 +896,29 @@ impl Game {
 #[cfg(test)]
 pub use crate::factory::{FEEDER, MACHINE, test_route};
 
-// A new game with the feeder and the mill in place.
+// What most tests work with: a new game with two feeders and a mill in the bar, and tools and
+// machines on the ground. Without the finds by the start, so that the tiles there are free.
+#[cfg(test)]
+pub fn kitted_game() -> Game {
+    let mut game = Game::new();
+    let found = |s: &Source| {
+        let mut finds = FIRST_FINDS.iter();
+        finds.any(|&(kind, x, y)| s.kind == kind && s.at == Point(x as f32, y as f32))
+    };
+    game.sources.retain(|s| !found(s));
+    game.hotbar.add(Item::Feeder, 2);
+    game.hotbar.add(Item::Mill, 1);
+    game.drop(Item::Axe, Point(2., -2.));
+    game.drop(Item::Stove, Point(-1., -3.));
+    game.drop(Item::Pickaxe, Point(2., -4.));
+    game.drop(Item::Furnace, Point(4., -4.));
+    game
+}
+
+// The same with the feeder and the mill in place.
 #[cfg(test)]
 pub fn test_game() -> Game {
-    let mut game = Game::new();
+    let mut game = kitted_game();
     game.install(FEEDER, MACHINE);
     game
 }
@@ -737,13 +945,13 @@ impl Game {
         [MachineKind::Feeder, MachineKind::Mill].map(|k| self.factory.machine(k).map(|m| m.at))
     }
 
-    pub fn machine(&self, kind: MachineKind) -> &crate::factory::Machine {
+    pub fn machine(&self, kind: MachineKind) -> &Machine {
         self.factory.machine(kind).unwrap()
     }
 
     // Takes an item from the bar in hand.
     fn hold(&mut self, item: Item) {
-        let held = |s: &Option<crate::catalog::Stack>| s.is_some_and(|s| s.item == item);
+        let held = |s: &Option<Stack>| s.is_some_and(|s| s.item == item);
         let slot = self.hotbar.slots.iter().position(held).unwrap();
         self.hotbar.equipped = Some(slot);
     }
@@ -753,7 +961,7 @@ impl Game {
         self.machine(MachineKind::Feeder).stock.count(Item::Wood)
     }
 
-    pub fn mill(&self) -> &crate::factory::Machine {
+    pub fn mill(&self) -> &Machine {
         self.machine(MachineKind::Mill)
     }
 
@@ -776,9 +984,9 @@ mod tests {
     const LAST_CENTER: usize = END - TICKS_PER_TILE / 2;
     const TREE: &SourceSpec = SourceKind::Tree.spec();
     const LOGS: u32 = TREE.drops[0].1;
-    const COOK: f32 = MachineKind::Stove.recipe().unwrap().seconds;
-    const CYCLE: f32 = MachineKind::Mill.recipe().unwrap().seconds;
-    const PLANKS_PER_LOG: u32 = MachineKind::Mill.recipe().unwrap().output.1;
+    const COOK: f32 = MachineKind::Stove.spec().recipes[0].seconds;
+    const CYCLE: f32 = MachineKind::Mill.spec().recipes[0].seconds;
+    const PLANKS_PER_LOG: u32 = MachineKind::Mill.spec().recipes[0].output.1;
     #[test]
     fn harvest_load_leave_return_collect() {
         let mut g = test_line();
@@ -801,26 +1009,34 @@ mod tests {
         g.update(1., Point(0., -1.));
         g.update(6., Point::default());
         g.interact();
-        assert_eq!((g.mill().ready, g.hotbar.count(Item::Planks)), (2, 0));
+        assert_eq!(
+            (
+                g.mill().ready.count(Item::Planks),
+                g.hotbar.count(Item::Planks)
+            ),
+            (2, 0)
+        );
         g.player = Point(MACHINE.0, MACHINE.1 - 1.);
         g.hotbar.take(Item::Wood);
         g.hotbar.add(Item::Wood, 1);
         g.interact();
         g.interact();
+        // The same press that collects puts the carried log in.
         assert_eq!(
             (
-                g.mill().ready,
+                g.mill().ready.count(Item::Planks),
                 g.hotbar.count(Item::Planks),
                 g.hotbar.count(Item::Wood)
             ),
-            (0, 2, 1)
+            (0, 2, 0)
         );
+        assert!(g.mill().working.is_some());
     }
 
     #[test]
     fn every_action_is_reported_once_and_idle_ones_are_not() {
         use Event::*;
-        let mut g = Game::new();
+        let mut g = kitted_game();
         let happened = |g: &mut Game| std::mem::take(&mut g.events);
         g.update(0.5, Point(1., 0.));
         assert_eq!(happened(&mut g), [PickedUp(Point(2., -2.))]);
@@ -917,7 +1133,7 @@ mod tests {
             hunger: 60.,
             ..Game::default()
         };
-        assert!(g.place(MachineKind::Stove, Point(1., 0.)));
+        assert!(g.set_up(MachineKind::Stove, Point(1., 0.)));
         g.events.clear();
         g
     }
@@ -937,22 +1153,73 @@ mod tests {
     }
 
     #[test]
-    fn mushrooms_are_picked_by_walking_and_come_back() {
-        let mut g = Game::default();
-        let at = Point(2., 0.);
-        g.patches.push(Patch { at, cooldown: 0. });
-        // They are in the way of a machine until they are picked.
-        assert!(!g.can_place(MachineKind::Mill, at));
-        g.update(0.5, Point(1., 0.));
-        assert_eq!(g.hotbar.count(Item::Mushroom), 1);
-        assert_eq!(g.events, [Event::PickedUp(at)]);
-        // They wait for the player to leave.
-        g.update(RESPROUT + 1., Point::default());
-        assert_eq!(g.patches[0].cooldown, RESPROUT);
+    fn a_mushroom_is_harvested_by_hand_under_the_cursor_and_comes_back() {
+        let spec = SourceKind::Mushroom.spec();
+        let at = Point(1., 0.);
+        let mut g = beside(SourceKind::Mushroom, Item::Axe);
+        // Walking over it and a swing both leave it.
+        g.player = at;
+        rest(&mut g, 1.);
         g.player = Point::default();
-        assert!(g.can_place(MachineKind::Mill, at));
-        g.update(RESPROUT, Point::default());
-        assert_eq!(g.patches[0].cooldown, 0.);
+        assert_eq!(g.target_at(at), None);
+        chop(&mut g, at);
+        assert!(g.sources[0].stands() && g.drops.is_empty());
+        // The cursor beside it, and the player too far from it.
+        assert!(!g.harvest(Point(2., 0.)));
+        g.player = Point(1., -2.);
+        assert!(!g.harvest(at));
+        // Whatever is in the hand.
+        g.player = Point(1., -REACH);
+        g.events.clear();
+        assert!(g.harvest(at));
+        assert_eq!(
+            g.events,
+            [
+                Event::Struck(SourceKind::Mushroom, at),
+                Event::Broke(SourceKind::Mushroom, at)
+            ]
+        );
+        assert!(!g.harvest(at));
+        // The loot follows a player who walks on at once.
+        g.player = Point(-6., 0.);
+        rest(&mut g, 2.);
+        assert_eq!(g.hotbar.count(Item::Mushroom), 1);
+        // It comes back under the player's feet too.
+        g.player = at;
+        g.update(spec.regrow, Point::default());
+        assert!(g.sources[0].stands());
+        assert_eq!(g.hotbar.count(Item::Mushroom), 1);
+    }
+
+    #[test]
+    fn a_mushroom_beside_a_machine_comes_first_only_under_the_cursor() {
+        let mut g = test_game();
+        g.player = Point(MACHINE.0, MACHINE.1 - 1.);
+        let at = Point(MACHINE.0 - 1., MACHINE.1);
+        g.put(SourceKind::Mushroom, at.0 as i32, at.1 as i32);
+        let find = g.sources.len() - 1;
+        assert_eq!(g.find_at(at), Some(find));
+        assert_eq!(g.find_at(MACHINE), None);
+        // The pickaxe does not see the machine through it.
+        g.hotbar.add(Item::Pickaxe, 1);
+        g.hold(Item::Pickaxe);
+        assert_eq!(g.find_at(at), Some(find));
+        assert_eq!(g.target_at(at), None);
+    }
+
+    #[test]
+    fn a_full_bar_leaves_the_harvest_on_the_ground() {
+        let mut g = beside(SourceKind::Mushroom, Item::Axe);
+        g.hotbar.slots.fill(Some(Stack {
+            item: Item::Axe,
+            count: 1,
+        }));
+        assert!(g.harvest(Point(1., 0.)));
+        rest(&mut g, 2.);
+        assert_eq!(lying(&g), [(Item::Mushroom, 1)]);
+        assert!(g.drops[0].at.distance(g.player) <= PULL);
+        g.hotbar.slots[17] = None;
+        rest(&mut g, 2.);
         assert_eq!(g.hotbar.count(Item::Mushroom), 1);
     }
 
@@ -986,15 +1253,20 @@ mod tests {
         let inside = |g: &Game| {
             let stove = g.machine(MachineKind::Stove);
             let count = |item| stove.stock.count(item);
-            (count(Item::Wood), count(Item::Mushroom), stove.ready)
+            (
+                count(Item::Wood),
+                count(Item::Mushroom),
+                stove.ready.count(Item::Stew),
+            )
         };
         // Mushrooms wait for wood.
         g.hotbar.add(Item::Mushroom, 2);
+        g.hold(Item::Mushroom);
         g.interact();
         g.update(COOK * 2., Point::default());
         assert_eq!(
             (inside(&g), g.machine(MachineKind::Stove).working),
-            ((0, 2, 0), false)
+            ((0, 2, 0), None)
         );
         g.hotbar.add(Item::Wood, 5);
         g.interact();
@@ -1004,7 +1276,7 @@ mod tests {
         g.update(0., Point::default());
         assert_eq!(
             (inside(&g), g.machine(MachineKind::Stove).working),
-            ((4, 1, 0), true)
+            ((4, 1, 0), Some(Item::Stew))
         );
         g.update(COOK * 0.9, Point::default());
         assert_eq!(inside(&g), (4, 1, 0));
@@ -1014,7 +1286,7 @@ mod tests {
         g.update(COOK, Point::default());
         assert_eq!(
             (inside(&g), g.machine(MachineKind::Stove).working),
-            ((3, 0, 2), false)
+            ((3, 0, 2), None)
         );
         assert_eq!(g.machine(MachineKind::Stove).elapsed, 0.);
         g.events.clear();
@@ -1044,7 +1316,54 @@ mod tests {
         g.interact();
         // One of each is on the fire.
         assert_eq!(inside(&g), (2, 2));
-        assert!(g.machine(MachineKind::Stove).working);
+        assert!(g.machine(MachineKind::Stove).working.is_some());
+    }
+
+    #[test]
+    fn e_fills_a_furnace_whether_or_not_a_belt_reaches_it() {
+        for belted in [false, true] {
+            let mut g = two_belts();
+            if !belted {
+                g.factory.belts.retain(|b| b.to != 3);
+            }
+            assert_eq!(g.factory.belt_at(3).is_some(), belted);
+            g.player = Point(g.factory.machines[3].at.0, g.factory.machines[3].at.1 + 1.);
+            g.hotbar.add(Item::BronzeOre, 3);
+            g.interact();
+            assert_eq!(g.hotbar.count(Item::BronzeOre), 0, "{belted}");
+            run(&mut g, 10);
+            g.interact();
+            assert_eq!(g.hotbar.count(Item::BronzeBar), 3, "{belted}");
+        }
+    }
+
+    #[test]
+    fn e_loads_the_stove_with_complete_rounds_only() {
+        let mut g = kitchen();
+        let inside = |g: &Game| {
+            let stock = &g.machine(MachineKind::Stove).stock;
+            [Item::Wood, Item::Mushroom].map(|item| stock.count(item))
+        };
+        let carried = |g: &Game| [Item::Wood, Item::Mushroom].map(|item| g.hotbar.count(item));
+        // Wood alone stays in the bar.
+        g.hotbar.add(Item::Wood, 8);
+        g.interact();
+        assert_eq!((carried(&g), g.events.len()), ([8, 0], 0));
+        g.hotbar.add(Item::Mushroom, 3);
+        g.interact();
+        assert_eq!(carried(&g), [5, 0]);
+        // One round is on the fire.
+        assert_eq!(inside(&g), [2, 2]);
+    }
+
+    #[test]
+    fn a_held_stack_goes_in_whole() {
+        let mut g = kitchen();
+        g.hotbar.add(Item::Wood, 8);
+        g.equip(0);
+        g.interact();
+        assert_eq!(g.hotbar.count(Item::Wood), 0);
+        assert_eq!(g.machine(MachineKind::Stove).stock.count(Item::Wood), 8);
     }
 
     #[test]
@@ -1056,32 +1375,46 @@ mod tests {
         g.update(1., Point(1., 0.));
         assert!(g.player.0 <= 1. - SOLID_GAP);
         assert!(!g.allows_belt(Point(1., 0.), [Point(5., 0.); 2]));
-        assert!(!g.can_place(MachineKind::Mill, Point(2., 0.)));
-        assert!(g.place(MachineKind::Mill, Point(3., 0.)));
-        assert!(!g.can_place(MachineKind::Stove, Point(2., 0.)));
-        // Moving it keeps what is cooking.
-        assert!(g.place(MachineKind::Stove, Point(1., 2.)));
-        assert_eq!(
-            (
-                g.machine(MachineKind::Stove).at,
-                g.machine(MachineKind::Stove).working
-            ),
-            (Point(1., 2.), true)
-        );
+        assert!(!g.can_place(Point(2., 0.)));
+        assert!(g.set_up(MachineKind::Mill, Point(3., 0.)));
+        assert!(!g.can_place(Point(2., 0.)));
         assert!(g.is_sound());
     }
 
     #[test]
-    fn a_new_game_has_mushrooms_in_sight_of_the_clearing() {
+    fn a_new_game_has_all_that_hands_can_gather_in_sight_of_the_clearing() {
         let g = Game::new();
-        assert!(g.is_sound());
-        let near = |p: &&Patch| p.at.0.abs() <= 12. && p.at.1.abs() <= 8.;
-        let near = g.patches.iter().filter(near).count();
-        assert!(near >= 4, "{near} of {}", g.patches.len());
-        for patch in &g.patches {
-            let behind = Point(patch.at.0, patch.at.1 - 1.);
-            let hides = |s: &Source| s.kind == SourceKind::Tree && s.at == behind;
-            assert!(!g.sources.iter().any(|s| s.at == patch.at || hides(s)));
+        for kind in [SourceKind::Mushroom, SourceKind::Branch, SourceKind::Pebble] {
+            let all = g.sources.iter().filter(|s| s.kind == kind);
+            let near = |s: &&Source| s.at.0.abs() <= 12. && s.at.1.abs() <= 8.;
+            let near = all.clone().filter(near).count();
+            assert!(near >= 4, "{kind:?}: {near} of {}", all.clone().count());
+            for find in all {
+                let behind = Point(find.at.0, find.at.1 - 1.);
+                let hides = |s: &Source| s.kind == SourceKind::Tree && s.at == behind;
+                assert!(!g.sources.iter().any(hides), "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_game_starts_empty_handed_with_the_first_tools_close_by() {
+        let g = Game::new();
+        assert!(g.drops.is_empty() && g.hotbar.slots.iter().all(Option::is_none));
+        // Enough lies around for the axe and the pickaxe.
+        for (item, needed) in [(Item::Wood, 4), (Item::Stone, 5)] {
+            let near = g.sources.iter().filter(|s| {
+                let spec = s.kind.spec();
+                spec.tool.is_none() && s.at.distance(g.player) <= 8.
+            });
+            let drops = near.flat_map(|s| s.kind.spec().drops);
+            let found: u32 = drops.filter(|d| d.0 == item).map(|d| d.1).sum();
+            assert!(found >= needed, "{item:?}: {found}");
+        }
+        // And the first of each is a few steps away.
+        for kind in [SourceKind::Branch, SourceKind::Pebble] {
+            let close = |s: &&Source| s.kind == kind && s.at.distance(g.player) <= 4.5;
+            assert!(g.sources.iter().filter(close).count() >= 3, "{kind:?}");
         }
     }
 
@@ -1092,14 +1425,14 @@ mod tests {
         g.interact();
         g.update(1.25, Point::default());
         assert_eq!(g.belt().cargo_pose(0), Some((Point(-0.5, 0.), 0.)));
-        assert!(!g.mill().working);
+        assert!(g.mill().working.is_none());
         g.update(3.125, Point::default());
-        assert!(g.mill().working);
+        assert!(g.mill().working.is_some());
         assert!(g.belt().cargo.is_empty());
         g.update(CYCLE - STEP, Point::default());
-        assert_eq!(g.mill().ready, 0);
+        assert_eq!(g.mill().ready.count(Item::Planks), 0);
         g.update(STEP, Point::default());
-        assert_eq!(g.mill().ready, 2);
+        assert_eq!(g.mill().ready.count(Item::Planks), 2);
     }
 
     #[test]
@@ -1128,9 +1461,15 @@ mod tests {
             }
             // Once saturated the mill still completes one log per cycle.
             let cycles = ((tick + 1_usize).saturating_sub(END)) / (CYCLE / STEP) as usize;
-            assert_eq!(mill.ready, cycles.min(21) as u32 * PLANKS_PER_LOG);
             assert_eq!(
-                g.stored() + cargo.len() as u32 + mill.working as u32 + mill.ready / PLANKS_PER_LOG,
+                mill.ready.count(Item::Planks),
+                cycles.min(21) as u32 * PLANKS_PER_LOG
+            );
+            assert_eq!(
+                g.stored()
+                    + cargo.len() as u32
+                    + mill.working.is_some() as u32
+                    + mill.ready.count(Item::Planks) / PLANKS_PER_LOG,
                 if tick < 640 { 20 } else { 21 }
             );
             for (index, piece) in cargo.iter().enumerate() {
@@ -1143,7 +1482,7 @@ mod tests {
                 assert!(a.ticks >= b.ticks + TICKS_PER_TILE);
             }
         }
-        assert_eq!(g.mill().ready, 42);
+        assert_eq!(g.mill().ready.count(Item::Planks), 42);
     }
 
     #[test]
@@ -1159,7 +1498,7 @@ mod tests {
         assert_eq!(game.stored(), 12);
         assert!(game.connect(test_route()));
         game.update(7., Point::default());
-        assert!(game.mill().working);
+        assert!(game.mill().working.is_some());
         let elapsed = game.mill().elapsed;
         let old = game.belt().cargo.clone();
         assert!(game.connect(test_route()));
@@ -1171,16 +1510,16 @@ mod tests {
         reroute.splice(1..2, [Point(-3., -1.), Point(-2., -1.), Point(-2., 0.)]);
         assert!(game.connect(Route(reroute)));
         assert_eq!(game.mill().elapsed, elapsed);
-        assert_eq!(game.mill().ready, 2);
+        assert_eq!(game.mill().ready.count(Item::Planks), 2);
         assert_eq!(game.belt().cargo.len(), 1);
         assert_eq!(game.stored(), 9);
         game.update(40., Point::default());
-        assert_eq!(game.mill().ready, 24);
+        assert_eq!(game.mill().ready.count(Item::Planks), 24);
     }
 
     #[test]
     fn walking_over_the_axe_picks_it_up_once() {
-        let mut g = Game::new();
+        let mut g = kitted_game();
         g.drops.retain(|d| d.item == Item::Axe);
         g.update(0.1, Point(1., 0.));
         assert_eq!(g.drops.len(), 1);
@@ -1200,7 +1539,7 @@ mod tests {
 
     #[test]
     fn standing_still_on_a_drop_picks_it_up() {
-        let mut g = Game::new();
+        let mut g = kitted_game();
         g.player = g.drops[0].at;
         g.update(0., Point::default());
         assert_eq!(g.hotbar.count(Item::Axe), 1);
@@ -1208,7 +1547,7 @@ mod tests {
 
     #[test]
     fn machines_and_belts_cannot_cover_the_axe() {
-        let mut g = Game::new();
+        let mut g = kitted_game();
         let axe = g.drops[0].at;
         assert!(!g.place(MachineKind::Feeder, axe));
         assert!(!g.allows_belt(axe, [FEEDER, MACHINE]));
@@ -1337,14 +1676,14 @@ mod tests {
         g.swing_at(Point(2., 0.));
         assert!(g.swing.as_ref().unwrap().hits());
         g.update(IMPACT, Point(-1., 0.));
-        assert_eq!(g.source_at(Point(2., 0.)), None);
+        assert_eq!(g.target_at(Point(2., 0.)), None);
         assert_eq!(g.sources[0].hits, 1);
         // Walking into reach does not rescue a miss.
         let mut g = lumberjack(&[(2, 0)]);
         g.swing_at(Point(2., 0.));
         assert!(!g.swing.as_ref().unwrap().hits());
         g.update(IMPACT, Point(1., 0.));
-        assert_eq!(g.source_at(Point(2., 0.)), Some(0));
+        assert_eq!(g.target_at(Point(2., 0.)), Some(Target::Source(0)));
         assert_eq!(g.sources[0].hits, 0);
     }
 
@@ -1361,7 +1700,7 @@ mod tests {
         assert!(chop(&mut g, Point(-1., 0.)).is_empty());
         assert!(chop(&mut g, Point(4., 0.)).is_empty());
         g.sources[0].cooldown = 1.;
-        assert_eq!(g.source_at(Point(1., 0.)), None);
+        assert_eq!(g.target_at(Point(1., 0.)), None);
         chop(&mut g, Point(1., 0.));
         assert_eq!(g.sources[0].hits, 0);
         // A tree that goes down before the axe arrives is not hit.
@@ -1452,7 +1791,7 @@ mod tests {
             ..Game::default()
         };
         g.drop(Item::Wood, Point(2.4, -0.3));
-        assert!(!g.can_place(MachineKind::Mill, Point(2., 0.)));
+        assert!(!g.can_place(Point(2., 0.)));
         assert!(!g.allows_belt(Point(2., 0.), [FEEDER, MACHINE]));
         assert!(g.allows_belt(Point(3., 0.), [FEEDER, MACHINE]));
     }
@@ -1461,10 +1800,10 @@ mod tests {
     fn the_whole_sprite_is_clickable() {
         let g = lumberjack(&[(0, 1)]);
         for aim in [Point(0., 2.45), Point(0.45, 0.5), Point(-0.45, 1.)] {
-            assert_eq!(g.source_at(aim), Some(0), "{aim:?}");
+            assert_eq!(g.target_at(aim), Some(Target::Source(0)), "{aim:?}");
         }
         for aim in [Point(0., 2.5), Point(0., 0.45), Point(0.55, 1.)] {
-            assert_eq!(g.source_at(aim), None, "{aim:?}");
+            assert_eq!(g.target_at(aim), None, "{aim:?}");
         }
     }
 
@@ -1473,13 +1812,13 @@ mod tests {
         let mut g = lumberjack(&[(0, 2), (0, 1)]);
         assert_eq!(fell(&mut g, Point(0., 2.)), [1]);
         // With the front tree gone, the one behind is exposed, but it is too far.
-        assert_eq!(g.source_at(Point(0., 2.)), None);
+        assert_eq!(g.target_at(Point(0., 2.)), None);
         g.player = Point(0., 1.);
-        assert_eq!(g.source_at(Point(0., 2.)), Some(0));
+        assert_eq!(g.target_at(Point(0., 2.)), Some(Target::Source(0)));
         // A front tree out of reach still hides the reachable one behind it.
         let g = lumberjack(&[(0, -1), (0, -2)]);
-        assert_eq!(g.source_at(Point(0., -0.8)), None);
-        assert_eq!(g.source_at(Point(0., 0.)), Some(0));
+        assert_eq!(g.target_at(Point(0., -0.8)), None);
+        assert_eq!(g.target_at(Point(0., 0.)), Some(Target::Source(0)));
     }
 
     #[test]
@@ -1525,6 +1864,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sword_swings_but_leaves_a_tree_alone() {
+        let mut g = lumberjack(&[(1, 0)]);
+        g.hotbar.add(Item::BronzeSword, 1);
+        g.hotbar.equip(1);
+        assert_eq!(g.target_at(Point(1., 0.)), None);
+        assert!(chop(&mut g, Point(1., 0.)).is_empty());
+        assert_eq!(g.events, [Event::Swung(Point(1., 0.))]);
+        assert_eq!((g.sources[0].cooldown, g.sources[0].hits), (0., 0));
+    }
+
+    #[test]
     fn e_leaves_trees_alone() {
         let mut g = lumberjack(&[(1, 0)]);
         for equipped in [true, false] {
@@ -1539,7 +1889,7 @@ mod tests {
 
     #[test]
     fn placed_machines_have_solid_footprints_and_reachable_interactions() {
-        let mut game = Game::new();
+        let mut game = kitted_game();
         assert!(game.factory.machines.is_empty());
         assert!(!game.place(MachineKind::Feeder, game.player));
         assert!(!game.place(MachineKind::Feeder, game.sources[0].at));
@@ -1559,26 +1909,6 @@ mod tests {
         game.player = Point(1., -1.);
         assert!(game.connect(route));
         assert!(!game.place(MachineKind::Mill, Point(1., 0.)));
-    }
-
-    #[test]
-    fn relocation_preserves_stock_and_finishes_active_work() {
-        let mut game = test_game();
-        game.factory.machines[0].stock.add(Item::Wood, 6);
-        assert!(game.connect(test_route()));
-        game.update(7., Point::default());
-        assert!(game.mill().working);
-        assert!(game.place(MachineKind::Mill, Point(4., 0.)));
-        assert!(game.factory.belts.is_empty());
-        assert_eq!(game.stored(), 4);
-        game.update(2., Point::default());
-        assert_eq!(game.mill().ready, 4);
-        // The second feeder is put down first. Without one left, the first one moves.
-        game.hotbar.slots[0].as_mut().unwrap().count = 1;
-        assert!(game.place(MachineKind::Feeder, Point(2., 0.)));
-        assert!(game.connect(Route(vec![Point(2., 0.), Point(3., 0.), Point(4., 0.)])));
-        game.update(10., Point::default());
-        assert_eq!(game.mill().ready, 12);
     }
 
     #[test]
@@ -1604,7 +1934,7 @@ mod tests {
         assert!(game.targets(MachineKind::Mill));
         game.interact();
         game.update(CYCLE * 3., Point::default());
-        assert_eq!(game.mill().ready, 0);
+        assert_eq!(game.mill().ready.count(Item::Planks), 0);
     }
 
     // A player at the origin with a tool in hand, beside one source.
@@ -1621,18 +1951,24 @@ mod tests {
         let at = Point(1., 0.);
         for kind in SourceKind::ALL {
             let spec = kind.spec();
-            for tool in Item::ALL.into_iter().filter(|&i| i != spec.tool) {
+            for tool in Item::ALL.into_iter().filter(|&i| Some(i) != spec.tool) {
                 let mut g = beside(kind, tool);
-                assert_eq!(g.source_at(at), None, "{kind:?} {tool:?}");
+                assert_eq!(g.target_at(at), None, "{kind:?} {tool:?}");
                 chop(&mut g, at);
                 assert_eq!(g.sources[0].hits, 0, "{kind:?} {tool:?}");
             }
-            let mut g = beside(kind, spec.tool);
-            for _ in 1..spec.hits {
+            let mut g = beside(kind, spec.tool.unwrap_or_default());
+            if spec.tool.is_some() {
+                for _ in 1..spec.hits {
+                    chop(&mut g, at);
+                    assert!(g.sources[0].stands() && g.drops.is_empty(), "{kind:?}");
+                }
                 chop(&mut g, at);
-                assert!(g.sources[0].stands() && g.drops.is_empty(), "{kind:?}");
+            } else {
+                assert!(g.harvest(at), "{kind:?}");
+                // The one wood that was held to swing at it.
+                g.hotbar = Hotbar::default();
             }
-            chop(&mut g, at);
             assert_eq!(g.sources[0].cooldown, spec.regrow, "{kind:?}");
             assert!(g.drops.iter().all(|loot| loot.at.tile() == at));
             assert!(g.is_sound());
@@ -1647,16 +1983,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_station_takes_nothing_and_no_belt_reaches_it() {
+        for kind in [MachineKind::Bench, MachineKind::Anvil] {
+            let mut g = Game::default();
+            assert!(g.set_up(MachineKind::Feeder, Point(-3., 0.)));
+            assert!(g.set_up(kind, Point(1., 0.)));
+            assert!(g.factory.partners(0).is_empty() && g.factory.partners(1).is_empty());
+            // A resource in the hand and more in the bar.
+            g.hotbar.add(Item::Wood, 8);
+            g.hotbar.add(Item::BronzeBar, 5);
+            g.events.clear();
+            for held in [Item::Wood, Item::BronzeBar] {
+                g.hold(held);
+                g.interact();
+            }
+            assert_eq!(g.hotbar.count(Item::Wood), 8);
+            assert_eq!(g.hotbar.count(Item::BronzeBar), 5);
+            assert!(g.events.iter().all(|e| *e != Event::Loaded(Point(1., 0.))));
+            let station = g.machine(kind);
+            assert!(station.stock.stacks().is_empty() && station.working.is_none());
+        }
+    }
+
     // A feeder with a belt to the mill, and above it another one with a belt to the furnace.
     fn two_belts() -> Game {
         let mut g = Game {
             player: Point(-1., 0.),
             ..Game::default()
         };
-        g.hotbar.add(Item::Feeder, 2);
         for (kind, y) in [(MachineKind::Mill, 0.), (MachineKind::Furnace, 3.)] {
-            assert!(g.place(MachineKind::Feeder, Point(0., y)));
-            assert!(g.place(kind, Point(3., y)));
+            assert!(g.set_up(MachineKind::Feeder, Point(0., y)));
+            assert!(g.set_up(kind, Point(3., y)));
             assert!(g.connect(straight(y)));
         }
         g.events.clear();
@@ -1690,7 +2048,10 @@ mod tests {
         assert_eq!(g.hotbar.count(Item::Stone), 3);
         run(&mut g, 20);
         assert_eq!(
-            (g.mill().ready, g.machine(MachineKind::Furnace).ready),
+            (
+                g.mill().ready.count(Item::Planks),
+                g.machine(MachineKind::Furnace).ready.count(Item::BronzeBar)
+            ),
             (6, 3)
         );
         assert!(g.drops.is_empty());
@@ -1715,7 +2076,7 @@ mod tests {
         }
         g.events.clear();
         run(&mut g, 20);
-        assert_eq!(g.mill().ready, 4);
+        assert_eq!(g.mill().ready.count(Item::Planks), 4);
         assert!(g.factory.belts[0].cargo.is_empty());
         let fallen: Vec<Item> = g.drops.iter().map(|d| d.item).collect();
         assert_eq!(fallen, [Item::Stone, Item::Stone, Item::Mushroom]);
@@ -1748,20 +2109,207 @@ mod tests {
     }
 
     #[test]
-    fn machines_are_put_down_until_none_is_left_and_then_the_closest_moves() {
-        let feeder = MachineKind::Feeder;
+    fn placing_takes_the_machine_from_the_bar_and_fails_without_one() {
         let mut g = Game::default();
+        assert!(!g.place(MachineKind::Feeder, Point(0., 1.)));
         g.hotbar.add(Item::Feeder, 2);
-        for (left, at) in [(2, Point(0., 1.)), (1, Point(6., 1.))] {
-            assert_eq!((g.unplaced(feeder), g.moved_by(feeder, at)), (left, None));
-            assert!(g.place(feeder, at));
+        assert!(g.place(MachineKind::Feeder, Point(0., 1.)));
+        // No room, so it stays in the bar.
+        assert!(!g.place(MachineKind::Feeder, Point(1., 1.)));
+        assert_eq!(g.hotbar.count(Item::Feeder), 1);
+        assert!(g.place(MachineKind::Feeder, Point(6., 1.)));
+        assert_eq!(g.hotbar.count(Item::Feeder), 0);
+        assert!(!g.place(MachineKind::Feeder, Point(3., 1.)));
+        assert_eq!(g.factory.machines.len(), 2);
+    }
+
+    // A machine at the origin, and a player below it with the pickaxe in hand.
+    fn wrecker(kind: MachineKind) -> Game {
+        let mut g = Game {
+            player: Point(0., -1.),
+            ..Game::default()
+        };
+        assert!(g.set_up(kind, Point::default()));
+        g.hotbar.add(Item::Pickaxe, 1);
+        g.equip(0);
+        g.events.clear();
+        g
+    }
+
+    // Swings at the origin this many times.
+    fn knock(g: &mut Game, times: u32) {
+        for _ in 0..times {
+            g.swing_at(Point::default());
+            g.update(SWING, Point::default());
         }
-        assert_eq!(g.unplaced(feeder), 0);
-        // One tile aside, where only the one that moves is in the way.
-        assert!(g.place(feeder, Point(5., 1.)));
-        assert!(g.place(feeder, Point(1., 1.)));
-        let spots: Vec<Point> = g.factory.machines.iter().map(|m| m.at).collect();
-        assert_eq!(spots, [Point(1., 1.), Point(5., 1.)]);
+    }
+
+    fn lying(g: &Game) -> Vec<(Item, u32)> {
+        g.drops.iter().map(|l| (l.item, l.count)).collect()
+    }
+
+    #[test]
+    fn the_last_hit_takes_a_machine_back_to_be_placed_again() {
+        use Event::*;
+        let mut g = wrecker(MachineKind::Mill);
+        let at = Point::default();
+        knock(&mut g, MACHINE_HITS - 1);
+        assert_eq!(g.factory.machines[0].hits, MACHINE_HITS - 1);
+        assert_eq!(g.events, [Swung(at), Knocked(at), Swung(at), Knocked(at)]);
+        assert!(g.is_sound());
+        g.events.clear();
+        knock(&mut g, 1);
+        assert_eq!(g.events, [Swung(at), Knocked(at), Dismantled(at)]);
+        assert!(g.factory.machines.is_empty());
+        assert_eq!(lying(&g), [(Item::Mill, 1)]);
+        assert!(g.is_sound());
+        rest(&mut g, 2.);
+        assert_eq!(g.hotbar.count(Item::Mill), 1);
+        assert!(g.place(MachineKind::Mill, Point(3., 0.)));
+        assert_eq!(g.hotbar.count(Item::Mill), 0);
+        let mill = g.mill();
+        assert_eq!((mill.id, mill.hits), (1, 0));
+    }
+
+    #[test]
+    fn bare_hands_take_back_only_what_they_can_make() {
+        for kind in MachineKind::ALL {
+            let mut g = wrecker(kind);
+            g.hotbar.unequip();
+            knock(&mut g, MACHINE_HITS);
+            let back = kind == MachineKind::Bench;
+            assert_eq!(g.factory.machines.is_empty(), back, "{kind:?}");
+            assert_eq!(g.events.is_empty(), !back, "{kind:?}");
+        }
+        // Not with something else in the hand, nor at the air.
+        let mut g = wrecker(MachineKind::Bench);
+        g.hotbar.add(Item::Wood, 1);
+        g.hold(Item::Wood);
+        knock(&mut g, MACHINE_HITS);
+        g.hotbar.unequip();
+        g.swing_at(Point(1., -1.));
+        assert!(g.swing.is_none());
+        assert_eq!(g.factory.machines[0].hits, 0);
+    }
+
+    #[test]
+    fn stray_hits_on_a_machine_do_not_add_up() {
+        let mut g = wrecker(MachineKind::Bench);
+        for _ in 0..MACHINE_HITS {
+            knock(&mut g, 1);
+            assert_eq!(g.factory.machines[0].hits, 1);
+            assert!(g.is_sound());
+            rest(&mut g, MACHINE_SETTLES);
+            assert_eq!(g.factory.machines[0].hits, 0);
+        }
+    }
+
+    #[test]
+    fn every_kind_of_machine_can_be_taken_back() {
+        for kind in MachineKind::ALL {
+            let mut g = wrecker(kind);
+            knock(&mut g, MACHINE_HITS);
+            assert_eq!(lying(&g), [(kind.spec().item, 1)]);
+        }
+    }
+
+    #[test]
+    fn a_busy_furnace_gives_back_all_that_it_held() {
+        let mut g = wrecker(MachineKind::Furnace);
+        let furnace = &mut g.factory.machines[0];
+        furnace.stock.add(Item::BronzeOre, 2);
+        furnace.ready.add(Item::BronzeBar, 3);
+        furnace.start();
+        knock(&mut g, MACHINE_HITS);
+        // One ore was in the fire.
+        let held = [
+            (Item::Furnace, 1),
+            (Item::BronzeOre, 2),
+            (Item::BronzeBar, 3),
+        ];
+        assert_eq!(lying(&g), held);
+        for (i, loot) in g.drops.iter().enumerate() {
+            assert_eq!(loot.at.tile(), Point::default());
+            assert!(g.drops[..i].iter().all(|o| o.at.distance(loot.at) > 0.3));
+        }
+        // All of it comes without a step.
+        rest(&mut g, 2.);
+        for (item, count) in held {
+            assert_eq!(g.hotbar.count(item), count, "{item:?}");
+        }
+        assert!(g.drops.is_empty() && g.is_sound());
+    }
+
+    #[test]
+    fn loot_of_a_machine_stays_in_its_tile_whatever_it_held_and_wherever_the_player_is() {
+        for player in [(1.4, 0.), (-1., -1.), (0., 1.5), (-1.6, 0.3)] {
+            let mut g = wrecker(MachineKind::Feeder);
+            g.player = Point(player.0, player.1);
+            for item in Item::ALL.into_iter().filter(|i| i.is_resource()) {
+                g.factory.machines[0].stock.add(item, 2);
+            }
+            knock(&mut g, MACHINE_HITS);
+            let resources = Item::ALL.into_iter().filter(|i| i.is_resource());
+            assert_eq!(g.drops.len(), 1 + resources.count(), "{player:?}");
+            let tile = |l: &Loot| l.at.tile() == Point::default();
+            assert!(g.drops.iter().all(tile), "{player:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_pickaxe_in_reach_of_what_is_in_front_hits_a_machine() {
+        let mut g = wrecker(MachineKind::Mill);
+        let aim = Point::default();
+        assert_eq!(g.target_at(aim), Some(Target::Machine(0)));
+        g.hotbar.add(Item::Axe, 1);
+        g.equip(1);
+        assert_eq!(g.target_at(aim), None);
+        knock(&mut g, MACHINE_HITS);
+        assert_eq!(g.factory.machines[0].hits, 0);
+        g.equip(0);
+        g.player = Point(0., -2.);
+        assert_eq!(g.target_at(aim), None);
+        // A tree in front takes the aim, and the pickaxe does not fit it.
+        g.player = Point(1., -1.);
+        g.put(SourceKind::Tree, 0, -1);
+        assert_eq!(g.target_at(aim), None);
+        g.sources[0].cooldown = 1.;
+        assert_eq!(g.target_at(aim), Some(Target::Machine(0)));
+    }
+
+    #[test]
+    fn a_full_bar_leaves_a_machine_on_the_ground() {
+        let mut g = wrecker(MachineKind::Mill);
+        let axe = Stack {
+            item: Item::Axe,
+            count: 1,
+        };
+        g.hotbar.slots[1..].fill(Some(axe));
+        knock(&mut g, MACHINE_HITS);
+        rest(&mut g, 2.);
+        assert_eq!(lying(&g), [(Item::Mill, 1)]);
+        g.hotbar.slots[1] = None;
+        rest(&mut g, 2.);
+        assert_eq!(g.hotbar.count(Item::Mill), 1);
+    }
+
+    #[test]
+    fn a_feeder_goes_with_its_belt_and_the_other_line_stays() {
+        let mut g = two_belts();
+        g.player = Point(-1., 0.);
+        // The mill is busy, so no log goes in while the feeder is being hit.
+        g.factory.machines[1].working = Some(Item::Planks);
+        g.factory.machines[0].stock.add(Item::Wood, 5);
+        g.factory.feed();
+        g.update(0.1, Point::default());
+        assert!(!g.factory.belts[0].cargo.is_empty());
+        g.hotbar.add(Item::Pickaxe, 1);
+        g.equip(0);
+        knock(&mut g, MACHINE_HITS);
+        assert_eq!((g.factory.machines.len(), g.factory.belts.len()), (3, 1));
+        assert_eq!(g.belt().from, 2);
+        assert_eq!(lying(&g), [(Item::Feeder, 1), (Item::Wood, 5)]);
+        assert!(g.is_sound());
     }
 
     #[test]
@@ -1786,14 +2334,20 @@ mod tests {
     }
 
     #[test]
-    fn moving_a_machine_returns_its_cargo_and_leaves_the_other_line_alone() {
+    fn taking_a_machine_returns_its_cargo_and_leaves_the_other_line_alone() {
         let mut g = two_belts();
         g.player = Point(-1., 3.);
         g.hotbar.add(Item::BronzeOre, 2);
         g.interact();
-        run(&mut g, 1);
+        g.update(0.1, Point::default());
         assert!(!g.factory.belts[1].cargo.is_empty());
-        assert!(g.place(MachineKind::Furnace, Point(3., 6.)));
+        g.player = Point(3., 2.);
+        g.hotbar.add(Item::Pickaxe, 1);
+        g.hold(Item::Pickaxe);
+        for _ in 0..MACHINE_HITS {
+            g.swing_at(Point(3., 3.));
+            g.update(SWING, Point::default());
+        }
         assert_eq!(g.factory.belts.len(), 1);
         assert_eq!(g.belt().route, straight(0.));
         assert_eq!(g.factory.machines[2].stock.count(Item::BronzeOre), 2);
@@ -1811,19 +2365,138 @@ mod tests {
         }));
         let at = Point(-1., -0.5);
         g.drop(Item::Stone, at);
-        g.patches.push(Patch {
-            at: g.player,
-            cooldown: 0.,
-        });
-        g.factory.machines[1].ready = 4;
+        g.factory.machines[1].ready.add(Item::Planks, 4);
         rest(&mut g, 1.);
         g.player = Point(3., -1.);
         g.interact();
-        assert_eq!((g.drops[0].at, g.patches[0].cooldown), (at, 0.));
-        assert_eq!((g.mill().ready, g.events.len()), (4, 0));
+        assert_eq!(g.drops[0].at, at);
+        assert_eq!((g.mill().ready.count(Item::Planks), g.events.len()), (4, 0));
         g.hotbar.slots[17] = None;
         g.interact();
-        assert_eq!((g.mill().ready, g.hotbar.count(Item::Planks)), (0, 4));
+        assert_eq!(
+            (
+                g.mill().ready.count(Item::Planks),
+                g.hotbar.count(Item::Planks)
+            ),
+            (0, 4)
+        );
+    }
+
+    #[test]
+    fn collecting_takes_each_kind_that_fits_and_leaves_the_rest() {
+        let mut g = test_game();
+        g.hotbar.slots.fill(Some(Stack {
+            item: Item::Axe,
+            count: 1,
+        }));
+        g.hotbar.slots[0] = Some(Stack {
+            item: Item::Planks,
+            count: 1,
+        });
+        // No machine makes two kinds yet.
+        g.factory.machines[1].ready.add(Item::BronzeBar, 2);
+        g.factory.machines[1].ready.add(Item::Planks, 3);
+        g.player = Point(MACHINE.0, MACHINE.1 - 1.);
+        g.interact();
+        let ready = &g.mill().ready;
+        let left = [Item::BronzeBar, Item::Planks].map(|item| ready.count(item));
+        assert_eq!(left, [2, 0]);
+        assert_eq!(g.hotbar.count(Item::Planks), 4);
+        assert_eq!(g.events, [Event::Collected(MACHINE)]);
+    }
+
+    fn with(items: &[(Item, u32)]) -> Game {
+        let mut g = Game {
+            player: Point(0., 0.),
+            ..Game::default()
+        };
+        for &(item, count) in items {
+            g.hotbar.add(item, count);
+        }
+        g
+    }
+
+    #[test]
+    fn crafting_spends_the_exact_cost_and_the_product_is_picked_up() {
+        let mut g = with(&[(Item::Wood, 3), (Item::Stone, 2)]);
+        assert!(g.can_craft(Workplace::Hands, Item::Axe));
+        assert!(g.craft(Workplace::Hands, Item::Axe));
+        assert_eq!(g.hotbar.count(Item::Wood), 1);
+        assert_eq!(g.hotbar.count(Item::Stone), 0);
+        assert_eq!(g.events, [Event::Crafted(g.player)]);
+        // It pops out first, and is not in the bar before it lands.
+        assert_eq!((g.drops.len(), g.hotbar.count(Item::Axe)), (1, 0));
+        g.update(TOSS, Point::default());
+        g.update(0.1, Point::default());
+        assert_eq!((g.drops.len(), g.hotbar.count(Item::Axe)), (0, 1));
+    }
+
+    #[test]
+    fn a_product_follows_a_player_who_walks_on() {
+        let mut g = with(&[(Item::Wood, 8)]);
+        assert!(g.craft(Workplace::Hands, Item::Bench));
+        for _ in 0..90 {
+            g.update(1. / 30., Point(1., 0.));
+        }
+        assert_eq!(g.hotbar.count(Item::Bench), 1);
+    }
+
+    #[test]
+    fn a_missing_ingredient_or_an_unknown_product_changes_nothing() {
+        let mut g = with(&[(Item::Wood, 2), (Item::Stone, 1)]);
+        for output in [Item::Axe, Item::Furnace, Item::Wood] {
+            assert!(!g.can_craft(Workplace::Hands, output));
+            assert!(!g.craft(Workplace::Hands, output));
+        }
+        assert_eq!(g.hotbar.count(Item::Wood), 2);
+        assert_eq!(g.hotbar.count(Item::Stone), 1);
+        assert!(g.drops.is_empty() && g.events.is_empty());
+    }
+
+    #[test]
+    fn a_station_works_only_in_reach_and_only_from_its_own_list() {
+        let mut g = with(&[(Item::Wood, 20), (Item::Stone, 20), (Item::BronzeBar, 5)]);
+        assert!(g.set_up(MachineKind::Bench, Point(2., 0.)));
+        assert!(g.set_up(MachineKind::Furnace, Point(0., 1.)));
+        let (bench, furnace) = (g.factory.machines[0].id, g.factory.machines[1].id);
+        let at_bench = Workplace::Machine(bench);
+        g.events.clear();
+        // A furnace has recipes, but nobody crafts them.
+        assert!(g.recipes_at(Workplace::Machine(furnace)).is_empty());
+        assert!(!g.craft(Workplace::Machine(furnace), Item::BronzeBar));
+        assert!(!g.craft(at_bench, Item::Axe));
+        assert!(!g.craft(Workplace::Hands, Item::Furnace));
+        g.player = Point(2. - REACH - 0.01, 0.);
+        assert!(!g.in_reach(at_bench) && !g.craft(at_bench, Item::Furnace));
+        assert!(g.events.is_empty() && g.hotbar.count(Item::Wood) == 20);
+        g.player = Point(2. - REACH, 0.);
+        assert!(g.craft(at_bench, Item::Furnace));
+        // It comes out of the station and lands where the player stands.
+        let loot = g.drops[0];
+        assert_eq!((loot.from, loot.at), (Point(2., 0.), g.player));
+        assert_eq!(g.events, [Event::Crafted(Point(2., 0.))]);
+        g.factory.remove(bench);
+        assert!(g.recipes_at(at_bench).is_empty() && !g.in_reach(at_bench));
+    }
+
+    #[test]
+    fn a_product_without_room_in_the_bar_waits_on_the_ground() {
+        let mut g = with(&[(Item::Wood, 9), (Item::Stone, 9)]);
+        let tool = Stack {
+            item: Item::Pickaxe,
+            count: 1,
+        };
+        for slot in g.hotbar.slots.iter_mut().filter(|s| s.is_none()) {
+            *slot = Some(tool);
+        }
+        assert!(g.craft(Workplace::Hands, Item::Axe));
+        for _ in 0..60 {
+            g.update(1. / 30., Point::default());
+        }
+        assert_eq!(g.drops.len(), 1);
+        g.hotbar.slots[17] = None;
+        g.update(1. / 30., Point::default());
+        assert_eq!((g.drops.len(), g.hotbar.count(Item::Axe)), (0, 1));
     }
 
     #[test]

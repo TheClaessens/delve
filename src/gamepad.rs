@@ -3,7 +3,8 @@
 // has a resource of its own, because keys cannot walk slowly.
 //
 // Left stick or d-pad walks, the right stick moves the cursor, South or the right trigger is the
-// left mouse button, East and Start are Escape, West is E and the shoulder buttons step through the hotbar.
+// left mouse button, East and Start are Escape, West is E, North is C and the shoulder buttons step
+// through the hotbar.
 use super::*;
 use bevy::camera::RenderTarget;
 use bevy::input::{
@@ -31,6 +32,7 @@ pub struct Pad {
     click: Hold,
     cancel: Hold,
     operate: Hold,
+    craft: Hold,
     shoulders: [bool; 2],
     // The last walk written, so that a replayed one is left alone.
     walk: Vec2,
@@ -121,13 +123,14 @@ pub fn translate(
         match event.key_code {
             KeyCode::Escape => pad.cancel.device = down,
             KeyCode::KeyE => pad.operate.device = down,
+            KeyCode::KeyC => pad.craft.device = down,
             _ => {}
         }
     }
     let focused = window.focused;
     if !focused {
         // Their releases may go to another window.
-        (pad.cancel.device, pad.operate.device) = (false, false);
+        (pad.cancel.device, pad.operate.device, pad.craft.device) = (false, false, false);
     }
     // A quick tap goes down and up within a frame, and still counts.
     let down = |button| {
@@ -154,6 +157,7 @@ pub fn translate(
     pad.cancel
         .update(&mut keys, KeyCode::Escape, down(East) || down(Start));
     pad.operate.update(&mut keys, KeyCode::KeyE, down(West));
+    pad.craft.update(&mut keys, KeyCode::KeyC, down(North));
     // One notch of the wheel, backward on the left and forward on the right.
     for (side, (button, notch)) in [(LeftTrigger, 1.), (RightTrigger, -1.)]
         .into_iter()
@@ -278,6 +282,59 @@ mod tests {
         }
         assert!(stage.world().resource::<sound::Volume>().muted);
         assert!(!paused(&stage));
+    }
+
+    // Steers the cursor with the right stick until it is there.
+    fn steer(stage: &mut Stage, pad: Entity, to: Vec2) {
+        for _ in 0..600 {
+            let from = stage.cursor().unwrap_or(Vec2::new(576., 360.));
+            let way = (to - from) * Vec2::new(1., -1.);
+            if way.length() < 8. {
+                tilt(stage, pad, AIM, Vec2::ZERO);
+                return run(stage, 2);
+            }
+            let tilted = DEAD + (FULL - DEAD) * (way.length() / 100.).clamp(0.1, 1.);
+            tilt(stage, pad, AIM, way.normalize() * tilted);
+            run(stage, 1);
+        }
+        panic!("the cursor did not arrive");
+    }
+
+    #[test]
+    fn the_pad_opens_the_recipes_crafts_and_closes_them() {
+        use simulation::Workplace;
+        let (mut stage, pad) = stage();
+        let game = &mut stage.app().world_mut().resource_mut::<Session>().0;
+        game.player = Point(0., -6.);
+        assert!(game.set_up(catalog::MachineKind::Bench, Point(1., -6.)));
+        for (item, count) in [(Item::Wood, 10), (Item::Stone, 16)] {
+            game.hotbar.add(item, count);
+        }
+        let bench = game.factory.machines.last().unwrap().id;
+        let open = |stage: &Stage| stage.world().resource::<crafting::Crafting>().open;
+        let tap = |stage: &mut Stage, button| {
+            tap(stage, pad, button);
+            run(stage, 1);
+        };
+        run(&mut stage, 2);
+
+        tap(&mut stage, GamepadButton::West);
+        assert_eq!(open(&stage), Some(Workplace::Machine(bench)));
+        tap(&mut stage, GamepadButton::North);
+        assert_eq!(open(&stage), Some(Workplace::Hands));
+        tap(&mut stage, GamepadButton::West);
+        assert_eq!(open(&stage), Some(Workplace::Machine(bench)));
+        let furnace = stage.recipe(Item::Furnace).unwrap();
+        steer(&mut stage, pad, furnace);
+        tap(&mut stage, GamepadButton::South);
+        run(&mut stage, 60);
+        assert_eq!(stage.game().hotbar.count(Item::Furnace), 1);
+        assert_eq!(stage.game().hotbar.count(Item::Wood), 6);
+        tap(&mut stage, GamepadButton::West);
+        assert_eq!(open(&stage), None);
+        tap(&mut stage, GamepadButton::North);
+        tap(&mut stage, GamepadButton::East);
+        assert_eq!(open(&stage), None);
     }
 
     fn tilt(stage: &mut Stage, pad: Entity, [x, y]: [GamepadAxis; 2], to: Vec2) {
@@ -445,6 +502,26 @@ mod tests {
         game.player = Point(FEEDER.0, FEEDER.1 - 1.);
         tap(&mut stage, pad, West);
         assert_eq!(stage.game().hotbar.count(Item::Wood), 0);
+    }
+
+    #[test]
+    fn the_pad_harvests_what_the_right_stick_points_at() {
+        use crate::catalog::SourceKind;
+        let mut game = simulation::test_game();
+        game.put(SourceKind::Mushroom, -1, -2);
+        game.hotbar.add(Item::Axe, 1);
+        let mut stage = Stage::new(game, false).unwrap();
+        let pad = stage.app().world_mut().spawn(Gamepad::default()).id();
+        stage.frame(FRAME, vec![]);
+        let stands = |stage: &Stage| stage.game().sources.last().unwrap().stands();
+        // Without a cursor there is nothing under it.
+        tap(&mut stage, pad, GamepadButton::West);
+        assert!(stands(&stage));
+        point(&mut stage, pad, Point(-1., -2.));
+        tap(&mut stage, pad, GamepadButton::West);
+        assert!(!stands(&stage));
+        run(&mut stage, 120);
+        assert_eq!(stage.game().hotbar.count(Item::Mushroom), 1);
     }
 
     #[test]

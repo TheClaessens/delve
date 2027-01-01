@@ -3,12 +3,14 @@
 `src/catalog.rs` has one table each for items, sources and machines. Rules, drawing, scenarios and remote inspection follow from them.
 
 - **Resource or product:** a variant of `Item`, its entry in `ALL`, its row, and its picture in `hud::tile_of`.
-- **Something to harvest:** a variant of `SourceKind` with its tool, hits, loot and size, its look in `sources::look`, its animations and its sound. `Game::new` decides where it stands.
-- **Machine:** a variant of `MachineKind` with its recipe, an `Item` to carry it, and what sits on its body in `machines::front`. With `Supply::Belt` belts connect to it, without further code. How many the player has follows from the count in the hotbar.
-- **Tool:** an `Item` with `Role::Tool`. Anything that names it as its tool can be hit with it. `swing.rs` poses every tool as if it had the shape of the axe.
+- **Something to harvest:** a variant of `SourceKind` with its tool, or none to harvest it with E in one go, its hits, loot and size, its look in `sources::look`, its animations and its sound. `Game::new` decides where it stands: scattered by `noise`, and for what the first tools need also at the fixed `FIRST_FINDS`. A source without a tool is where every chain starts.
+- **Machine:** a variant of `MachineKind` with its work and recipes, an `Item` to carry it, and what sits on its body in `machines::front`. With `Work::Processes { belt: true }` belts connect to it, without further code. A station with `Work::Crafts` only holds recipes for the player to craft: nothing goes into it. The hotbar counts only the machines that are carried: placing spends one, and the pickaxe gives it back with all that it held, which `Machine::contents` lists.
+- **Recipe:** one row in the list of its machine, or in `HAND_RECIPES`. Crafted recipes take no time.
+- **Within reach:** a test in `catalog.rs` starts with what sources without a tool drop and follows the tools, recipes and stations from there. A new item has to come out of that walk, or be listed in the test as out of reach on purpose.
+- **Tool or weapon:** an `Item` with `Role::Tool` or `Role::Weapon`, and its blade point in `swing::blade_point`. Anything that names a tool as its tool can be hit with it, and a weapon hits nothing. `swing.rs` gives all of them the same motion, and draws them upright with the grip at the bottom centre of their tile.
 
 The matches have no catch-all arm, so the compiler lists what a new variant still needs. Keep it that way. A test compares the `ALL` lists with the enums.
 
-Scenarios know every kind by its name at once. `playtests/first-bar.txt` shows a whole chain from rock to bar.
+Scenarios know every kind by its name at once. `playtests/first-loop.txt` plays the whole chain from empty hands to the sword.
 
-Own art is in `assets/delve.png`, in the palette of the Kenney sheets.
+Own art is in `assets/delve.png`, in the palette of the Kenney sheets. Its tiles are in one row: widen it to add one, and the others keep their places. Look at new art enlarged on grass and on the dark bar, next to existing tiles, before using it.

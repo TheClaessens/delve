@@ -6,6 +6,8 @@ player -3,-1
 feeder -3,0
 mill 3,2
 tree -4,-2 5,3 -6,3
+give feeder 2
+give mill
 give axe
 give wood 20
 hold axe

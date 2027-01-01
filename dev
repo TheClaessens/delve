@@ -3,21 +3,34 @@
 set -eu
 cd "${0:A:h}"
 if [[ ${1-} == check ]]; then
+    # Prints only what failed and the result, so that nobody needs to filter it: after a pipe the
+    # exit status is that of the filter, and a failed check can look like a passed one.
+    out=$(mktemp -d)
+    trap 'rm -rf $out' EXIT
+    parts=(format release playtests tests clippy plain)
+    part() { { "${@:2}" >$out/$1 2>&1 && touch $out/$1.ok } & }
+    scripts=every_scripted_playtest_passes
+    part format ./run.command fmt --check
     # Debug and release builds use separate folders, so they can run side by side.
-    log=$(mktemp)
-    trap 'rm -f $log $log.plain' EXIT
-    ./run.command clippy --release --locked -- -D warnings >$log 2>&1 &
-    release=$!
+    part release ./run.command clippy --release --locked -- -D warnings
+    # Built once, before the parts that share this build.
+    if ! ./run.command test --no-run --locked --features dev >$out/build 2>&1; then
+        wait
+        cat $out/build
+        print -u2 "Failed: build"
+        exit 1
+    fi
+    part playtests ./run.command test --locked --features dev $scripts
+    part tests ./run.command test --locked --features dev -- --skip $scripts
+    part clippy ./run.command clippy --all-targets --locked --features dev -- -D warnings
+    # ./run.command builds without the development features, so that build is checked too.
+    part plain ./run.command clippy --all-targets --locked -- -D warnings
+    wait
     failed=()
-    ./run.command fmt --check || failed+=format
-    ./run.command clippy --all-targets --locked --features dev -- -D warnings || failed+=clippy
-    # The tests take longest, so the last check runs next to them. ./run.command builds without
-    # the development features, so that build is checked too.
-    ./run.command clippy --all-targets --locked -- -D warnings >$log.plain 2>&1 &
-    plain=$!
-    ./run.command test --locked --features dev || failed+=tests
-    wait $plain || { cat $log.plain; failed+=plain; }
-    wait $release || { cat $log; failed+=release; }
+    for name in $parts; do
+        [[ -e $out/$name.ok ]] || { failed+=$name; cat $out/$name; }
+    done
+    grep -h '^test result' $out/tests $out/playtests || true
     (( $#failed )) && { print -u2 "Failed: $failed"; exit 1; }
     print "All checks passed."
     exit

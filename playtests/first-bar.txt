@@ -8,6 +8,8 @@ bronze-rock 1,-2
 rock -1,-4 3,-4 -7,2
 bronze-rock 5,-4 -7,-3
 tree 7,-2 -5,-4
+give feeder 2
+give mill
 give axe
 give pickaxe
 give furnace
@@ -99,13 +101,27 @@ expect furnace ready 0
 walk 4,-2
 wait 1
 expect stone 1
-# Moving the furnace cuts only its own belt.
-press 5
+# The pickaxe takes the furnace back, and only its own belt goes with it.
+press 4
+expect holding pickaxe
+point 3,-1
+click
+wait 0.5
+click
+wait 0.5
+click
+wait 1
+expect furnace at nowhere
+expect mill belt 5
+expect furnace 1
+press 7
+expect holding furnace
 point 5,0
 wait 0.1
 snap moving
 click
 expect furnace at 5,0
 expect furnace belt 0
+expect furnace 0
 expect mill belt 5
 snap end

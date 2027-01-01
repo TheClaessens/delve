@@ -4,21 +4,20 @@ Each `.txt` file here describes a situation to start from. `./dev` lists them an
 
 The comment at the top of a file appears in the terminal when the scenario starts. Say there what the player should try and what should happen.
 
-A scenario begins as a normal new game, and its lines run from top to bottom. Positions are tiles, written `x,y` without a space. `0,0` is the center of the map, `x` grows to the right and `y` grows upward. The map ends at 26 tiles from the center. Text after `#` is a comment.
+A scenario begins as a normal new game, with empty hands, and its lines run from top to bottom. Positions are tiles, written `x,y` without a space. `0,0` is the center of the map, `x` grows to the right and `y` grows upward. The map ends at 26 tiles from the center. Text after `#` is a comment.
 
 | Line | Effect |
 | --- | --- |
 | `empty` | Removes everything that stands or lies on the map, and the hotbar contents |
-| `clear -4,-1 4,3` | Removes trees, rocks and items on the ground between two corners |
+| `clear -4,-1 4,3` | Removes trees, rocks, mushrooms, branches, pebbles and items on the ground between two corners |
 | `player -3,-1` | Moves the player. Fractions are allowed |
-| `feeder -3,0`, `mill 3,2`, `stove 0,3`, `furnace 3,-1` | Places a machine. Once all of a kind are on the map, the closest one moves here. A new game has two feeders |
+| `feeder -3,0`, `mill 3,2`, `stove 0,3`, `furnace 3,-1`, `bench 1,0`, `anvil 2,0` | Puts a machine on the map, whether or not the hotbar holds one, and leaves the hotbar as it is |
 | `belt mill 0,0 0,2` | Lays a belt from the feeder to this machine through these corners. Of several feeders or machines of a kind, it takes the one placed last. Without corners the belt is straight |
 | `give wood 20`, `give axe` | Adds items to the hotbar. The names are in `Item` in `src/catalog.rs`, such as `pickaxe`, `bronze-ore` and `bronze-bar` |
 | `hold axe` | Equips an item from the hotbar |
 | `drop axe 2,-2` | Puts an item on the ground |
-| `tree 1,-2 1,-3`, `rock 2,0`, `bronze-rock 3,0` | Puts trees or rocks here |
-| `fell 5,2` | Fells trees and breaks rocks, which come back as usual |
-| `mushrooms 1,-2 1,-3` | Makes mushrooms grow |
+| `tree 1,-2 1,-3`, `rock 2,0`, `bronze-rock 3,0`, `mushroom 1,-4`, `branch 2,-4`, `pebble 3,-4` | Puts trees, rocks, mushrooms, branches or pebbles here |
+| `fell 5,2` | Fells trees, breaks rocks and gathers what lies around, which all comes back as usual |
 | `hunger 60` | Sets the hunger, from 0 for well fed to 100 for starving |
 | `load wood 12` | Puts a resource in the feeder that was placed last |
 | `run 7.5` | Lets the factory run for some seconds before play starts |
@@ -27,9 +26,13 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 
 `M` mutes and unmutes the game, also without `./dev`. Runs without a window are silent and open no audio device.
 
+## Crafting
+
+`C`, or the button above the left end of the bar, opens and closes the recipes of your hands, also without `./dev`. `E` at a crafting bench or an anvil does the same for the recipes of that station, and walking out of reach closes them. A click on a product crafts it. `Escape` and a right click close the panel before they do anything else. On a gamepad the north button is `C` and the west button is `E`.
+
 ## Pause menu
 
-`Escape` pauses when it has no drag or held machine to cancel, also without `./dev`. The panel continues the game, sets the volume and toggles fullscreen, and `F11` does that too. A windowed game keeps these three settings between runs. Runs without a window always start with the defaults.
+`Escape` pauses when it has no drag, held machine or crafting panel to cancel, also without `./dev`. The panel continues the game, sets the volume and toggles fullscreen, and `F11` does that too. A windowed game keeps these three settings between runs. Runs without a window always start with the defaults.
 
 ## Live controls
 
@@ -75,8 +78,9 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | Step | Effect |
 | --- | --- |
 | `walk 3,-1 3,1` | Holds the movement keys until the player arrives at each stop. It does not walk around obstacles |
-| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `9`, `Up Down Left Right`, `Escape`, `F11`, and the zoom keys `-`, `=` and `+`, which type that character |
+| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E C`, `1` to `9`, `Up Down Left Right`, `Escape`, `F11`, and the zoom keys `-`, `=` and `+`, which type that character |
 | `point 5,-2`, `point slot:3` | Moves the cursor to a tile or a hotbar slot |
+| `click recipe:axe`, `click craft` | Works the crafting panel: the product of a recipe, and the button beside the bar |
 | `click play`, `drag volume:1 volume:0.3` | Works the pause menu: `play`, `mute`, `fullscreen` and a volume from 0 to 1 |
 | `click`, `click 5,-2` | Clicks where the cursor is, or points first. `right-click` works only where the cursor is |
 | `drag -3,0 0,0 0,2 3,2` | Presses at the first spot and releases at the last |
@@ -103,6 +107,6 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 - `loot 3`: the number of pieces on the ground
 - `player 3,-1`
 - `zoom 3`: the screen pixels for each pixel of the art. Scripts have no Retina screen, so the levels are 1 to 5, and a game starts at 3
-- `tree 5,2 standing`, `rock 2,0 felled`
-- `mushrooms 1,-2 grown`, `mushrooms 1,-2 picked`
+- `tree 5,2 standing`, `rock 2,0 felled`, `mushroom 1,-2 felled`
+- `crafting open`, `crafting closed`
 - `paused`, `running`, `volume 0.3`, `muted`, `unmuted`, `fullscreen`, `windowed`

@@ -205,7 +205,7 @@ mod tests {
     fn the_camera_stops_at_the_map_and_never_hides_the_player_behind_the_bar() {
         let edge = (EDGE as f32 + 0.5) * TILE;
         let mut app = App::new();
-        app.insert_resource(Session(Game::new(), None))
+        app.insert_resource(Session(simulation::kitted_game(), None))
             .init_resource::<Zoom>()
             .add_systems(Update, follow);
         let window = app.world_mut().spawn(Window::default()).id();

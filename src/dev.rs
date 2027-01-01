@@ -7,8 +7,8 @@ mod performance;
 mod recording;
 #[cfg(feature = "dev")]
 mod remote;
-mod scenario;
-mod script;
+pub mod scenario;
+pub mod script;
 pub mod stage;
 
 use super::*;

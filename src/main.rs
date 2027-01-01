@@ -1,4 +1,5 @@
 mod catalog;
+mod crafting;
 mod cursor;
 #[cfg(debug_assertions)]
 mod dev;
@@ -25,9 +26,9 @@ use bevy::input_focus::pointer_focus::PointerFocusPlugin;
 use bevy::settings::SettingsPlugin;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
-use catalog::Item;
+use catalog::{Item, Work};
 use factory::{Belt, Route};
-use simulation::{EDGE, Event, Game, IMPACT, Point, SWING};
+use simulation::{EDGE, Event, Game, IMPACT, Point, SWING, Target, Workplace};
 
 const TILE: f32 = 48.;
 // The lower rail shifts the horizontal tread two source pixels above center.
@@ -35,7 +36,9 @@ const TREAD_RISE: f32 = 2. * TILE / 16.;
 // What is on a belt is up to 12 pixels high and the tread is 8 pixels high.
 const CARGO_SIZE: f32 = TILE * 8. / 12.;
 // Leave room for centered cargo on the tile adjacent to either machine.
-const MACHINE_SIZE: f32 = 2. * TILE - CARGO_SIZE;
+const MACHINE_SIZE: f32 = simulation::MACHINE_SPAN * TILE;
+// The middle of a machine's sprite, from the middle of its tile.
+const MACHINE_LIFT: Vec2 = Vec2::new(0., simulation::MACHINE_RISE * TILE);
 const TOOL_SIZE: f32 = 42.;
 
 // The second field is there only in the game a player keeps.
@@ -138,17 +141,21 @@ fn install(app: &mut App, game: Game) {
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
+        .init_resource::<crafting::Crafting>()
         .add_message::<Happened>()
         .add_plugins((sound::plugin, gamepad::plugin, pause::plugin, zoom::plugin))
-        .add_systems(Startup, (setup, hud::spawn, placement::restore))
+        .init_resource::<placement::Drawn>()
+        .add_systems(Startup, (setup, hud::spawn, crafting::spawn))
         .add_systems(
             Update,
             (
+                crafting::keys.run_if(pause::playing),
                 play.run_if(pause::playing),
                 follow,
                 hud::equip.run_if(pause::playing),
                 placement::pointer.run_if(pause::playing),
                 announce,
+                placement::redraw,
                 wield,
                 draw.run_if(pause::playing),
                 highlight.run_if(pause::playing),
@@ -156,8 +163,8 @@ fn install(app: &mut App, game: Game) {
                 animate_belt,
                 machines::panels,
                 machines::counts,
-                hud::show,
-                hud::hunger,
+                (hud::show, hud::hunger),
+                (crafting::show, crafting::refresh).chain(),
             )
                 .chain(),
         );
@@ -201,9 +208,6 @@ fn setup(
     ground::spawn(&mut commands, &mut images);
     for (i, source) in session.0.sources.iter().enumerate() {
         sources::spawn(&mut commands, i, source, &assets);
-    }
-    for (i, patch) in session.0.patches.iter().enumerate() {
-        commands.spawn(forage::bundle(i, patch, &assets));
     }
     commands
         .spawn((Worker, tile(&factory, 0, 10, 1, 54.), Transform::default()))
@@ -263,12 +267,46 @@ fn play(
     stick: Res<gamepad::Stick>,
     time: Res<Time>,
     mut session: ResMut<Session>,
+    mut crafting: ResMut<crafting::Crafting>,
+    drag: Res<hud::ItemDrag>,
+    windows: Query<&Window>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
 ) {
     let walk = walking(&keys, &stick);
     session.0.update(time.delta_secs(), Point(walk.x, walk.y));
     if keys.just_pressed(KeyCode::KeyE) {
-        session.0.interact();
+        // What is under the cursor comes first.
+        let aim = pointed(&drag, &crafting, &windows, &cameras);
+        if !aim.is_some_and(|aim| session.0.harvest(aim)) {
+            operate(&mut session.0, &mut crafting);
+        }
     }
+}
+
+// What E does with the nearest machine in reach: a station shows its recipes, and any other is
+// emptied and filled.
+fn operate(game: &mut Game, crafting: &mut crafting::Crafting) {
+    let nearest = game.target().and_then(|id| game.factory.get(id));
+    let station = nearest.filter(|m| m.kind.spec().work == Work::Crafts);
+    match station.map(|m| m.id) {
+        Some(id) => crafting.toggle(Workplace::Machine(id)),
+        None => game.interact(),
+    }
+}
+
+// The spot in tile units under the cursor, while the cursor is on the world.
+fn pointed(
+    drag: &hud::ItemDrag,
+    crafting: &crafting::Crafting,
+    windows: &Query<&Window>,
+    cameras: &Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+) -> Option<Point> {
+    if drag.source().is_some() || drag.over_bar || crafting.covers {
+        return None;
+    }
+    let (camera, transform) = cameras.single().ok()?;
+    let world = placement::cursor_world(windows.single().ok()?, camera, transform)?;
+    Some(Point(world.x / TILE, world.y / TILE))
 }
 
 // Runs after everything that changes the game, so a message leaves in the same frame.
@@ -309,7 +347,7 @@ fn wield(
     assets: Res<AssetServer>,
     mut tools: Query<(&mut HeldTool, &mut Sprite)>,
 ) {
-    let held = session.0.hotbar.held().filter(|i| i.is_tool());
+    let held = session.0.hotbar.held().filter(|i| i.swings());
     let Some(tool) = held else { return };
     for (mut shown, mut sprite) in &mut tools {
         if shown.0 != tool {
@@ -332,8 +370,8 @@ fn draw(
     let walk = walking(&keys, &stick);
     // Walking almost straight up or down keeps the facing.
     let sideways = walk.x.abs() > walk.length() / 4.;
-    let held = g.hotbar.held().is_some_and(Item::is_tool);
-    let swing = g.swing.as_ref().filter(|_| held);
+    let held = g.hotbar.held().is_some_and(Item::swings);
+    let swing = g.swing.as_ref().filter(|s| s.tool == g.hotbar.held());
     let aim = swing.map_or(Vec2::ZERO, |s| pos(s.aim) - pos(s.from));
     let swung = swing.map_or(0., |s| s.elapsed / SWING);
     let mut left = false;
@@ -372,28 +410,32 @@ fn draw(
 fn highlight(
     session: Res<Session>,
     drag: Res<hud::ItemDrag>,
+    crafting: Res<crafting::Crafting>,
     windows: Query<&Window>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
     mut selectors: Query<(&Selector, &mut Transform, &mut Visibility)>,
 ) {
     let g = &session.0;
-    let swing_target = windows
-        .single()
-        .ok()
-        .zip(cameras.single().ok())
-        .filter(|_| drag.source().is_none() && !drag.over_bar)
-        .and_then(|(window, (camera, t))| placement::cursor_world(window, camera, t))
-        .and_then(|world| placement::swing_aim(g, world))
-        .and_then(|aim| g.source_at(aim));
+    let aim = pointed(&drag, &crafting, &windows, &cameras);
+    let swing_target = aim
+        .and_then(|aim| placement::swing_aim(g, Vec2::new(aim.0, aim.1) * TILE))
+        .and_then(|aim| g.target_at(aim));
+    // One marker for what E will do: harvest the find under the cursor, or use a machine.
+    let find = aim.and_then(|aim| g.find_at(aim));
+    let over = |i: usize| {
+        let source = &g.sources[i];
+        pos(source.at) + Vec2::Y * source.kind.spec().rise * TILE
+    };
     for (selector, mut t, mut visible) in &mut selectors {
         let p = match selector {
-            Selector::Swing => swing_target.map(|i| {
-                let source = &g.sources[i];
-                pos(source.at) + Vec2::Y * source.kind.spec().rise * TILE
+            Selector::Swing => swing_target.and_then(|target| match target {
+                Target::Source(i) => Some(over(i)),
+                Target::Machine(id) => g.factory.get(id).map(|m| pos(m.at) + MACHINE_LIFT),
             }),
-            Selector::Interact => g
-                .target()
-                .map(|i| pos(g.factory.machines[i].at) + Vec2::Y * 9.),
+            Selector::Interact => find.map(over).or_else(|| {
+                let machine = g.target().and_then(|id| g.factory.get(id));
+                machine.map(|m| pos(m.at) + MACHINE_LIFT)
+            }),
         };
         let Some(p) = p else {
             *visible = Visibility::Hidden;
@@ -499,7 +541,10 @@ fn animate_belt(session: Res<Session>, mut strips: Query<(&ArrowStrip, &mut Spri
     let shift = |belt: &Belt| (belt.travel() * TILE).round() % (TILE / 2.) * 16. / TILE;
     let shifts: Vec<f32> = session.0.factory.belts.iter().map(shift).collect();
     for (strip, mut sprite) in &mut strips {
-        let offset = strip.direction * shifts[strip.belt];
+        let Some(shift) = shifts.get(strip.belt) else {
+            continue;
+        };
+        let offset = strip.direction * shift;
         let rect = Rect::from_corners(strip.source.min + offset, strip.source.max + offset);
         if sprite.rect != Some(rect) {
             sprite.rect = Some(rect);
@@ -512,8 +557,8 @@ fn move_cargo(
     mut cargo: Query<(&BeltCargo, &mut Transform, &mut Visibility)>,
 ) {
     for (cargo, mut t, mut visible) in &mut cargo {
-        let belt = &session.0.factory.belts[cargo.belt];
-        if let Some((at, angle)) = belt.visible_cargo_pose(cargo.index) {
+        let belt = session.0.factory.belts.get(cargo.belt);
+        if let Some((at, angle)) = belt.and_then(|b| b.visible_cargo_pose(cargo.index)) {
             t.rotation = Quat::from_rotation_z(angle);
             let mut center = pos(at);
             if angle.abs() != std::f32::consts::FRAC_PI_2 {
@@ -534,7 +579,8 @@ fn dress_cargo(
     mut cargo: Query<(&mut BeltCargo, &mut Sprite)>,
 ) {
     for (mut place, mut sprite) in &mut cargo {
-        let cargo = session.0.factory.belts[place.belt].cargo.get(place.index);
+        let belt = session.0.factory.belts.get(place.belt);
+        let cargo = belt.and_then(|b| b.cargo.get(place.index));
         if let Some(cargo) = cargo
             && place.shown != Some(cargo.item)
         {
@@ -766,6 +812,98 @@ mod tests {
         );
     }
 
+    // Between two frames the panel, the flame and the hum of a working machine are all there.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_working_machine_can_vanish_while_it_is_drawn() {
+        use dev::stage::{FRAME, Stage};
+        let mut game = simulation::test_line();
+        game.factory.machines[0].stock.add(Item::Wood, 6);
+        game.factory.feed();
+        assert!(game.set_up(MachineKind::Stove, Point(0., -6.)));
+        let stove = &mut game.factory.machines[2];
+        stove.stock.add(Item::Wood, 1);
+        stove.stock.add(Item::Mushroom, 1);
+        stove.start();
+        let mut stage = Stage::new(game, false).unwrap();
+        let shown = |stage: &mut Stage| {
+            for _ in 0..200 {
+                stage.frame(FRAME, vec![]);
+            }
+            let world = stage.app().world_mut();
+            let panels = world.query::<&machines::Panel>().iter(world).count();
+            let mut cargo = world.query::<&BeltCargo>();
+            (panels, cargo.iter(world).count())
+        };
+        assert_eq!(shown(&mut stage), (3, BELT_LEN));
+        let factory = |stage: &mut Stage, id| {
+            let mut session = stage.app().world_mut().resource_mut::<Session>();
+            assert!(session.0.factory.remove(id).is_some());
+        };
+        // The feeder, whose belt goes with it, and the working stove.
+        factory(&mut stage, 0);
+        factory(&mut stage, 2);
+        assert_eq!(shown(&mut stage), (1, 0));
+    }
+
+    // The marker, the key and the drag go through the window as they do in a game.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_marker_and_the_key_go_to_the_find_under_the_cursor() {
+        use catalog::SourceKind;
+        use dev::input::Input;
+        use dev::stage::{FRAME, Stage};
+        use simulation::MACHINE;
+        let mut game = simulation::test_game();
+        game.player = Point(MACHINE.0, MACHINE.1 - 1.);
+        let at = Point(MACHINE.0 - 1., MACHINE.1);
+        game.put(SourceKind::Mushroom, at.0 as i32, at.1 as i32);
+        game.hotbar.add(Item::Wood, 1);
+        let find = game.sources.len() - 1;
+        let mut stage = Stage::new(game, false).unwrap();
+        // Where E says it will act.
+        let marked = |stage: &mut Stage| {
+            let world = stage.app().world_mut();
+            let mut selectors = world.query::<(&Selector, &Transform, &Visibility)>();
+            let shown = selectors.iter(world).find_map(|(selector, t, visible)| {
+                let uses = matches!(selector, Selector::Interact);
+                (uses && *visible == Visibility::Visible).then(|| t.translation.truncate())
+            });
+            shown.unwrap() / TILE
+        };
+        let machine = MACHINE_LIFT / TILE + Vec2::new(MACHINE.0, MACHINE.1);
+        let point = |stage: &mut Stage, at: Vec2| {
+            stage.frame(FRAME, vec![Input::Cursor(Some(at))]);
+            stage.frame(FRAME, vec![]);
+        };
+        stage.frame(FRAME, vec![]);
+        assert_eq!(marked(&mut stage), machine);
+        let spot = stage.screen(at).unwrap();
+        point(&mut stage, spot);
+        assert_eq!(marked(&mut stage), Vec2::new(at.0, at.1));
+
+        // While an item is on the cursor it harvests nothing.
+        let slot = stage.slot(0);
+        point(&mut stage, slot);
+        stage.frame(FRAME, vec![Input::Button(MouseButton::Left, true)]);
+        point(&mut stage, spot);
+        assert_eq!(marked(&mut stage), machine);
+        stage.frame(FRAME, vec![Input::Key(KeyCode::KeyE, true)]);
+        assert!(stage.game().sources[find].stands());
+        stage.frame(
+            FRAME,
+            vec![
+                Input::Key(KeyCode::KeyE, false),
+                Input::Button(MouseButton::Left, false),
+            ],
+        );
+        point(&mut stage, spot);
+        stage.frame(FRAME, vec![Input::Key(KeyCode::KeyE, true)]);
+        assert!(!stage.game().sources[find].stands());
+        stage.frame(FRAME, vec![]);
+        assert_eq!(marked(&mut stage), machine);
+    }
+
     // The engine loses a change to a text while no text at all is in view.
     #[cfg(debug_assertions)]
     #[test]
@@ -773,12 +911,15 @@ mod tests {
         use bevy::text::TextLayoutInfo;
         use dev::stage::{FRAME, Stage};
         let mut game = simulation::test_game();
-        assert!(game.place(MachineKind::Stove, Point(0., 3.)));
+        assert!(game.set_up(MachineKind::Stove, Point(0., 3.)));
         let mut stage = Stage::new(game, false).unwrap();
         let drawn = |stage: &mut Stage, count: u32| {
             let g = &mut stage.app().world_mut().resource_mut::<Session>().0;
             for machine in &mut g.factory.machines {
-                machine.ready = count;
+                machine.ready = default();
+                for recipe in machine.kind.spec().recipes {
+                    machine.ready.add(recipe.output.0, count);
+                }
                 machine.stock = default();
                 // The stove's other slot keeps its single digit.
                 if machine.kind.accepts(Item::Wood) {
@@ -795,10 +936,10 @@ mod tests {
             digits.sort();
             digits
         };
-        assert_eq!(drawn(&mut stage, 1), [1, 1, 1, 1, 1]);
+        assert_eq!(drawn(&mut stage, 1), [1, 1, 1, 1, 1, 1]);
         stage.app().world_mut().resource_mut::<Session>().0.player = Point(0., -20.);
         stage.frame(FRAME, vec![]);
-        assert_eq!(drawn(&mut stage, 888), [1, 3, 3, 3, 3]);
+        assert_eq!(drawn(&mut stage, 888), [1, 3, 3, 3, 3, 3]);
     }
 
     #[test]
@@ -820,7 +961,7 @@ mod tests {
             .id();
         let ready = app
             .world_mut()
-            .spawn(counter(count(1, Amount::Ready), 0.))
+            .spawn(counter(count(1, Amount::Ready(Item::Planks)), 0.))
             .id();
         app.update();
         assert_eq!(app.world().get::<Text2d>(stored).unwrap().0, "1");

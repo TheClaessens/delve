@@ -1,14 +1,20 @@
-# A new game, played from the stove and mushrooms on the ground to the first stew.
-# Everything in this session must work without help from a prepared situation.
+# The first stew, from a stove and an axe in the bar and the mushrooms by the start.
+give feeder 2
+give mill
+give axe
+give stove
 hunger 75
 ---
 expect hunger 75
-walk 2,-2
-expect axe 1
 walk 0,-2 0,-3 -1,-3
-expect stove 1
-walk -1,-5
+point -1,-4
+press E
+walk -1,-4
+point -1,-5
+press E
+wait 1
 expect mushroom 2
+walk -1,-5
 press 3
 walk 0,-5 0,-2 -1,-2
 click -2,-2
@@ -31,20 +37,22 @@ expect holding nothing
 walk 0,-2
 press E
 expect stove working
-expect wood 0
+# Two mushrooms make two stews, so one log stays in the bar.
+expect wood 1
 expect mushroom 0
 expect stove mushroom 1
-expect stove wood 2
+expect stove wood 1
 until stove ready 1
 snap ready
 press E
 expect stew 1
-press 5
+# The stew takes the slot that the stove left.
+press 4
 expect holding stew
 snap holding-stew
 click -2,-3
 expect stew 0
-expect hunger 38
+expect hunger 39
 # Nothing to eat for a long time.
 wait 190
 expect hunger 100
