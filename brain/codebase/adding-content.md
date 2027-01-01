@@ -13,4 +13,4 @@ The matches have no catch-all arm, so the compiler lists what a new variant stil
 
 Scenarios know every kind by its name at once. `playtests/first-loop.txt` plays the whole chain from empty hands to the sword.
 
-Own art is in `assets/delve.png`, in the palette of the Kenney sheets.
+Own art is in `assets/delve.png`, in the palette of the Kenney sheets. Its tiles are in one row: widen it to add one, and the others keep their places. Look at new art enlarged on grass and on the dark bar, next to existing tiles, before using it.
