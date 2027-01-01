@@ -1,0 +1,345 @@
+// Controls for trying things out in the windowed game. playtests/README.md lists the keys.
+use super::recording::{self, Recorder};
+use super::stage::FRAME;
+use super::*;
+use simulation::{REACH, SOLID_GAP, TREE_GAP};
+use std::path::{Path, PathBuf};
+
+pub const KEYS: &str = "\
+Keys while you play:
+  P          pause or continue
+  N          one frame forward while paused
+  I, O       slower, faster
+  Backspace  start again, with changes to the scenario file
+  G          show positions and collisions
+  B          save a report: a picture and a recording since the last start";
+
+const SPEEDS: [f64; 7] = [0.1, 0.25, 0.5, 1., 2., 4., 8.];
+
+#[derive(Resource)]
+pub struct Live {
+    // The file that a restart reads. Without it, a restart is a fresh game.
+    scenario: Option<PathBuf>,
+    overlay: bool,
+    // The last report, for the window title.
+    pub saved: Option<String>,
+}
+
+pub fn install(app: &mut App, scenario: Option<PathBuf>, captures: &Path) {
+    recording::install(app, captures);
+    record_from(app.world_mut(), scenario.as_deref());
+    app.insert_resource(Live {
+        scenario,
+        overlay: false,
+        saved: None,
+    })
+    .add_systems(
+        Update,
+        (controls.before(crate::play), (overlay, title).after(follow)),
+    );
+    let mut gizmos = app.world_mut().resource_mut::<GizmoConfigStore>();
+    gizmos.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 2.;
+}
+
+fn record_from(world: &mut World, scenario: Option<&Path>) {
+    let setup = scenario.and_then(|path| Scenario::read(path).ok());
+    let setup = setup.map_or("# A new game.".into(), |s| s.source);
+    world.resource_mut::<Recorder>().begin(&setup);
+}
+
+// Replaces the game in the same window. Call it between frames or before the game's systems.
+pub fn restart(world: &mut World, game: Game) {
+    let mut placed = world.query_filtered::<Entity, With<Transform>>();
+    let placed: Vec<Entity> = placed.iter(world).collect();
+    for entity in placed {
+        // A child is already gone with its parent.
+        if let Ok(entity) = world.get_entity_mut(entity) {
+            entity.despawn();
+        }
+    }
+    world.insert_resource(Session(game));
+    world.insert_resource(hud::ItemDrag::default());
+    world.insert_resource(placement::Drag::default());
+    world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+    world.resource_mut::<Time<Virtual>>().unpause();
+    // Running all of Startup again would also repeat the engine's own setup.
+    for outcome in [
+        world.run_system_cached(setup),
+        world.run_system_cached(hud::spawn),
+        world.run_system_cached(placement::restore),
+    ] {
+        outcome.expect("the game can be drawn again");
+    }
+}
+
+pub fn controls(world: &mut World) {
+    use KeyCode::*;
+    let mut windows = world.query::<&Window>();
+    if !windows.single(world).is_ok_and(|w| w.focused) {
+        return;
+    }
+    let keys = world.resource::<ButtonInput<KeyCode>>();
+    let [pause, step, slower, faster, again, show] =
+        [KeyP, KeyN, KeyI, KeyO, Backspace, KeyG].map(|key| keys.just_pressed(key));
+    if show {
+        let mut live = world.resource_mut::<Live>();
+        live.overlay = !live.overlay;
+    }
+    let mut clock = world.resource_mut::<Time<Virtual>>();
+    let speed = clock.relative_speed_f64();
+    if slower && let Some(&next) = SPEEDS.iter().rev().find(|&&s| s < speed) {
+        clock.set_relative_speed_f64(next);
+    }
+    if faster && let Some(&next) = SPEEDS.iter().find(|&&s| s > speed) {
+        clock.set_relative_speed_f64(next);
+    }
+    if pause {
+        if clock.is_paused() {
+            clock.unpause();
+        } else {
+            clock.pause();
+        }
+    } else if step && clock.is_paused() {
+        clock.advance_by(FRAME);
+        let now = clock.as_generic();
+        // The game reads this copy of the clock.
+        *world.resource_mut::<Time>() = now;
+    }
+    if again {
+        let scenario = world.resource::<Live>().scenario.clone();
+        let game = match &scenario {
+            Some(path) => Scenario::read(path).and_then(|s| s.build()),
+            None => Ok(Game::new()),
+        };
+        match game {
+            Ok(game) => {
+                restart(world, game);
+                record_from(world, scenario.as_deref());
+                world.resource_mut::<Live>().saved = None;
+                // Still held, so its key repeat is not a new press.
+                world
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(Backspace);
+            }
+            Err(problem) => eprintln!("{problem}"),
+        }
+    }
+}
+
+fn overlay(
+    mut gizmos: Gizmos,
+    live: Res<Live>,
+    session: Res<Session>,
+    windows: Query<&Window>,
+    camera: Query<&Transform, With<Camera2d>>,
+) {
+    if !live.overlay {
+        return;
+    }
+    let (Ok(window), Ok(camera)) = (windows.single(), camera.single()) else {
+        return;
+    };
+    let g = &session.0;
+
+    // Only the grid lines in view, and none outside the map.
+    let center = camera.translation.truncate();
+    let half = window.size() / 2.;
+    let edge = Vec2::splat((EDGE as f32 + 0.5) * TILE);
+    let low = (center - half).max(-edge);
+    let high = (center + half).min(edge);
+    let first = (low / TILE - 0.5).ceil().as_ivec2();
+    let last = (high / TILE - 0.5).floor().as_ivec2();
+    let faint = Color::srgba(1., 1., 1., 0.18);
+    for column in first.x..=last.x {
+        let x = (column as f32 + 0.5) * TILE;
+        gizmos.line_2d(Vec2::new(x, low.y), Vec2::new(x, high.y), faint);
+    }
+    for row in first.y..=last.y {
+        let y = (row as f32 + 0.5) * TILE;
+        gizmos.line_2d(Vec2::new(low.x, y), Vec2::new(high.x, y), faint);
+    }
+
+    let solid = Color::srgb(1., 0.35, 0.3);
+    for &tile in g.machines.iter().flatten().chain(&g.line.route.0) {
+        gizmos.rect_2d(pos(tile), Vec2::splat(2. * SOLID_GAP * TILE), solid);
+    }
+    for tree in g.trees.iter().filter(|t| t.cooldown == 0.) {
+        gizmos.circle_2d(pos(tree.at), TREE_GAP * TILE, solid);
+    }
+    let player = pos(g.player);
+    gizmos.circle_2d(player, REACH * TILE, Color::srgb(0.4, 0.9, 1.));
+    gizmos.circle_2d(player, 3., Color::WHITE);
+}
+
+fn title(
+    live: Res<Live>,
+    clock: Res<Time<Virtual>>,
+    mut windows: Query<&mut Window>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+) {
+    let Ok(mut window) = windows.single_mut() else {
+        return;
+    };
+    let mut parts = vec!["Delve".to_string()];
+    if let Some(name) = live.scenario.as_ref().and_then(|path| path.file_stem()) {
+        parts.push(name.to_string_lossy().into_owned());
+    }
+    if clock.relative_speed_f64() != 1. {
+        parts.push(format!("{}x", clock.relative_speed_f64()));
+    }
+    if clock.is_paused() {
+        parts.push("paused".into());
+    }
+    if live.overlay
+        && let Ok((camera, t)) = cameras.single()
+        && let Some(world) = placement::cursor_world(&window, camera, t)
+    {
+        let tile = (world / TILE).round().as_ivec2();
+        parts.push(format!("{},{}", tile.x, tile.y));
+    }
+    if let Some(name) = &live.saved {
+        parts.push(format!("saved {name}"));
+    }
+    let title = parts.join(" - ");
+    if window.title != title {
+        window.title = title;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::input::Input;
+    use super::super::stage::Stage;
+    use super::*;
+    use simulation::FEEDER;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn stage(scenario: Option<PathBuf>) -> Stage {
+        let game = match &scenario {
+            Some(path) => Scenario::read(path).unwrap().build().unwrap(),
+            None => Game::new(),
+        };
+        let mut stage = Stage::new(game, false).unwrap();
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let captures = std::env::temp_dir().join(format!("delve-live-{}-{n}", std::process::id()));
+        install(stage.app(), scenario, &captures);
+        for _ in 0..3 {
+            stage.frame(FRAME, vec![]);
+        }
+        stage
+    }
+
+    fn tap(stage: &mut Stage, key: KeyCode) {
+        stage.frame(FRAME, vec![Input::Key(key, true)]);
+        stage.frame(FRAME, vec![Input::Key(key, false)]);
+    }
+
+    fn sprites(stage: &mut Stage) -> usize {
+        let world = stage.app().world_mut();
+        world.query::<&Sprite>().iter(world).count()
+    }
+
+    fn clock(stage: &mut Stage) -> &Time<Virtual> {
+        stage.app().world().resource::<Time<Virtual>>()
+    }
+
+    #[test]
+    fn pausing_stops_the_line_and_a_step_moves_it_one_frame() {
+        let mut stage = stage(Some(Scenario::path("production-line")));
+        stage
+            .app()
+            .world_mut()
+            .resource_mut::<Session>()
+            .0
+            .line
+            .stored = 5;
+        for _ in 0..10 {
+            stage.frame(FRAME, vec![]);
+        }
+        tap(&mut stage, KeyCode::KeyP);
+        let front = |stage: &Stage| stage.game().line.logs[0];
+        let paused = front(&stage);
+        for _ in 0..30 {
+            stage.frame(FRAME, vec![]);
+        }
+        assert_eq!(front(&stage), paused);
+        tap(&mut stage, KeyCode::KeyN);
+        // One frame holds one tick of the line, and now and then two.
+        let stepped = front(&stage);
+        assert!((paused + 1..=paused + 2).contains(&stepped), "{stepped}");
+        tap(&mut stage, KeyCode::KeyP);
+        assert!(front(&stage) > stepped);
+    }
+
+    #[test]
+    fn the_speed_stops_at_both_ends() {
+        let mut stage = stage(None);
+        for (key, limit) in [(KeyCode::KeyO, 8.), (KeyCode::KeyI, 0.1)] {
+            for _ in 0..10 {
+                tap(&mut stage, key);
+            }
+            assert_eq!(clock(&mut stage).relative_speed_f64(), limit);
+        }
+    }
+
+    #[test]
+    fn a_restart_replaces_the_game_and_its_sprites() {
+        let mut stage = stage(Some(Scenario::path("production-line")));
+        let before = sprites(&mut stage);
+        let stored = stage.game().line.stored;
+        tap(&mut stage, KeyCode::KeyO);
+        tap(&mut stage, KeyCode::KeyP);
+        stage
+            .app()
+            .world_mut()
+            .resource_mut::<Session>()
+            .0
+            .line
+            .stored += 100;
+        stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, true)]);
+        assert_eq!(stage.game().line.stored, stored);
+        // Holding the key repeats the press without another restart.
+        stage
+            .app()
+            .world_mut()
+            .resource_mut::<Session>()
+            .0
+            .line
+            .ready = 9;
+        stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, true)]);
+        assert_eq!(stage.game().line.ready, 9);
+        stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, false)]);
+        assert_eq!(sprites(&mut stage), before);
+        assert!(!clock(&mut stage).is_paused());
+        assert_eq!(clock(&mut stage).relative_speed_f64(), 2.);
+
+        // In the middle of a belt drag.
+        let machine = stage.game().machines[0].unwrap();
+        let from = stage.screen(machine).unwrap();
+        let to = stage.screen(Point(machine.0, machine.1 - 2.)).unwrap();
+        stage.frame(FRAME, vec![Input::Cursor(Some(from))]);
+        stage.frame(FRAME, vec![Input::Button(MouseButton::Left, true)]);
+        stage.frame(FRAME, vec![Input::Cursor(Some(to))]);
+        assert!(sprites(&mut stage) > before);
+        tap(&mut stage, KeyCode::Backspace);
+        stage.frame(FRAME, vec![Input::Button(MouseButton::Left, false)]);
+        assert_eq!(sprites(&mut stage), before);
+    }
+
+    #[test]
+    fn a_broken_scenario_keeps_the_current_game() {
+        let path = std::env::temp_dir().join(format!("delve-live-{}.txt", std::process::id()));
+        fs::write(&path, "empty\nfeeder -3,0\n").unwrap();
+        let mut stage = stage(Some(path.clone()));
+        fs::write(&path, "empty\nfly\n").unwrap();
+        tap(&mut stage, KeyCode::Backspace);
+        assert_eq!(stage.game().machines[0], Some(FEEDER));
+        fs::write(&path, "empty\n").unwrap();
+        tap(&mut stage, KeyCode::Backspace);
+        assert_eq!(stage.game().machines[0], None);
+        fs::remove_file(path).unwrap();
+    }
+}

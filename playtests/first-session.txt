@@ -1,0 +1,37 @@
+# A new game, played from the axe on the ground to the first planks.
+# Everything in this session must work without help from a prepared situation.
+---
+press E
+expect wood 0
+walk 2,-2
+expect axe 1
+press 3
+expect holding axe
+walk 4,-2
+point 5,-2
+snap aiming
+click 5,-2
+wait 0.5
+expect wood 1
+expect tree 5,-2 felled
+press 1
+point -3,0
+snap placing
+click -3,0
+expect feeder at -3,0
+expect holding nothing
+press 2
+click 3,2
+expect mill at 3,2
+drag -3,0 0,0 0,2 3,2
+expect belt 7
+walk 0,-2 -3,-1
+press E
+expect wood 0
+until ready 2
+walk 3,-1
+snap delivered
+walk 4.2,-1 4.2,1.2
+press E
+expect planks 2
+expect ready 0

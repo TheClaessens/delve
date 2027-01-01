@@ -1,0 +1,81 @@
+# Playtests
+
+Each `.txt` file here describes a situation to start from. `./dev` lists them and starts the one you pick. `./dev play backed-up-mill` starts one directly. Changing a file needs no rebuild.
+
+The comment at the top of a file appears in the terminal when the scenario starts. Say there what the player should try and what should happen.
+
+A scenario begins as a normal new game, and its lines run from top to bottom. Positions are tiles, written `x,y` without a space. `0,0` is the center of the map, `x` grows to the right and `y` grows upward. The map ends at 26 tiles from the center. Text after `#` is a comment.
+
+| Line | Effect |
+| --- | --- |
+| `empty` | Removes all trees, items and hotbar contents |
+| `clear -4,-1 4,3` | Removes trees and items on the ground between two corners |
+| `player -3,-1` | Moves the player. Fractions are allowed |
+| `feeder -3,0`, `mill 3,2` | Places a machine |
+| `belt 0,0 0,2` | Connects the machines through these corners. Without corners the belt is straight |
+| `give wood 20`, `give axe` | Adds items to the hotbar: `feeder`, `mill`, `axe`, `wood` or `planks` |
+| `hold axe` | Equips an item from the hotbar |
+| `drop axe 2,-2` | Puts an item on the ground |
+| `tree 1,-2 1,-3` | Plants trees |
+| `fell 5,2` | Fells trees, which grow back as usual |
+| `load 12` | Puts logs in the feeder |
+| `run 7.5` | Lets the factory run for some seconds before play starts |
+
+## Live controls
+
+`./dev` and `./dev play` add these keys to the game. `./run.command` does not have them. They work while the window has focus, and are the same keys on QWERTY and AZERTY.
+
+| Key | Effect |
+| --- | --- |
+| `P` | Pauses and continues. You can still place things and press `E` |
+| `N` | While paused, plays one frame of 1/60 s |
+| `I`, `O` | Slower and faster: 0.1x, 0.25x, 0.5x, 1x, 2x, 4x, 8x |
+| `Backspace` | Starts again and reads the scenario file again. A file with a mistake keeps the current game |
+| `B` | Saves a report in `captures/`: a picture and a recording since the last start |
+| `G` | Shows the tile grid, the player's centre and reach, and where that centre cannot go |
+
+The window title shows the scenario, the speed, the pause and, with the overlay on, the tile under the cursor.
+
+## Recordings
+
+Every game started with `./dev` or `./dev play` is recorded to `captures/latest.txt`, which the next start replaces. After a crash, that file shows how it happened. `B` keeps a copy as `captures/report-1.txt`, with a picture next to it.
+
+A recording is a scenario with one `frame` step for each frame, so it works everywhere a scenario does:
+
+- `./dev snap captures/report-1.txt` shows the start and the end.
+- `./dev video captures/report-1.txt last 10` films the last ten seconds.
+- `./dev test captures/report-1.txt` plays it again and fails if the game panics.
+
+The same build replays a recording exactly. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.
+
+## Scripts
+
+Lines below `---` play the scenario. `./dev test` plays every script without a window and checks it, also as part of `cargo test`. `./dev snap <scenario>` plays one script and saves pictures in `captures/<scenario>/`, always including the start and the end. `./dev video <scenario>` films it to `video.mp4` in the same folder, or to a looping `video.gif` with `gif` at the end. Next to it, `video.png` shows evenly spaced moments of the video in reading order. Videos need macOS. When you play by hand, the script is ignored.
+
+Scripts use the same keys, mouse and window as a player, at a fixed 60 frames per second. A run gives the same result every time. When a step fails, the message shows the line and the state of the game.
+
+| Step | Effect |
+| --- | --- |
+| `walk 3,-1 3,1` | Holds the movement keys until the player arrives at each stop. It does not walk around obstacles |
+| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `7`, `Up Down Left Right`, `Escape` |
+| `point 5,-2`, `point slot:3` | Moves the cursor to a tile or a hotbar slot |
+| `click`, `click 5,-2` | Clicks where the cursor is, or points first. `right-click` works only where the cursor is |
+| `drag -3,0 0,0 0,2 3,2` | Presses at the first spot and releases at the last |
+| `scroll 2` | Scrolls forward through the hotbar. A negative number scrolls back |
+| `size 800,500` | Resizes the window |
+| `wait 2` | Lets time pass |
+| `until ready 4` | Waits up to two minutes for something to be true |
+| `expect wood 3` | Fails unless this is true |
+| `snap running` | Saves a picture with this name |
+| `speed 10` | Speeds up the video from here, until `speed 1`. The game itself does not change |
+| `log` | Prints the state of the game |
+
+`until` and `expect` understand:
+
+- `wood 3`, and the same for the other items: the count in the hotbar
+- `holding axe`, `holding nothing`
+- `stored 4` and `ready 2`: the counters of the feeder and the mill
+- `belt 7` and `logs 3`: the length of the belt and the logs on it
+- `player 3,-1`
+- `mill at 3,2`, `feeder at nowhere`
+- `tree 5,2 standing`, `tree 5,2 felled`

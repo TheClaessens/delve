@@ -54,8 +54,12 @@ const STEP: f32 = 1. / 64.;
 const TICKS_PER_TILE: usize = 40;
 pub const CYCLE: f32 = 2.;
 pub const PLANKS_PER_LOG: u32 = 2;
-const REACH: f32 = 1.65;
-const REGROW: f32 = 40.;
+pub const REACH: f32 = 1.65;
+// The player's centre stays this far from machines and belts, on one axis at least.
+pub const SOLID_GAP: f32 = 0.8;
+// And this far from the centre of a standing tree.
+pub const TREE_GAP: f32 = 0.59;
+pub const REGROW: f32 = 40.;
 const SPEED: f32 = 4.5;
 const PICKUP: f32 = 0.5;
 pub const SWING: f32 = 0.3;
@@ -69,7 +73,7 @@ pub struct Point(pub f32, pub f32);
 impl Point {
     // A tile-sized solid expanded by the player's foot collider.
     fn overlaps(self, tile: Self) -> bool {
-        (self.0 - tile.0).abs() < 0.8 && (self.1 - tile.1).abs() < 0.8
+        (self.0 - tile.0).abs() < SOLID_GAP && (self.1 - tile.1).abs() < SOLID_GAP
     }
 
     fn distance(self, other: Self) -> f32 {
@@ -103,7 +107,7 @@ pub struct Line {
     pub route: Route,
     pub stored: u32,
     // Front log first. Distances are measured from the feeder exit in fixed ticks.
-    logs: std::collections::VecDeque<usize>,
+    pub logs: std::collections::VecDeque<usize>,
     pub ready: u32,
     pub elapsed: f32,
     running: bool,
@@ -292,7 +296,7 @@ impl Game {
         true
     }
 
-    fn plant(&mut self, x: i32, y: i32) {
+    pub fn plant(&mut self, x: i32, y: i32) {
         self.trees.push(Tree {
             at: Point(x as f32, y as f32),
             cooldown: 0.,
@@ -374,7 +378,7 @@ impl Game {
         }
     }
 
-    fn clear(&self, p: Point) -> bool {
+    pub fn clear(&self, p: Point) -> bool {
         !self
             .machines
             .iter()
@@ -384,14 +388,14 @@ impl Game {
             && self
                 .trees
                 .iter()
-                .all(|t| t.cooldown > 0. || p.distance(t.at) >= 0.59)
+                .all(|t| t.cooldown > 0. || p.distance(t.at) >= TREE_GAP)
     }
 
     pub fn update(&mut self, dt: f32, input: Point) {
         self.line.advance(dt);
         for tree in &mut self.trees {
             if tree.cooldown > 0.
-                && self.player.distance(tree.at) >= 0.59
+                && self.player.distance(tree.at) >= TREE_GAP
                 && !self.line.route.0.contains(&tree.at)
                 && !self.machines.contains(&Some(tree.at))
             {

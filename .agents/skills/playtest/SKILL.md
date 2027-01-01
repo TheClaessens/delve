@@ -1,0 +1,36 @@
+---
+name: playtest
+description: >-
+  Run, test and show the game with the ./dev tools. Use when asked to start the game, prepare
+  something for the creator to playtest, or check a change in the real game — "playtest",
+  "let me try it", "set up a scenario", "does it work in the game".
+---
+
+# Playtest
+
+`./dev help` lists the commands. `playtests/README.md` documents the scenario format.
+
+## Check a change in the real game
+
+1. Add or extend a scenario with a script that goes through the change, including `expect` steps for the rules and `snap` steps for the looks.
+2. Run `./dev test <name>` while working. It needs no window or screen access and takes about a second.
+3. Run `./dev snap <name>` and look at the pictures it lists. Tests cannot judge overlap, alignment or readability.
+4. For movement and timing, run `./dev video <name>` and look at `video.png`, the overview of the video. Use `snap` steps for details, since the overview is small.
+5. Show the creator the picture or video that matters. For a pull request, `./dev video <name> gif` makes a file that GitHub plays in place.
+
+A script replaces the temporary input and screenshot systems that earlier work added to the game code.
+
+## Look into something the creator saw
+
+1. Ask for the report name, or use `captures/latest.txt` if they just played or the game crashed. `B` saves reports as `captures/report-<n>.txt`, with a picture.
+2. Run `./dev snap captures/report-<n>.txt` and `./dev video captures/report-<n>.txt last 10`, and look at the pictures.
+3. Once you understand the problem, reproduce it with a short scenario that fails. Then fix the game and keep the scenario.
+
+## Prepare a playtest for the creator
+
+1. Write `playtests/<name>.txt`. Start as close to the interesting moment as possible: machines placed, items in hand, `run` past the boring part.
+2. Put what to try and what should happen in the comment at the top. It appears in the terminal at launch.
+3. Check that it builds with `./dev test <name>`.
+4. Give the creator the exact command: `./dev play <name>`, and mention the live keys: `P` pause, `N` one frame, `I`/`O` slower or faster, `Backspace` restart, `G` collisions, `B` save a report.
+
+Keep a scenario if it will be useful again. Delete one that served a single question.

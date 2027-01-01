@@ -13,3 +13,5 @@
 - Do not compare a `Route::pose` heading with `PI`. On macOS `atan2(0, -1)` returns the float just below it. Compare tile positions to find the direction.
 - `src/main.rs` projects simulation state into Bevy sprites. Cargo positions, junction visibility and arrow motion come from the line. The horizontal tread is above the tile center because the lower rail occupies part of the sprite.
 - Headless tests exercise input, simulation and sprite transforms. A rendered playtest is still needed to judge apparent movement, occlusion and readability. See [[codebase/build-and-verify]].
+- The game is deterministic: the same start, frame times and input give the same result. Recordings and scripts in `src/dev/` rely on that, so take time from Bevy's `Time` and randomness from `noise`.
+- A restart during a playtest (`live::restart`) despawns everything with a `Transform` and runs the three spawn systems again. New spawn systems and new resources that hold entities or input must be added there. Avoid `Local` for such state, because a restart cannot reset it.

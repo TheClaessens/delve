@@ -1,0 +1,20 @@
+# A connected line and twenty logs in the hotbar.
+# Press E at the feeder to load it, then follow the logs to the mill.
+# Look at the two corners, the counters and the arrows on the belt.
+clear -4,-2 4,3
+player -3,-1
+feeder -3,0
+mill 3,2
+belt 0,0 0,2
+give axe
+give wood 20
+---
+press E
+expect wood 0
+expect stored 19
+wait 4
+snap running
+until ready 4
+walk 3,-1 3,1
+press E
+expect planks 4
