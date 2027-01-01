@@ -4,7 +4,8 @@
 - Prioritize playable systems on PC and Mac with Rust and Bevy. Keep art minimal. Use the existing Kenney Tiny Town and Tiny Factory assets for the current prototype.
 - The intended loop links exploration, survival and automation. Boss victories should unlock ways to improve factory efficiency or access new resources and gear. Specific encounters, rewards and progression remain open design questions.
 - Anything the player holds or uses lives in the hotbar. New tools and resources become items there instead of getting their own keys or panels.
-- Tools act on what the cursor points at, within reach of the player, and each tool fits its own sources: the axe trees, the pickaxe rocks. A source needs several hits and drops its loot on the ground; E is only for operating machines.
+- Tools act on what the cursor points at, within reach of the player, and each tool fits its own sources: the axe trees, the pickaxe rocks. Such a source needs several hits and drops its loot on the ground.
+- What stands in the world and what the player produced are different things. Mushrooms, branches and pebbles belong to the world and are harvested with E, aimed like a tool. Only loot flies to the player. E also operates machines.
 - What lies on the ground flies to a player who comes close. A source gives about one piece for each swing. These numbers, the regrowth of rocks and the pull distance are prototype choices.
 - An action needs to feel alive: motion, something that reacts and a sound, not only a changed number.
 - Hunger is the first survival stat. Mushrooms feed a little, and a stew from the stove feeds four times as much for one wood. Rates, amounts and walking at half speed while starving are prototype choices. What else starvation should do is an open design question.

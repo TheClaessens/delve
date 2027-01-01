@@ -10,7 +10,7 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 | Audio | Sounds for chopping, picking up, placing and the running mill |
 | Camera projection, pinch gestures | Zoom |
 | Gamepads | Playing without a mouse and keyboard |
-| Animation, easing curves | Trees and rocks that shake, break and grow back |
+| Animation, easing curves | Sources that shake, break or are pulled up, and grow back |
 | Sprite materials | Wind in the trees |
 | 2D materials | The trail of a swung tool |
 | System cursors | A cursor that shows what a click will do |

@@ -1,0 +1,39 @@
+# Empty hands: gather the wood and stone for an axe. Point at a branch or a pebble within reach and
+# press E. What is out of reach stays, and the stove beside a find is used only when the cursor is
+# not on the find. Loot bobs and flies to you by itself, what lies still has to be harvested.
+empty
+player 0,-2
+stove 2,-2
+branch -1,-2 1,-2 4,-2
+pebble 0,-3 0,-1
+---
+# Too far: nothing happens.
+point 4,-2
+press E
+wait 1
+expect branch 4,-2 standing
+expect wood 0
+# Beside the stove, E takes what the cursor is on.
+point 1,-2
+snap aiming
+press E
+wait 1
+expect branch 1,-2 felled
+expect wood 1
+point -1,-2
+press E
+point 0,-3
+press E
+point 0,-1
+press E
+wait 1
+expect wood 2
+expect stone 2
+expect loot 0
+# Walk up to the far one.
+walk 0,-3 3,-3
+point 4,-2
+press E
+wait 1
+expect wood 3
+snap gathered

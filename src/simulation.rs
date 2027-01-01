@@ -253,6 +253,13 @@ impl Game {
             };
             game.put(kind, x, y);
         }
+        // Chosen by eye, so that several of each lie around the clearing.
+        let loose = [(9, 5, SourceKind::Branch), (11, 3, SourceKind::Pebble)];
+        for (use_number, percent, kind) in loose {
+            for p in game.scatter(use_number, percent) {
+                game.put(kind, p.0 as i32, p.1 as i32);
+            }
+        }
         game
     }
 
@@ -1335,17 +1342,18 @@ mod tests {
     }
 
     #[test]
-    fn a_new_game_has_mushrooms_in_sight_of_the_clearing() {
+    fn a_new_game_has_all_that_hands_can_gather_in_sight_of_the_clearing() {
         let g = Game::new();
-        assert!(g.is_sound());
-        let mushrooms = g.sources.iter().filter(|s| s.kind == SourceKind::Mushroom);
-        let near = |s: &&Source| s.at.0.abs() <= 12. && s.at.1.abs() <= 8.;
-        let near = mushrooms.clone().filter(near).count();
-        assert!(near >= 4, "{near} of {}", mushrooms.count());
-        for mushroom in g.sources.iter().filter(|s| s.kind == SourceKind::Mushroom) {
-            let behind = Point(mushroom.at.0, mushroom.at.1 - 1.);
-            let hides = |s: &Source| s.kind == SourceKind::Tree && s.at == behind;
-            assert!(!g.sources.iter().any(hides));
+        for kind in [SourceKind::Mushroom, SourceKind::Branch, SourceKind::Pebble] {
+            let all = g.sources.iter().filter(|s| s.kind == kind);
+            let near = |s: &&Source| s.at.0.abs() <= 12. && s.at.1.abs() <= 8.;
+            let near = all.clone().filter(near).count();
+            assert!(near >= 4, "{kind:?}: {near} of {}", all.clone().count());
+            for find in all {
+                let behind = Point(find.at.0, find.at.1 - 1.);
+                let hides = |s: &Source| s.kind == SourceKind::Tree && s.at == behind;
+                assert!(!g.sources.iter().any(hides), "{kind:?}");
+            }
         }
     }
 

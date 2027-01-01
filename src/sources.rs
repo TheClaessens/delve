@@ -79,6 +79,16 @@ pub fn look(kind: SourceKind, index: usize, at: Point) -> Look {
             splinters: [0xbd6c4a, 0x763b36, 0x5a6988],
             leaves: None,
         },
+        SourceKind::Branch => Look {
+            art: ("delve.png", 10, 0),
+            splinters: [0xeaa56c, 0xbd6c4a, 0x763b36],
+            leaves: None,
+        },
+        SourceKind::Pebble => Look {
+            art: ("delve.png", 11, 0),
+            splinters: STONE,
+            leaves: None,
+        },
     }
 }
 
@@ -104,7 +114,11 @@ impl Animations {
         match kind {
             SourceKind::Tree => self.shake,
             // A find goes with its first hit, so it never shows one.
-            SourceKind::Rock | SourceKind::BronzeRock | SourceKind::Mushroom => self.jolt,
+            SourceKind::Rock
+            | SourceKind::BronzeRock
+            | SourceKind::Mushroom
+            | SourceKind::Branch
+            | SourceKind::Pebble => self.jolt,
         }
     }
 
@@ -112,7 +126,9 @@ impl Animations {
         match kind {
             SourceKind::Tree => self.fall,
             SourceKind::Rock | SourceKind::BronzeRock => Sides([self.crumble; 2]),
-            SourceKind::Mushroom => Sides([self.pluck; 2]),
+            SourceKind::Mushroom | SourceKind::Branch | SourceKind::Pebble => {
+                Sides([self.pluck; 2])
+            }
         }
     }
 }

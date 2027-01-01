@@ -117,8 +117,12 @@ fn play(
                 ("connect", 0.3)
             }
             // A soft tug. Its loot makes the sound of a pickup when it arrives.
-            Event::Struck(SourceKind::Mushroom, _) => ("load", 0.3),
-            Event::Broke(SourceKind::Mushroom, _) => continue,
+            Event::Struck(SourceKind::Mushroom | SourceKind::Branch | SourceKind::Pebble, _) => {
+                ("load", 0.3)
+            }
+            Event::Broke(SourceKind::Mushroom | SourceKind::Branch | SourceKind::Pebble, _) => {
+                continue;
+            }
             Event::Broke(..) | Event::Dismantled(_) => ("place", 0.4),
             // The miss sound is a whoosh, so it fits every swing.
             Event::Swung(_) => ("miss", 0.4),

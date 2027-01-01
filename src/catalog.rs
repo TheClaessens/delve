@@ -121,6 +121,8 @@ pub enum SourceKind {
     Rock,
     BronzeRock,
     Mushroom,
+    Branch,
+    Pebble,
 }
 
 pub struct SourceSpec {
@@ -144,6 +146,20 @@ pub struct SourceSpec {
     pub rise: f32,
 }
 
+// What lies around to be gathered by hand: walked over, and back sooner than what takes a tool.
+const LOOSE: SourceSpec = SourceSpec {
+    #[cfg(any(test, debug_assertions))]
+    name: "branch",
+    tool: None,
+    hits: 1,
+    drops: &[(Item::Wood, 1)],
+    breaks: 0.1,
+    regrow: 60.,
+    gap: 0.,
+    tall: 1.,
+    rise: 0.,
+};
+
 const ROCK: SourceSpec = SourceSpec {
     #[cfg(any(test, debug_assertions))]
     name: "rock",
@@ -159,11 +175,13 @@ const ROCK: SourceSpec = SourceSpec {
 
 impl SourceKind {
     #[cfg(any(test, debug_assertions))]
-    pub const ALL: [SourceKind; 4] = [
+    pub const ALL: [SourceKind; 6] = [
         SourceKind::Tree,
         SourceKind::Rock,
         SourceKind::BronzeRock,
         SourceKind::Mushroom,
+        SourceKind::Branch,
+        SourceKind::Pebble,
     ];
 
     pub const fn spec(self) -> &'static SourceSpec {
@@ -190,14 +208,16 @@ impl SourceKind {
             SourceKind::Mushroom => &SourceSpec {
                 #[cfg(any(test, debug_assertions))]
                 name: "mushroom",
-                tool: None,
-                hits: 1,
                 drops: &[(Item::Mushroom, 1)],
-                breaks: 0.1,
                 regrow: 90.,
-                gap: 0.,
-                tall: 1.,
-                rise: 0.,
+                ..LOOSE
+            },
+            SourceKind::Branch => &LOOSE,
+            SourceKind::Pebble => &SourceSpec {
+                #[cfg(any(test, debug_assertions))]
+                name: "pebble",
+                drops: &[(Item::Stone, 1)],
+                ..LOOSE
             },
         }
     }
