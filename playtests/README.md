@@ -36,6 +36,8 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 
 The window title shows the scenario, the speed, the pause and, with the overlay on, the tile under the cursor.
 
+While such a game runs, saving `assets/town.png` or `assets/factory.png` shows the new art at once.
+
 ## Recordings
 
 Every game started with `./dev` or `./dev play` is recorded to `captures/latest.txt`, which the next start replaces. After a crash, that file shows how it happened. `B` keeps a copy as `captures/report-1.txt`, with a picture next to it.

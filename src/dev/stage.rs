@@ -72,6 +72,10 @@ fn extent(size: Vec2) -> Extent3d {
 
 impl Stage {
     pub fn new(game: Game, draws: bool) -> Result<Self, String> {
+        Self::with_assets(game, draws, "assets".into())
+    }
+
+    fn with_assets(game: Game, draws: bool, assets: String) -> Result<Self, String> {
         let mut app = App::new();
         let mut render = RenderPlugin {
             // Otherwise the first pictures miss everything that is still compiling.
@@ -92,6 +96,10 @@ impl Stage {
                 ..default()
             })
             .set(render)
+            .set(AssetPlugin {
+                file_path: assets,
+                ..default()
+            })
             .disable::<WinitPlugin>()
             // Draws each frame before `update` returns.
             .disable::<PipelinedRenderingPlugin>()
@@ -271,5 +279,48 @@ impl Stage {
                 return Err("The renderer returned no picture.".into());
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "dev"))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn wait_for(stage: &mut Stage, wanted: impl Fn(&Image) -> bool) {
+        let start = Instant::now();
+        while !wanted(&stage.snapshot().unwrap()) {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the picture did not change"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn a_saved_sprite_sheet_shows_at_once() {
+        let folder = std::env::temp_dir().join(format!("delve-assets-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        // The watcher reports real paths, and the temporary folder sits behind a link.
+        let folder = folder.canonicalize().unwrap();
+        let original = scenario::root().join("assets");
+        for sheet in ["town.png", "factory.png"] {
+            fs::copy(original.join(sheet), folder.join(sheet)).unwrap();
+        }
+        let path = folder.to_str().unwrap().into();
+        let mut stage = Stage::with_assets(Game::new(), true, path).unwrap();
+        let before = stage.snapshot().unwrap();
+
+        // Written in place: the factory art takes the place of the town art.
+        fs::copy(original.join("factory.png"), folder.join("town.png")).unwrap();
+        wait_for(&mut stage, |now| now.data != before.data);
+
+        // Saved the way many editors do it, by moving a new file over the old one.
+        let new = folder.join("new.png");
+        fs::copy(original.join("town.png"), &new).unwrap();
+        fs::rename(new, folder.join("town.png")).unwrap();
+        wait_for(&mut stage, |now| now.data == before.data);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

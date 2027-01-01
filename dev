@@ -10,12 +10,14 @@ if [[ ${1-} == check ]]; then
     release=$!
     failed=()
     ./run.command fmt --check || failed+=format
-    ./run.command clippy --all-targets --locked -- -D warnings || failed+=clippy
-    ./run.command test --locked || failed+=tests
+    ./run.command clippy --all-targets --locked --features dev -- -D warnings || failed+=clippy
+    ./run.command test --locked --features dev || failed+=tests
+    # ./run.command builds without the development features, so that build is checked too.
+    ./run.command clippy --all-targets --locked -- -D warnings || failed+=plain
     wait $release || { cat $log; failed+=release; }
     (( $#failed )) && { print -u2 "Failed: $failed"; exit 1; }
     print "All checks passed."
     exit
 fi
 (( $# )) || set -- menu
-exec ./run.command run --quiet --locked -- "$@"
+exec ./run.command run --quiet --locked --features dev -- "$@"
