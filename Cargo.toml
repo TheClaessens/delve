@@ -1,0 +1,15 @@
+[package]
+name = "delve"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bevy = { version = "=0.16.1", default-features = false, features = [
+    "std", "async_executor", "multi_threaded", "bevy_winit", "bevy_sprite",
+    "bevy_asset", "bevy_color", "bevy_render", "bevy_core_pipeline", "bevy_window",
+    "bevy_text", "default_font", "png", "x11"
+] }
+
+[profile.dev]
+debug = 1
