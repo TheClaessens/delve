@@ -168,11 +168,11 @@ pub fn cursor_world(window: &Window, camera: &Camera, transform: &GlobalTransfor
 }
 
 // Where a click here would aim a swing. A connectable machine takes the click for its belt,
-// unless the held tool takes machines apart or points at something it fits in front of it.
+// unless what is held takes it apart or points at something it fits in front of it.
 pub fn swing_aim(game: &Game, world: Vec2) -> Option<Point> {
     let aim = Point(world.x / TILE, world.y / TILE);
     let machine = machine_at(game, world)
-        .filter(|_| !game.takes_machines())
+        .filter(|m| !game.takes_apart(m.kind))
         .map(|m| m.at.1);
     machine
         .is_none_or(|row| game.aims_before(aim, row))

@@ -2,7 +2,7 @@
 // its recipe in the catalog needs, works on it and keeps what it made until somebody collects.
 use crate::catalog::{Item, MachineKind, Recipe, Stack};
 use crate::hotbar::{Hotbar, MOST};
-use crate::simulation::{MACHINE_HITS, MACHINE_RISE, MACHINE_SPAN, Point};
+use crate::simulation::{MACHINE_HITS, MACHINE_RISE, MACHINE_SETTLES, MACHINE_SPAN, Point};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 use std::collections::VecDeque;
 
@@ -120,6 +120,8 @@ pub struct Machine {
     pub ready: Stock,
     // Hits taken from the tool that takes it apart.
     pub hits: u32,
+    // Seconds until it has settled and those hits no longer count.
+    pub settles: f32,
 }
 
 impl Machine {
@@ -167,6 +169,10 @@ impl Machine {
     }
 
     fn step(&mut self) {
+        self.settles = (self.settles - STEP).max(0.);
+        if self.settles == 0. {
+            self.hits = 0;
+        }
         if let Some(recipe) = self.recipe() {
             self.elapsed += STEP;
             if self.elapsed >= recipe.seconds {
@@ -441,6 +447,7 @@ impl Factory {
                 m.at.is_tile()
                     && self.has_given(m.id)
                     && m.hits < MACHINE_HITS
+                    && (0. ..=MACHINE_SETTLES).contains(&m.settles)
                     && before.all(|o| o.id != m.id && o.at.distance(m.at) >= 2.)
                     && holds(&m.stock, &|item| m.kind.accepts(item))
                     && holds(&m.ready, &|item| m.kind.recipe_for(item).is_some())

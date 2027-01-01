@@ -196,12 +196,11 @@ fn cut(
     let g = &session.0;
     let left = workers.single().is_ok_and(|s| s.flip_x);
     let swing = g.swing.as_ref();
-    let arc = swing
-        .filter(|s| g.hotbar.held() == Some(s.tool))
-        .and_then(|s| {
-            let aim = pos(s.aim) - pos(s.from);
-            arc(s.tool, s.elapsed / SWING, aim, left, s.hits())
-        });
+    let arc = swing.filter(|s| g.hotbar.held() == s.tool).and_then(|s| {
+        let aim = pos(s.aim) - pos(s.from);
+        // Bare hands leave no trail.
+        arc(s.tool?, s.elapsed / SWING, aim, left, s.hits())
+    });
     for (material, mut visible) in &mut trails {
         visible.set_if_neq(if arc.is_some() {
             Visibility::Inherited

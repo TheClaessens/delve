@@ -27,7 +27,9 @@ const PULL_SPEED: f32 = 2.;
 const PULL_GAIN: f32 = 25.;
 // Several, so that one stray click takes nothing apart.
 pub const MACHINE_HITS: u32 = 3;
-// The tool that takes a machine back.
+// Seconds after a hit until a machine stands firm again, so that stray clicks do not add up.
+pub const MACHINE_SETTLES: f32 = 3.;
+// The tool that takes any machine back.
 const MACHINE_TOOL: Item = Item::Pickaxe;
 // The sides of a machine's sprite in tiles, and how far its middle is above that of its tile.
 pub const MACHINE_SPAN: f32 = 4. / 3.;
@@ -141,7 +143,8 @@ pub enum Target {
 #[derive(Default, Reflect)]
 #[reflect(Default)]
 pub struct Swing {
-    pub tool: Item,
+    // Nothing for bare hands.
+    pub tool: Option<Item>,
     pub elapsed: f32,
     // World position in tile units, fixed when the swing starts.
     pub aim: Point,
@@ -469,16 +472,20 @@ impl Game {
             .is_some_and(|i| self.fits_hand(i) && self.sources[i].at.1 <= row)
     }
 
-    // Whether a swing of the held tool hits machines, so that a click on one lays no belt.
-    pub fn takes_machines(&self) -> bool {
-        self.hotbar.held() == Some(MACHINE_TOOL)
+    // Whether a swing of what is held takes such a machine apart, so that a click on one lays
+    // no belt.
+    pub fn takes_apart(&self, kind: MachineKind) -> bool {
+        match self.hotbar.held() {
+            Some(held) => held == MACHINE_TOOL,
+            None => kind.is_handmade(),
+        }
     }
 
     // What a swing of the held tool would hit. What is drawn in front takes the aim, even when
-    // it is out of reach or needs another tool. Only the tool for machines sees them here.
+    // it is out of reach or needs another tool. Machines only count for what takes them apart.
     pub fn target_at(&self, aim: Point) -> Option<Target> {
         let mut machines = self.factory.machines.iter();
-        let machine = machines.find(|m| self.takes_machines() && m.drawn_over(aim));
+        let machine = machines.find(|m| self.takes_apart(m.kind) && m.drawn_over(aim));
         let near = |at| self.player.distance(at) <= REACH;
         match self.front_source(aim) {
             // A source on the same row is drawn over the machine.
@@ -506,15 +513,16 @@ impl Game {
     }
 
     pub fn swing_at(&mut self, aim: Point) {
-        let tool = self.hotbar.held().filter(|i| i.swings());
-        if self.swing.is_none()
-            && let Some(tool) = tool
-        {
+        let tool = self.hotbar.held();
+        let target = self.target_at(aim);
+        // Bare hands do not swing at the air.
+        let swings = tool.map_or(target.is_some(), Item::swings);
+        if self.swing.is_none() && swings {
             self.swing = Some(Swing {
                 tool,
                 elapsed: 0.,
                 aim,
-                target: self.target_at(aim),
+                target,
                 from: self.player,
             });
             self.events.push(Event::Swung(aim));
@@ -525,7 +533,7 @@ impl Game {
         let Some(mut swing) = self.swing.take() else {
             return;
         };
-        if self.hotbar.held() != Some(swing.tool) {
+        if self.hotbar.held() != swing.tool {
             return;
         }
         let before = swing.elapsed;
@@ -565,6 +573,7 @@ impl Game {
             return;
         };
         machine.hits += 1;
+        machine.settles = MACHINE_SETTLES;
         let (hits, at) = (machine.hits, machine.at);
         self.events.push(Event::Knocked(at));
         if hits == MACHINE_HITS
@@ -2160,6 +2169,39 @@ mod tests {
         assert_eq!(g.hotbar.count(Item::Mill), 0);
         let mill = g.mill();
         assert_eq!((mill.id, mill.hits), (1, 0));
+    }
+
+    #[test]
+    fn bare_hands_take_back_only_what_they_can_make() {
+        for kind in MachineKind::ALL {
+            let mut g = wrecker(kind);
+            g.hotbar.unequip();
+            knock(&mut g, MACHINE_HITS);
+            let back = kind == MachineKind::Bench;
+            assert_eq!(g.factory.machines.is_empty(), back, "{kind:?}");
+            assert_eq!(g.events.is_empty(), !back, "{kind:?}");
+        }
+        // Not with something else in the hand, nor at the air.
+        let mut g = wrecker(MachineKind::Bench);
+        g.hotbar.add(Item::Wood, 1);
+        g.hold(Item::Wood);
+        knock(&mut g, MACHINE_HITS);
+        g.hotbar.unequip();
+        g.swing_at(Point(1., -1.));
+        assert!(g.swing.is_none());
+        assert_eq!(g.factory.machines[0].hits, 0);
+    }
+
+    #[test]
+    fn stray_hits_on_a_machine_do_not_add_up() {
+        let mut g = wrecker(MachineKind::Bench);
+        for _ in 0..MACHINE_HITS {
+            knock(&mut g, 1);
+            assert_eq!(g.factory.machines[0].hits, 1);
+            assert!(g.is_sound());
+            rest(&mut g, MACHINE_SETTLES);
+            assert_eq!(g.factory.machines[0].hits, 0);
+        }
     }
 
     #[test]

@@ -371,6 +371,12 @@ impl MachineKind {
         }
     }
 
+    // Whether bare hands take it apart: what they can make. Before there is a pickaxe, it could
+    // otherwise shut the player in for good.
+    pub fn is_handmade(self) -> bool {
+        HAND_RECIPES.iter().any(|r| r.output.0 == self.spec().item)
+    }
+
     // The processed recipe that makes this. Its output names it within the list.
     pub fn recipe_for(self, output: Item) -> Option<&'static Recipe> {
         let mut recipes = self.processed().iter();
