@@ -174,7 +174,9 @@ fn stock_panel(commands: &mut Commands, town: &Handle<Image>, at: Vec3, item: Co
 fn setup(mut commands: Commands, assets: Res<AssetServer>, session: Res<Session>) {
     let town = assets.load("town.png");
     let factory = assets.load("factory.png");
-    commands.spawn(Camera2d);
+    // Multisampling samples past the edge of a tile, which shows as dotted lines along a falling
+    // tree.
+    commands.spawn((Camera2d, Msaa::Off));
     for y in -EDGE..=EDGE {
         for x in -EDGE..=EDGE {
             let hash = noise(x, y);
