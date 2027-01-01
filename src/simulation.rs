@@ -1,3 +1,5 @@
+use crate::hotbar::{Hotbar, Item};
+
 pub const EDGE: i32 = 26;
 #[cfg(test)]
 pub const FEEDER: Point = Point(-3., 0.);
@@ -55,6 +57,11 @@ pub const PLANKS_PER_LOG: u32 = 2;
 const REACH: f32 = 1.65;
 const REGROW: f32 = 40.;
 const SPEED: f32 = 4.5;
+const PICKUP: f32 = 0.5;
+pub const SWING: f32 = 0.3;
+pub const IMPACT: f32 = SWING / 2.;
+// Tree art is one tile wide and two tall, raised this far above its tile's centre.
+pub const TREE_RISE: f32 = 23. / 48.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point(pub f32, pub f32);
@@ -73,6 +80,20 @@ impl Point {
 pub struct Tree {
     pub at: Point,
     pub cooldown: f32,
+}
+
+impl Tree {
+    fn covers(&self, p: Point) -> bool {
+        (p.0 - self.at.0).abs() <= 0.5 && (p.1 - self.at.1 - TREE_RISE).abs() <= 1.
+    }
+}
+
+pub struct Swing {
+    pub elapsed: f32,
+    // World position in tile units, fixed when the swing starts.
+    pub aim: Point,
+    // Where the player stood then, so the drawn arc keeps its direction while walking.
+    pub from: Point,
 }
 
 #[derive(Default)]
@@ -162,7 +183,6 @@ impl Line {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
-    Tree(usize),
     Feeder,
     Mill,
 }
@@ -172,8 +192,9 @@ pub struct Game {
     pub machines: [Option<Point>; 2],
     pub player: Point,
     pub trees: Vec<Tree>,
-    pub wood: u32,
-    pub planks: u32,
+    pub drops: Vec<(Item, Point)>,
+    pub hotbar: Hotbar,
+    pub swing: Option<Swing>,
     pub line: Line,
 }
 
@@ -189,6 +210,9 @@ impl Game {
             player: Point(0., -2.),
             ..Self::default()
         };
+        game.hotbar.add(Item::Feeder, 1);
+        game.hotbar.add(Item::Mill, 1);
+        game.drops.push((Item::Axe, Point(2., -2.)));
         for (x, y) in [(-2, -2), (-5, 1), (-4, -3), (5, 2), (5, -2)] {
             game.plant(x, y);
         }
@@ -241,6 +265,7 @@ impl Game {
                 .trees
                 .iter()
                 .any(|tree| tree.cooldown == 0. && tree.at == p)
+            && !self.drops.iter().any(|&(_, at)| at == p)
     }
 
     pub fn connect(&mut self, route: Route) -> bool {
@@ -285,31 +310,60 @@ impl Game {
                 target = Some(kind);
             }
         }
-        for (i, t) in self.trees.iter().enumerate() {
-            if t.cooldown > 0. {
-                continue;
-            }
-            let distance = self.player.distance(t.at);
-            if distance <= best {
-                best = distance;
-                target = Some(Target::Tree(i));
-            }
-        }
         target
+    }
+
+    // The front tree under the point takes the aim, even when it is out of reach.
+    pub fn tree_at(&self, aim: Point) -> Option<usize> {
+        let (i, tree) = self
+            .trees
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.cooldown == 0. && t.covers(aim))
+            .min_by(|(_, a), (_, b)| a.at.1.total_cmp(&b.at.1))?;
+        (self.player.distance(tree.at) <= REACH).then_some(i)
+    }
+
+    pub fn swing_at(&mut self, aim: Point) {
+        if self.swing.is_none() && self.hotbar.held() == Some(Item::Axe) {
+            self.swing = Some(Swing {
+                elapsed: 0.,
+                aim,
+                from: self.player,
+            });
+        }
+    }
+
+    fn advance_swing(&mut self, dt: f32) {
+        let Some(mut swing) = self.swing.take() else {
+            return;
+        };
+        if self.hotbar.held() != Some(Item::Axe) {
+            return;
+        }
+        let before = swing.elapsed;
+        swing.elapsed += dt;
+        if before < IMPACT
+            && swing.elapsed >= IMPACT
+            && let Some(i) = self.tree_at(swing.aim)
+        {
+            self.trees[i].cooldown = REGROW;
+            self.hotbar.add(Item::Wood, 1);
+        }
+        if swing.elapsed < SWING {
+            self.swing = Some(swing);
+        }
     }
 
     pub fn interact(&mut self) {
         match self.target() {
-            Some(Target::Tree(i)) => {
-                self.trees[i].cooldown = REGROW;
-                self.wood += 1;
-            }
             Some(Target::Feeder) => {
-                self.line.stored += std::mem::take(&mut self.wood);
+                self.line.stored += self.hotbar.take(Item::Wood);
                 self.line.feed();
             }
             Some(Target::Mill) => {
-                self.planks += std::mem::take(&mut self.line.ready);
+                self.hotbar
+                    .add(Item::Planks, std::mem::take(&mut self.line.ready));
             }
             None => {}
         }
@@ -339,6 +393,18 @@ impl Game {
                 tree.cooldown = (tree.cooldown - dt).max(0.);
             }
         }
+        self.walk(dt, input);
+        self.drops.retain(|&(item, at)| {
+            let reached = self.player.distance(at) <= PICKUP;
+            if reached {
+                self.hotbar.add(item, 1);
+            }
+            !reached
+        });
+        self.advance_swing(dt);
+    }
+
+    fn walk(&mut self, dt: f32, input: Point) {
         let length = input.0.hypot(input.1);
         if length == 0. {
             return;
@@ -371,6 +437,7 @@ pub fn test_game() -> Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hotbar::Stack;
     const END: usize = TICKS_PER_TILE * BELT_LEN;
     const LAST_CENTER: usize = END - TICKS_PER_TILE / 2;
     #[test]
@@ -378,26 +445,64 @@ mod tests {
         let mut g = test_game();
         g.line = test_line();
         g.interact();
-        assert_eq!(g.wood, 0);
+        assert_eq!(g.hotbar.count(Item::Wood), 0);
         g.update(0.5, Point(-1., 0.));
-        assert_eq!(g.target(), Some(Target::Tree(0)));
-        g.interact();
-        g.interact();
-        assert_eq!(g.wood, 1);
+        g.hotbar.add(Item::Axe, 1);
+        g.hotbar.equip(2);
+        assert_eq!(chop(&mut g, Point(-2., -2.)), [0]);
+        assert_eq!(g.hotbar.count(Item::Wood), 1);
         g.update(0.33, Point(-1., 0.));
         g.update(0.25, Point(0., 1.));
         assert_eq!(g.target(), Some(Target::Feeder));
         g.interact();
-        assert_eq!((g.wood, g.line.logs.len()), (0, 1));
+        assert_eq!((g.hotbar.count(Item::Wood), g.line.logs.len()), (0, 1));
         g.update(1., Point(0., -1.));
         g.update(6., Point::default());
         g.interact();
-        assert_eq!((g.line.ready, g.planks), (2, 0));
+        assert_eq!((g.line.ready, g.hotbar.count(Item::Planks)), (2, 0));
         g.player = Point(MACHINE.0, MACHINE.1 - 1.);
-        g.wood = 1;
+        g.hotbar.take(Item::Wood);
+        g.hotbar.add(Item::Wood, 1);
         g.interact();
         g.interact();
-        assert_eq!((g.line.ready, g.planks, g.wood), (0, 2, 1));
+        assert_eq!(
+            (
+                g.line.ready,
+                g.hotbar.count(Item::Planks),
+                g.hotbar.count(Item::Wood)
+            ),
+            (0, 2, 1)
+        );
+    }
+
+    #[test]
+    fn collecting_nothing_creates_no_stack() {
+        let mut g = test_game();
+        g.player = Point(MACHINE.0, MACHINE.1 - 1.);
+        g.interact();
+        assert!(
+            !g.hotbar
+                .slots
+                .iter()
+                .flatten()
+                .any(|s| s.item == Item::Planks)
+        );
+    }
+
+    #[test]
+    fn loading_feeder_empties_wood_slot() {
+        let mut g = test_game();
+        g.player = Point(FEEDER.0, FEEDER.1 - 1.);
+        g.hotbar.add(Item::Wood, 3);
+        g.interact();
+        assert!(
+            !g.hotbar
+                .slots
+                .iter()
+                .flatten()
+                .any(|s| s.item == Item::Wood)
+        );
+        assert_eq!(g.line.stored, 3);
     }
 
     #[test]
@@ -432,10 +537,10 @@ mod tests {
     fn processing_starts_only_after_delivery() {
         let mut g = Game {
             player: Point(-3., -1.),
-            wood: 1,
             line: test_line(),
             ..test_game()
         };
+        g.hotbar.add(Item::Wood, 1);
         g.interact();
         g.update(1.25, Point::default());
         assert_eq!(g.line.log_pose(0), Some((Point(-0.5, 0.), 0.)));
@@ -473,10 +578,10 @@ mod tests {
     fn backed_up_belt_drains_without_loss_or_overlap() {
         let mut g = Game {
             player: Point(-3., -1.),
-            wood: 20,
             line: test_line(),
             ..test_game()
         };
+        g.hotbar.add(Item::Wood, 20);
         g.interact();
         for tick in 0..(47 * 64) {
             if tick == 640 {
@@ -485,7 +590,7 @@ mod tests {
                 for (i, &ticks) in g.line.logs.iter().enumerate() {
                     assert_eq!(ticks, LAST_CENTER - i * TICKS_PER_TILE);
                 }
-                g.wood = 1;
+                g.hotbar.add(Item::Wood, 1);
                 g.interact();
             }
             let previous = g.line.logs.clone();
@@ -524,9 +629,9 @@ mod tests {
     fn rerouting_requeues_cargo_and_preserves_mill_progress() {
         let mut game = Game {
             player: Point(-3., -1.),
-            wood: 12,
             ..test_game()
         };
+        game.hotbar.add(Item::Wood, 12);
         game.interact();
         game.update(10., Point::default());
         assert_eq!(game.line.stored, 12);
@@ -552,6 +657,167 @@ mod tests {
     }
 
     #[test]
+    fn walking_over_the_axe_picks_it_up_once() {
+        let mut g = Game::new();
+        g.update(0.2, Point(1., 0.));
+        assert_eq!(g.drops.len(), 1);
+        g.update(0.2, Point(1., 0.));
+        assert!(g.drops.is_empty());
+        assert_eq!(
+            g.hotbar.slots[2],
+            Some(Stack {
+                item: Item::Axe,
+                count: 1
+            })
+        );
+        assert_eq!(g.hotbar.equipped, None);
+        g.update(0.5, Point::default());
+        assert_eq!(g.hotbar.count(Item::Axe), 1);
+    }
+
+    #[test]
+    fn standing_still_on_a_drop_picks_it_up() {
+        let mut g = Game::new();
+        g.player = g.drops[0].1;
+        g.update(0., Point::default());
+        assert_eq!(g.hotbar.count(Item::Axe), 1);
+    }
+
+    #[test]
+    fn machines_and_belts_cannot_cover_the_axe() {
+        let mut g = Game::new();
+        let axe = g.drops[0].1;
+        assert!(!g.place(0, axe));
+        assert!(!g.allows_belt(axe));
+        g.drops.clear();
+        assert!(g.place(0, axe));
+    }
+
+    // A player at the origin holding the axe, among the given trees.
+    fn lumberjack(trees: &[(i32, i32)]) -> Game {
+        let mut g = Game::default();
+        for &(x, y) in trees {
+            g.plant(x, y);
+        }
+        g.hotbar.add(Item::Axe, 1);
+        g.hotbar.equip(0);
+        g
+    }
+
+    // Swing at a point and run the swing out, returning the trees down afterwards.
+    fn chop(g: &mut Game, aim: Point) -> Vec<usize> {
+        g.swing_at(aim);
+        g.update(SWING, Point::default());
+        (0..g.trees.len())
+            .filter(|&i| g.trees[i].cooldown > 0.)
+            .collect()
+    }
+
+    #[test]
+    fn wood_arrives_once_at_impact() {
+        let mut g = lumberjack(&[(1, 0)]);
+        g.swing_at(Point(1., 0.));
+        g.update(IMPACT * 0.9, Point::default());
+        assert_eq!(g.hotbar.count(Item::Wood), 0);
+        g.update(IMPACT * 0.2, Point::default());
+        assert_eq!(g.hotbar.count(Item::Wood), 1);
+        assert_eq!(g.trees[0].cooldown, REGROW);
+        assert!(g.swing.is_some());
+        g.trees[0].cooldown = 0.;
+        g.update(SWING, Point::default());
+        assert_eq!(g.hotbar.count(Item::Wood), 1);
+        assert!(g.swing.is_none());
+    }
+
+    #[test]
+    fn one_slow_frame_covers_the_whole_swing() {
+        let mut g = lumberjack(&[(1, 0)]);
+        g.swing_at(Point(1., 0.));
+        g.update(5., Point::default());
+        assert_eq!(g.hotbar.count(Item::Wood), 1);
+        assert!(g.swing.is_none());
+    }
+
+    #[test]
+    fn a_second_click_does_not_restart_or_retarget_a_swing() {
+        let mut g = lumberjack(&[(1, 0), (-1, 0)]);
+        g.swing_at(Point(1., 0.));
+        g.update(0.1, Point::default());
+        g.swing_at(Point(-1., 0.));
+        assert_eq!(g.swing.as_ref().unwrap().elapsed, 0.1);
+        g.update(SWING, Point::default());
+        assert_eq!(g.hotbar.count(Item::Wood), 1);
+        assert_eq!((g.trees[0].cooldown > 0., g.trees[1].cooldown), (true, 0.));
+    }
+
+    #[test]
+    fn swinging_needs_the_axe_in_hand_throughout() {
+        let mut g = lumberjack(&[(1, 0)]);
+        g.hotbar.unequip();
+        assert!(chop(&mut g, Point(1., 0.)).is_empty());
+        g.hotbar.equip(0);
+        g.swing_at(Point(1., 0.));
+        g.hotbar.equip(1);
+        g.update(0.01, Point::default());
+        assert!(g.swing.is_none());
+        g.hotbar.equip(0);
+        g.update(SWING, Point::default());
+        assert_eq!(g.hotbar.count(Item::Wood), 0);
+    }
+
+    #[test]
+    fn reach_is_checked_at_impact() {
+        let mut g = lumberjack(&[(2, 0)]);
+        assert!(chop(&mut g, Point(2., 0.)).is_empty());
+        g.player = Point(0.5, 0.);
+        g.swing_at(Point(2., 0.));
+        g.update(IMPACT, Point(-1., 0.));
+        assert!(g.trees[0].cooldown == 0.);
+    }
+
+    #[test]
+    fn only_the_aimed_tree_is_felled() {
+        let mut g = lumberjack(&[(-1, 1), (0, 1)]);
+        assert_eq!(chop(&mut g, Point(-1., 1.)), [0]);
+    }
+
+    #[test]
+    fn missing_swings_give_nothing() {
+        let mut g = lumberjack(&[(1, 0), (4, 0)]);
+        assert!(chop(&mut g, Point(-1., 0.)).is_empty());
+        assert!(chop(&mut g, Point(4., 0.)).is_empty());
+        g.trees[0].cooldown = 1.;
+        assert_eq!(g.tree_at(Point(1., 0.)), None);
+        chop(&mut g, Point(1., 0.));
+        assert_eq!(g.hotbar.count(Item::Wood), 0);
+    }
+
+    #[test]
+    fn the_whole_sprite_is_clickable() {
+        let g = lumberjack(&[(0, 1)]);
+        for aim in [Point(0., 2.45), Point(0.45, 0.5), Point(-0.45, 1.)] {
+            assert_eq!(g.tree_at(aim), Some(0), "{aim:?}");
+        }
+        for aim in [Point(0., 2.5), Point(0., 0.45), Point(0.55, 1.)] {
+            assert_eq!(g.tree_at(aim), None, "{aim:?}");
+        }
+    }
+
+    #[test]
+    fn the_front_tree_wins_where_sprites_overlap() {
+        let mut g = lumberjack(&[(0, 2), (0, 1)]);
+        assert_eq!(chop(&mut g, Point(0., 2.)), [1]);
+        // With the front tree gone, the one behind is exposed, but it is too far.
+        assert_eq!(g.tree_at(Point(0., 2.)), None);
+        g.player = Point(0., 1.);
+        assert_eq!(g.tree_at(Point(0., 2.)), Some(0));
+        // A front tree out of reach still hides the reachable one behind it.
+        let g = lumberjack(&[(0, -1), (0, -2)]);
+        assert_eq!(g.tree_at(Point(0., -0.8)), None);
+        assert_eq!(g.tree_at(Point(0., 0.)), Some(0));
+    }
+
+    #[test]
     fn movement_and_limits() {
         let mut g = Game::default();
         g.update(0.1, Point(1., 1.));
@@ -566,7 +832,9 @@ mod tests {
         let mut g = test_game();
         g.update(1., Point(-1., 0.));
         assert!(g.player.0 > -1.5);
-        g.interact();
+        g.hotbar.add(Item::Axe, 1);
+        g.hotbar.equip(2);
+        assert_eq!(chop(&mut g, Point(-2., -2.)), [0]);
         g.player = g.trees[0].at;
         g.update(REGROW, Point::default());
         assert!(g.trees[0].cooldown > 0.);
@@ -576,15 +844,16 @@ mod tests {
     }
 
     #[test]
-    fn only_nearest_tree_is_harvested() {
-        let mut game = Game::default();
-        game.plant(-1, 1);
-        game.plant(0, 1);
-        game.interact();
-        assert_eq!(game.wood, 1);
-        assert_eq!(game.target(), Some(Target::Tree(0)));
-        game.update(REGROW, Point::default());
-        assert_eq!(game.target(), Some(Target::Tree(1)));
+    fn e_leaves_trees_alone() {
+        let mut g = lumberjack(&[(1, 0)]);
+        for equipped in [true, false] {
+            if !equipped {
+                g.hotbar.unequip();
+            }
+            assert_eq!(g.target(), None);
+            g.interact();
+            assert_eq!((g.trees[0].cooldown, g.hotbar.count(Item::Wood)), (0., 0));
+        }
     }
 
     #[test]

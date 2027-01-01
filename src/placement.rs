@@ -5,11 +5,19 @@ pub struct Installed;
 
 #[derive(Default)]
 pub struct Drag {
-    slot: Option<usize>,
-    ghost: Option<(Point, bool)>,
+    // Machine index, cell and validity of the placement ghost.
+    ghost: Option<(usize, Point, bool)>,
     endpoints: [Point; 2],
     path: Vec<Point>,
     preview: Vec<Entity>,
+}
+
+fn machine_index(item: Item) -> Option<usize> {
+    match item {
+        Item::Feeder => Some(0),
+        Item::Mill => Some(1),
+        Item::Axe | Item::Wood | Item::Planks => None,
+    }
 }
 
 fn machine_at(world: Vec2, endpoints: [Point; 2]) -> Option<Point> {
@@ -126,12 +134,27 @@ fn panel_position(at: Point, route: &Route) -> Vec2 {
         .unwrap()
 }
 
-pub fn drag_belt(
+pub fn cursor_world(window: &Window, camera: &Camera, transform: &GlobalTransform) -> Option<Vec2> {
+    camera
+        .viewport_to_world_2d(transform, window.cursor_position()?)
+        .ok()
+}
+
+// Where a click here would aim a swing. A connectable machine takes the click for its belt.
+pub fn swing_aim(game: &Game, world: Vec2) -> Option<Point> {
+    let belt = game
+        .endpoints()
+        .is_some_and(|ends| machine_at(world, ends).is_some());
+    (!belt).then_some(Point(world.x / TILE, world.y / TILE))
+}
+
+pub fn pointer(
     mut commands: Commands,
     mut drag: Local<Drag>,
     mut session: ResMut<Session>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    item_drag: Res<hud::ItemDrag>,
     windows: Query<&Window>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
     installed: Query<Entity, With<Installed>>,
@@ -142,56 +165,56 @@ pub fn drag_belt(
     let Ok((camera, transform)) = cameras.single() else {
         return;
     };
+    let machine = session.0.hotbar.held().and_then(machine_index);
+    // An item on the cursor hides the ghost, and its cancel leaves the machine held.
+    if item_drag.blocks_world() {
+        drag.clear(&mut commands);
+        drag.path.clear();
+        return;
+    }
     if !window.focused
         || keys.just_pressed(KeyCode::Escape)
         || mouse.just_pressed(MouseButton::Right)
     {
         drag.clear(&mut commands);
         drag.path.clear();
-        drag.slot = None;
+        if machine.is_some() {
+            session.0.hotbar.unequip();
+        }
         return;
     }
-    let cursor = window.cursor_position();
-    let clicked = cursor.filter(|_| mouse.just_pressed(left)).and_then(|p| {
-        (0..2).find(|&slot| {
-            (p - Vec2::new(51. + 68. * slot as f32, 111.))
-                .abs()
-                .max_element()
-                <= 30.
-        })
-    });
-    let selected = [KeyCode::Digit1, KeyCode::Digit2]
-        .iter()
-        .position(|&k| keys.just_pressed(k))
-        .or(clicked);
-    if let Some(slot) = selected {
+    let over_bar = window
+        .cursor_position()
+        .is_some_and(|p| hud::over_bar(window.size(), p));
+    let pressed = mouse.just_pressed(left) && !over_bar;
+    // Equipping a machine ends a belt drag, and putting it away removes its ghost.
+    if (machine.is_some() && !drag.path.is_empty()) || (machine.is_none() && drag.ghost.is_some()) {
         drag.clear(&mut commands);
         drag.path.clear();
-        drag.slot = Some(slot);
     }
-    if drag.path.is_empty() && drag.slot.is_none() && !mouse.just_pressed(left) {
+    if drag.path.is_empty() && machine.is_none() && !pressed {
         return;
     }
-    let world = cursor.and_then(|p| camera.viewport_to_world_2d(transform, p).ok());
+    let world = cursor_world(window, camera, transform);
     let factory = assets.load("factory.png");
-    if let Some(slot) = drag.slot {
-        let Some(p) = world.filter(|_| !cursor.is_some_and(|p| p.x < 226. && p.y < 144.)) else {
+    if let Some(slot) = machine {
+        let Some(p) = world.filter(|_| !over_bar) else {
             drag.clear(&mut commands);
             return;
         };
         let grid = (p / TILE).round();
         let at = Point(grid.x, grid.y);
-        if mouse.just_pressed(left) && clicked.is_none() && session.0.place(slot, at) {
+        if pressed && session.0.place(slot, at) {
             drag.clear(&mut commands);
-            drag.slot = None;
+            session.0.hotbar.unequip();
             rebuild(&mut commands, &session.0, &installed, &assets);
         } else {
             let valid = session.0.can_place(slot, at);
-            if drag.ghost == Some((at, valid)) {
+            if drag.ghost == Some((slot, at, valid)) {
                 return;
             }
             drag.clear(&mut commands);
-            drag.ghost = Some((at, valid));
+            drag.ghost = Some((slot, at, valid));
             let mut ghost = tile(&factory, 3, 8 - slot as u32, 1, MACHINE_SIZE);
             ghost.color = if valid {
                 Color::srgba(0.65, 1., 0.75, 0.8)
@@ -201,6 +224,10 @@ pub fn drag_belt(
             let t = Transform::from_translation((pos(at) + Vec2::Y * 9.).extend(110.));
             drag.preview.push(commands.spawn((ghost, t)).id());
         }
+        return;
+    }
+    if pressed && let Some(aim) = world.and_then(|p| swing_aim(&session.0, p)) {
+        session.0.swing_at(aim);
         return;
     }
     if !mouse.pressed(left) && !mouse.just_released(left) {
@@ -213,7 +240,7 @@ pub fn drag_belt(
     };
     drag.endpoints = endpoints;
     let hit = world.and_then(|p| machine_at(p, endpoints));
-    if mouse.just_pressed(left) {
+    if pressed {
         let Some(start) = hit else { return };
         drag.path = vec![start];
         drag.preview(&mut commands, &session.0, &factory);
@@ -287,7 +314,7 @@ fn rebuild(
             commands,
             &town,
             panel_position(at, &occupied).extend(100.),
-            &[count],
+            count,
         );
         commands.entity(panel).insert(Installed);
         if slot == 1 {
@@ -316,25 +343,28 @@ fn rebuild(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::input::mouse::AccumulatedMouseScroll;
     use bevy::render::camera::{ManualTextureViews, camera_system};
     use bevy::window::{PrimaryWindow, WindowCreated, WindowResized, WindowScaleFactorChanged};
     use simulation::{FEEDER, MACHINE};
 
-    #[test]
-    fn drag_preview_commit_cancel_and_reverse() {
+    // An 800x600 window with the camera on the map origin.
+    fn app() -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
             .init_resource::<ManualTextureViews>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<hud::ItemDrag>()
             .insert_resource(Session(Game::new()))
             .add_event::<WindowCreated>()
             .add_event::<WindowResized>()
             .add_event::<WindowScaleFactorChanged>()
             .add_systems(
                 Update,
-                (camera_system, drag_belt, move_logs, animate_belt).chain(),
+                (camera_system, hud::equip, pointer, move_logs, animate_belt).chain(),
             );
         let window = app
             .world_mut()
@@ -348,69 +378,432 @@ mod tests {
             ))
             .id();
         app.world_mut().spawn(Camera2d);
-        let step = |app: &mut App, p: Point, pressed: bool| {
+        (app, window)
+    }
+
+    // Move the cursor to a world position and run a frame.
+    fn step(app: &mut App, window: Entity, p: Point, pressed: bool) {
+        let world = app.world_mut();
+        let cursor = Vec2::new(400., 300.) + pos(p) * Vec2::new(1., -1.);
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(cursor));
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        if pressed {
+            mouse.press(MouseButton::Left);
+        } else {
+            mouse.release(MouseButton::Left);
+        }
+        app.update();
+    }
+
+    fn tap(app: &mut App, window: Entity, p: Point, key: KeyCode) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        step(app, window, p, false);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+    }
+
+    // The world position under the middle of a hotbar slot.
+    fn bar(slot: usize) -> Point {
+        let p = hud::slot_rect(Vec2::new(800., 600.), slot).center();
+        Point((p.x - 400.) / TILE, (300. - p.y) / TILE)
+    }
+
+    fn game(app: &App) -> &Game {
+        &app.world().resource::<Session>().0
+    }
+
+    fn sprites(app: &mut App) -> usize {
+        let world = app.world_mut();
+        world.query::<&Sprite>().iter(world).count()
+    }
+
+    #[test]
+    fn placing_unequips_so_a_later_click_moves_nothing() {
+        let (mut app, window) = app();
+        tap(&mut app, window, FEEDER, KeyCode::Digit1);
+        assert_eq!(sprites(&mut app), 1);
+        // An invalid cell keeps the machine held.
+        let player = game(&app).player;
+        step(&mut app, window, player, true);
+        step(&mut app, window, player, false);
+        assert_eq!(game(&app).hotbar.held(), Some(Item::Feeder));
+        step(&mut app, window, FEEDER, true);
+        assert_eq!(game(&app).hotbar.held(), None);
+        assert_eq!(game(&app).machines[0], Some(FEEDER));
+        step(&mut app, window, FEEDER, false);
+        step(&mut app, window, Point(0., 0.), true);
+        assert_eq!(game(&app).machines[0], Some(FEEDER));
+    }
+
+    #[test]
+    fn the_ghost_follows_the_held_machine() {
+        let (mut app, window) = app();
+        let ghost = |app: &mut App| {
             let world = app.world_mut();
-            let cursor = Vec2::new(400., 300.) + pos(p) * Vec2::new(1., -1.);
-            world
-                .get_mut::<Window>(window)
-                .unwrap()
-                .set_cursor_position(Some(cursor));
-            let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
-            mouse.clear();
-            if pressed {
-                mouse.press(MouseButton::Left);
-            } else {
-                mouse.release(MouseButton::Left);
-            }
-            app.update();
+            let sprites: Vec<_> = world.query::<&Sprite>().iter(world).collect();
+            assert!(sprites.len() <= 1);
+            sprites.first().map(|s| s.rect.unwrap().min.y)
         };
-        for (key, at) in [(KeyCode::Digit1, FEEDER), (KeyCode::Digit2, MACHINE)] {
+        tap(&mut app, window, FEEDER, KeyCode::Digit1);
+        assert_eq!(ghost(&mut app), Some(128.));
+        tap(&mut app, window, FEEDER, KeyCode::Digit2);
+        assert_eq!(ghost(&mut app), Some(112.));
+        step(&mut app, window, bar(4), false);
+        assert_eq!(ghost(&mut app), None);
+        step(&mut app, window, FEEDER, false);
+        assert_eq!(ghost(&mut app), Some(112.));
+        tap(&mut app, window, FEEDER, KeyCode::Digit3);
+        assert_eq!(ghost(&mut app), None);
+    }
+
+    #[test]
+    fn escape_right_click_and_focus_loss_stow_only_machines() {
+        let (mut app, window) = app();
+        app.world_mut()
+            .resource_mut::<Session>()
+            .0
+            .hotbar
+            .add(Item::Axe, 1);
+        for (digit, item) in [(KeyCode::Digit1, None), (KeyCode::Digit3, Some(Item::Axe))] {
+            tap(&mut app, window, FEEDER, digit);
+            tap(&mut app, window, FEEDER, KeyCode::Escape);
+            assert_eq!(game(&app).hotbar.held(), item);
+
+            tap(&mut app, window, FEEDER, digit);
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.press(MouseButton::Right);
+            app.update();
             app.world_mut()
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .press(key);
-            step(&mut app, at, false);
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .reset_all();
+            assert_eq!(game(&app).hotbar.held(), item);
+
+            tap(&mut app, window, FEEDER, digit);
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+            step(&mut app, window, FEEDER, false);
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+            assert_eq!(game(&app).hotbar.held(), item);
+            assert_eq!(sprites(&mut app), 0);
+        }
+    }
+
+    #[test]
+    fn the_bar_shields_the_world_and_equipping_a_machine_ends_a_drag() {
+        let (mut app, window) = app();
+        // A feeder hidden behind the first slot.
+        let under = Point(-4., -5.);
+        app.world_mut().resource_mut::<Session>().0.machines = [Some(under), Some(MACHINE)];
+        let press = Point(bar(0).0 + 0.25, bar(0).1 + 0.375);
+        assert!(machine_at(pos(press), [under, MACHINE]).is_some());
+        step(&mut app, window, press, true);
+        assert_eq!(sprites(&mut app), 0);
+        step(&mut app, window, press, false);
+        assert_eq!(game(&app).hotbar.held(), Some(Item::Feeder));
+        tap(&mut app, window, press, KeyCode::Escape);
+        // A drag that started in the world may pass over the bar.
+        step(&mut app, window, MACHINE, true);
+        step(&mut app, window, bar(3), true);
+        assert!(sprites(&mut app) > 0);
+        tap(&mut app, window, FEEDER, KeyCode::Digit2);
+        assert_eq!(sprites(&mut app), 1);
+        assert_eq!(game(&app).machines[1], Some(MACHINE));
+    }
+
+    fn equipped_and_items(app: &App) -> (Option<usize>, [Option<Item>; 3]) {
+        let h = &game(app).hotbar;
+        (h.equipped, [0, 1, 2].map(|i| h.slots[i].map(|s| s.item)))
+    }
+
+    const START: [Option<Item>; 3] = [Some(Item::Feeder), Some(Item::Mill), None];
+
+    fn near(p: Point, pixels: f32) -> Point {
+        Point(p.0 + pixels / TILE, p.1)
+    }
+
+    #[test]
+    fn a_wobble_is_a_click_and_a_drag_swaps_without_equipping() {
+        let (mut app, window) = app();
+        // A few pixels, even from the edge of a slot into the gap.
+        for (from, to) in [
+            (bar(1), near(bar(1), 4.)),
+            (near(bar(0), 28.), near(bar(0), 33.)),
+        ] {
+            app.world_mut().resource_mut::<Session>().0.hotbar.unequip();
+            step(&mut app, window, from, true);
+            step(&mut app, window, to, true);
+            step(&mut app, window, to, false);
+            assert!(game(&app).hotbar.held().is_some());
+        }
+        tap(&mut app, window, FEEDER, KeyCode::Escape);
+        step(&mut app, window, bar(0), true);
+        step(&mut app, window, bar(2), true);
+        step(&mut app, window, bar(2), false);
+        assert_eq!(
+            equipped_and_items(&app),
+            (None, [None, Some(Item::Mill), Some(Item::Feeder)])
+        );
+        // The held item stays held where it lands.
+        tap(&mut app, window, FEEDER, KeyCode::Digit2);
+        step(&mut app, window, bar(1), true);
+        step(&mut app, window, bar(0), true);
+        step(&mut app, window, bar(0), false);
+        assert_eq!(game(&app).hotbar.equipped, Some(0));
+        assert_eq!(game(&app).hotbar.held(), Some(Item::Mill));
+    }
+
+    #[test]
+    fn a_drag_released_elsewhere_changes_nothing_and_never_acts_on_the_world() {
+        let (mut app, window) = app();
+        app.add_systems(Update, highlight.after(pointer));
+        let highlight = app
+            .world_mut()
+            .spawn((Selector::Swing, Transform::default(), Visibility::Hidden))
+            .id();
+        arm(&mut app, window);
+        app.world_mut().resource_mut::<Session>().0.machines = [Some(FEEDER), Some(MACHINE)];
+        let before = equipped_and_items(&app);
+        // Over a tree, over a connectable machine, between slots and back on its own slot.
+        let gap = near(bar(1), 34.);
+        for end in [Point(-2., -1.), FEEDER, gap, bar(0)] {
+            step(&mut app, window, bar(0), true);
+            step(&mut app, window, Point(-2., -1.), true);
+            assert_eq!(
+                app.world().get::<Visibility>(highlight),
+                Some(&Visibility::Hidden)
+            );
+            step(&mut app, window, end, true);
+            step(&mut app, window, end, false);
+            assert_eq!(equipped_and_items(&app), before);
+        }
+        assert!(game(&app).swing.is_none());
+        assert_eq!(sprites(&mut app), 0);
+    }
+
+    #[test]
+    fn cancelling_a_drag_keeps_the_machine_held() {
+        let (mut app, window) = app();
+        let world_point = Point(-4., 2.);
+        for cancel in 0..3 {
+            tap(&mut app, window, world_point, KeyCode::Digit2);
+            assert_eq!(sprites(&mut app), 1);
+            step(&mut app, window, bar(0), true);
+            step(&mut app, window, world_point, true);
+            // No ghost under a dragged item.
+            assert_eq!(sprites(&mut app), 0);
+            let w = app.world_mut();
+            match cancel {
+                0 => w
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(KeyCode::Escape),
+                1 => w
+                    .resource_mut::<ButtonInput<MouseButton>>()
+                    .press(MouseButton::Right),
+                _ => w.get_mut::<Window>(window).unwrap().focused = false,
+            }
+            // step clears the mouse's edges first, so run the cancel frame directly.
+            app.update();
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .reset_all();
-            step(&mut app, at, true);
-            step(&mut app, at, false);
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Right);
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+            // Losing focus stows a held machine, as it does without a drag.
+            let held = (cancel < 2).then_some(Item::Mill);
+            assert_eq!(game(&app).hotbar.held(), held);
+            // The release that follows neither swaps nor equips.
+            step(&mut app, window, bar(3), true);
+            step(&mut app, window, bar(3), false);
+            assert_eq!(game(&app).hotbar.held(), held);
+            assert_eq!(equipped_and_items(&app).1, START);
+            assert_eq!(game(&app).machines, [None, None]);
+        }
+    }
+
+    #[test]
+    fn a_drag_ends_when_its_stack_empties() {
+        let (mut app, window) = app();
+        app.world_mut()
+            .resource_mut::<Session>()
+            .0
+            .hotbar
+            .add(Item::Wood, 2);
+        step(&mut app, window, bar(2), true);
+        step(&mut app, window, bar(4), true);
+        app.world_mut()
+            .resource_mut::<Session>()
+            .0
+            .hotbar
+            .take(Item::Wood);
+        step(&mut app, window, bar(4), true);
+        step(&mut app, window, bar(0), false);
+        assert_eq!(equipped_and_items(&app), (None, START));
+    }
+
+    #[test]
+    fn drag_preview_commit_cancel_and_reverse() {
+        let (mut app, window) = app();
+        for (key, at) in [(KeyCode::Digit1, FEEDER), (KeyCode::Digit2, MACHINE)] {
+            tap(&mut app, window, at, key);
+            step(&mut app, window, at, true);
+            step(&mut app, window, at, false);
         }
         assert_eq!(
             app.world().resource::<Session>().0.endpoints(),
             Some([FEEDER, MACHINE])
         );
-        step(&mut app, FEEDER, true);
-        step(&mut app, Point(0., 0.), true);
-        step(&mut app, Point(0., 2.), true);
+        step(&mut app, window, FEEDER, true);
+        step(&mut app, window, Point(0., 0.), true);
+        step(&mut app, window, Point(0., 2.), true);
         assert!(app.world().resource::<Session>().0.line.route.0.is_empty());
-        step(&mut app, MACHINE, false);
+        step(&mut app, window, MACHINE, false);
         assert_eq!(
             app.world().resource::<Session>().0.line.route,
             simulation::test_line().route
         );
-        step(&mut app, MACHINE, true);
-        step(&mut app, Point(1., 2.), false);
+        step(&mut app, window, MACHINE, true);
+        step(&mut app, window, Point(1., 2.), false);
         assert_eq!(
             app.world().resource::<Session>().0.line.route,
             simulation::test_line().route
         );
-        step(&mut app, MACHINE, true);
-        step(&mut app, Point(3., -1.), true);
-        step(&mut app, Point(-3., -1.), true);
-        step(&mut app, FEEDER, false);
+        step(&mut app, window, MACHINE, true);
+        step(&mut app, window, Point(3., -1.), true);
+        step(&mut app, window, Point(-3., -1.), true);
+        step(&mut app, window, FEEDER, false);
         let w = app.world_mut();
         let route = &w.resource::<Session>().0.line.route;
         assert_eq!(route.len(), 9);
         assert_eq!(route.0[0], FEEDER);
         assert_eq!(w.query::<&BeltLog>().iter(w).count(), 9);
-        // Click the feeder icon, then relocate it. The old belt must disappear.
-        let icon = Point((51. - 400.) / TILE, (300. - 111.) / TILE);
-        step(&mut app, icon, true);
-        step(&mut app, icon, false);
-        step(&mut app, Point(-4., 0.), true);
+        // Equip the feeder from the bar, then relocate it. The old belt must disappear.
+        step(&mut app, window, bar(0), true);
+        step(&mut app, window, bar(0), false);
+        step(&mut app, window, Point(-4., 0.), true);
         let w = app.world_mut();
         assert_eq!(w.resource::<Session>().0.machines[0], Some(Point(-4., 0.)));
         assert_eq!(w.query::<&BeltLog>().iter(w).count(), 0);
+    }
+
+    // Stand beside the first tree with the axe in hand.
+    fn arm(app: &mut App, window: Entity) {
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.player = Point(-1., -2.);
+        g.hotbar.add(Item::Axe, 1);
+        tap(app, window, Point(0., 0.), KeyCode::Digit3);
+    }
+
+    // Click, then run the swing out, returning the trees down.
+    fn click(app: &mut App, window: Entity, p: Point) -> Vec<usize> {
+        step(app, window, p, true);
+        step(app, window, p, false);
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.update(simulation::SWING, Point::default());
+        (0..g.trees.len())
+            .filter(|&i| g.trees[i].cooldown > 0.)
+            .collect()
+    }
+
+    #[test]
+    fn a_click_with_the_axe_harvests_the_tree_under_the_cursor() {
+        let (mut app, window) = app();
+        arm(&mut app, window);
+        // Beside the tree: a swing, but a miss.
+        step(&mut app, window, Point(-2., -2.6), true);
+        assert!(game(&app).swing.is_some());
+        step(&mut app, window, Point(-2., -2.6), false);
+        assert!(click(&mut app, window, Point(-2., -2.6)).is_empty());
+        // The crown counts, and no machine has to be placed.
+        assert_eq!(click(&mut app, window, Point(-2., -0.8)), [0]);
+        assert_eq!(game(&app).hotbar.count(Item::Wood), 1);
+    }
+
+    #[test]
+    fn the_highlighted_tree_is_the_one_felled() {
+        let (mut app, window) = app();
+        app.add_systems(Update, highlight.after(pointer));
+        let highlight = app
+            .world_mut()
+            .spawn((Selector::Swing, Transform::default(), Visibility::Hidden))
+            .id();
+        arm(&mut app, window);
+        let mut hits = 0;
+        for x in -14..=2 {
+            for y in -14..=2 {
+                let p = Point(x as f32 * 0.25, y as f32 * 0.25);
+                for tree in &mut app.world_mut().resource_mut::<Session>().0.trees {
+                    tree.cooldown = 0.;
+                }
+                step(&mut app, window, p, false);
+                let w = app.world();
+                let shown =
+                    (*w.get::<Visibility>(highlight).unwrap() == Visibility::Visible).then(|| {
+                        w.get::<Transform>(highlight)
+                            .unwrap()
+                            .translation
+                            .truncate()
+                    });
+                let felled = click(&mut app, window, p);
+                let expected = felled
+                    .first()
+                    .map(|&i| pos(game(&app).trees[i].at) + Vec2::Y * 23.);
+                assert_eq!(shown, expected, "{p:?}");
+                hits += felled.len();
+            }
+        }
+        assert!(hits > 0);
+        // No highlight without the axe.
+        tap(&mut app, window, Point(-2., -2.), KeyCode::Digit4);
+        assert_eq!(
+            app.world().get::<Visibility>(highlight),
+            Some(&Visibility::Hidden)
+        );
+    }
+
+    #[test]
+    fn the_bar_and_a_placement_click_do_not_swing() {
+        let (mut app, window) = app();
+        app.add_systems(Update, highlight.after(pointer));
+        let highlight = app
+            .world_mut()
+            .spawn((Selector::Swing, Transform::default(), Visibility::Hidden))
+            .id();
+        arm(&mut app, window);
+        // A tree in reach, hidden behind the first slot.
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.trees[0].at = Point(-4., -5.);
+        g.player = Point(-4., -4.);
+        assert_eq!(g.tree_at(bar(0)), Some(0));
+        step(&mut app, window, bar(0), false);
+        assert_eq!(
+            app.world().get::<Visibility>(highlight),
+            Some(&Visibility::Hidden)
+        );
+        step(&mut app, window, bar(0), true);
+        assert!(game(&app).swing.is_none());
+        step(&mut app, window, bar(0), false);
+        assert_eq!(game(&app).hotbar.held(), Some(Item::Feeder));
+        step(&mut app, window, FEEDER, true);
+        assert_eq!(game(&app).machines[0], Some(FEEDER));
+        assert!(game(&app).swing.is_none());
+    }
+
+    #[test]
+    fn a_press_on_a_connectable_machine_starts_a_belt_instead_of_swinging() {
+        let (mut app, window) = app();
+        arm(&mut app, window);
+        app.world_mut().resource_mut::<Session>().0.machines = [Some(FEEDER), Some(MACHINE)];
+        step(&mut app, window, FEEDER, true);
+        assert!(game(&app).swing.is_none());
+        assert!(sprites(&mut app) > 0);
     }
 
     #[test]
@@ -445,6 +838,9 @@ mod tests {
         game.trees[0].cooldown = 1.;
         extend(&mut drag.path, Point(3., -2.), drag.endpoints);
         extend(&mut drag.path, MACHINE, drag.endpoints);
+        // The axe lies on this row.
+        assert!(!game.connect(drag.route()));
+        game.drops.clear();
         assert!(game.connect(drag.route()));
         game.update(5., Point::default());
         assert!(game.trees[0].cooldown > 0.);
