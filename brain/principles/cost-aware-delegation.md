@@ -9,4 +9,6 @@ Every delegation boundary has a budget. Account for delegation overhead itself, 
 - **Front-load context to avoid rediscovery costs:** Every piece of analysis withheld is a turn wasted. Cost of a longer prompt is one read; cost of rediscovery is multiple turns
 - **Hard-cap scope:** Limit files per phase. One function/type + tests per unit of work. Without caps, work expands
 - **Account for coordination overhead:** Team coordination costs turns. Direct task delegation returns results without coordination tax
+- **Match the model to the work:** Give mechanical, fully specified work to the cheapest capable model, integration work to a mid-tier one, and keep review with the lead. Batch consecutive phases that edit the same files into one run
+- **Fix shared names up front:** When later runs build on earlier ones, put type and function names in the first brief, so each run starts from a known interface
 - **Exit smart, not late:** Commit passing work before your budget runs out, not at the last moment

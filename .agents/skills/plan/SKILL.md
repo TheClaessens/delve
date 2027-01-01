@@ -33,7 +33,9 @@ Read `brain/principles.md`. Follow every `[[wikilink]]` and read each linked pri
 
 ## Step 2 — Define Scope and Constraints
 
-Ask the user (with `AskUserQuestion` in Claude Code, directly in Codex) to resolve ambiguity before exploring the codebase:
+First take a brief look at the code the request touches: its current controls, state and entry points. A handful of searches is enough. Existing behavior often conflicts with the request, and naming that conflict makes a better question than asking about scope in general.
+
+Then ask the user (with `AskUserQuestion` in Claude Code, directly in Codex) to resolve ambiguity before the full exploration in Step 3:
 
 - What is in scope vs explicitly out of scope?
 - Are there constraints (dependencies, platform requirements, existing patterns to preserve)?
