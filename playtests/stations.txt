@@ -1,5 +1,5 @@
 # A crafting bench and an anvil beside a furnace and a tree, and both with a bronze sword in the
-# bar. E does nothing at a station, and what you carry stays in the bar.
+# bar. E at a station opens its recipes and closes them again, and what you carry stays in the bar.
 empty
 player 0,-2
 tree -3,0
@@ -18,12 +18,17 @@ snap placed
 walk 1,-1
 press 4
 press E
+expect crafting open
 expect wood 8
 expect bench idle
+press E
+expect crafting closed
 walk 3,-1
 press E
+expect crafting open
 expect wood 8
 expect anvil idle
+press E
 scroll -2 Control
 wait 1
 expect zoom 5

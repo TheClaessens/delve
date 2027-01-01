@@ -29,7 +29,7 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 
 ## Crafting
 
-`C`, or the button above the left end of the bar, opens and closes the recipes of your hands, also without `./dev`. A click on a product crafts it. `Escape` and a right click close the panel before they do anything else.
+`C`, or the button above the left end of the bar, opens and closes the recipes of your hands, also without `./dev`. `E` at a crafting bench or an anvil does the same for the recipes of that station, and walking out of reach closes them. A click on a product crafts it. `Escape` and a right click close the panel before they do anything else. On a gamepad the north button is `C` and the west button is `E`.
 
 ## Pause menu
 

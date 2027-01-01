@@ -21,7 +21,7 @@ const DIM: f32 = 0.3;
 const CHOICE: f32 = 60.;
 // An ingredient is its icon at twice the size of its art, and the number needed.
 const COST_ICON: f32 = 32.;
-const COST: f32 = 54.;
+const COST: f32 = 56.;
 
 #[derive(Resource, Default)]
 pub struct Crafting {
@@ -288,11 +288,15 @@ fn panel(commands: &mut Commands, game: &Game, workplace: Workplace, assets: &As
 // Draws the panel anew only when it is for another workplace. `refresh` keeps it up to date.
 pub fn show(
     mut commands: Commands,
-    crafting: Res<Crafting>,
+    mut crafting: ResMut<Crafting>,
     session: Res<Session>,
     assets: Res<AssetServer>,
     panels: Query<(Entity, &Panel)>,
 ) {
+    // Walking away from a station or taking it back closes its panel.
+    if crafting.open.is_some_and(|at| !session.0.in_reach(at)) {
+        crafting.open = None;
+    }
     let drawn = panels.iter().next();
     if drawn.map(|(_, panel)| panel.0) == crafting.open {
         return;
@@ -387,6 +391,7 @@ pub fn refresh(
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
+    use crate::catalog::MachineKind;
     use dev::scenario::Scenario;
     use dev::script::Run;
 
@@ -491,6 +496,68 @@ mod tests {
         then(&mut run, "click recipe:axe\nexpect wood 0\nuntil axe 1");
         assert_eq!(lacking(&mut run).1, 5);
         assert_eq!(rows(&mut run), before);
+    }
+
+    fn open(run: &Run) -> Option<Workplace> {
+        run.stage.world().resource::<Crafting>().open
+    }
+
+    // The station that the open panel belongs to.
+    fn station(run: &Run) -> Option<MachineKind> {
+        let Some(Workplace::Machine(id)) = open(run) else {
+            return None;
+        };
+        run.stage.game().factory.get(id).map(|m| m.kind)
+    }
+
+    #[test]
+    fn e_and_c_switch_between_the_lists_and_the_same_key_closes() {
+        let mut run = run(
+            "empty\nplayer 0,0\nbench -1,0\nanvil 1,1\nfurnace 1,-1\n---\n\
+             walk -1,1\npress E",
+        );
+        assert_eq!(station(&run), Some(MachineKind::Bench));
+        then(&mut run, "press C");
+        assert_eq!(open(&run), Some(Workplace::Hands));
+        then(&mut run, "press E");
+        assert_eq!(station(&run), Some(MachineKind::Bench));
+        then(&mut run, "press E");
+        assert_eq!(open(&run), None);
+        // At another station, E switches to its list.
+        then(
+            &mut run,
+            "press E\nwalk 1,2\nexpect crafting closed\npress E",
+        );
+        assert_eq!(station(&run), Some(MachineKind::Anvil));
+        then(
+            &mut run,
+            "press Escape\nexpect crafting closed\nexpect running",
+        );
+        // A machine that does not craft is operated as before.
+        then(&mut run, "walk 2,-1\npress E\nexpect crafting closed");
+    }
+
+    #[test]
+    fn walking_out_of_reach_closes_the_panel_of_a_station_but_not_of_the_hands() {
+        let mut run = run(
+            "empty\nplayer 0,0\nbench 1,0\n---\npress E\nexpect crafting open\n\
+             walk -0.5,0\nexpect crafting open\nwalk -0.8,0\nexpect crafting closed\n\
+             walk 0,0\nexpect crafting closed\npress C\nwalk -4,0\nexpect crafting open",
+        );
+        assert_eq!(open(&run), Some(Workplace::Hands));
+        then(&mut run, "press E");
+        assert_eq!(open(&run), Some(Workplace::Hands));
+    }
+
+    #[test]
+    fn taking_a_station_back_closes_its_panel() {
+        let mut run = run(
+            "empty\nplayer 0,0\nbench 1,0\ngive pickaxe\nhold pickaxe\n---\n\
+             press E\nexpect crafting open\nclick 1,0\nwait 0.5\nclick\nwait 0.5\n\
+             expect crafting open\nclick\nuntil bench 1\nexpect crafting closed",
+        );
+        assert_eq!(open(&run), None);
+        then(&mut run, "press E\nexpect crafting closed");
     }
 
     #[test]

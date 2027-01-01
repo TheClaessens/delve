@@ -137,7 +137,6 @@ pub struct Patch {
 pub enum Workplace {
     Hands,
     // The id of a station.
-    #[cfg_attr(not(test), allow(dead_code))]
     Machine(u32),
 }
 
@@ -682,7 +681,6 @@ impl Game {
     }
 
     // Whether the player can use this workplace from where they stand.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn in_reach(&self, workplace: Workplace) -> bool {
         self.workbench(workplace).is_some()
     }

@@ -26,9 +26,9 @@ use bevy::input_focus::pointer_focus::PointerFocusPlugin;
 use bevy::settings::SettingsPlugin;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
-use catalog::Item;
+use catalog::{Item, Work};
 use factory::{Belt, Route};
-use simulation::{EDGE, Event, Game, IMPACT, Point, SWING, Target};
+use simulation::{EDGE, Event, Game, IMPACT, Point, SWING, Target, Workplace};
 
 const TILE: f32 = 48.;
 // The lower rail shifts the horizontal tread two source pixels above center.
@@ -270,11 +270,23 @@ fn play(
     stick: Res<gamepad::Stick>,
     time: Res<Time>,
     mut session: ResMut<Session>,
+    mut crafting: ResMut<crafting::Crafting>,
 ) {
     let walk = walking(&keys, &stick);
     session.0.update(time.delta_secs(), Point(walk.x, walk.y));
     if keys.just_pressed(KeyCode::KeyE) {
-        session.0.interact();
+        operate(&mut session.0, &mut crafting);
+    }
+}
+
+// What E does with the nearest machine in reach: a station shows its recipes, and any other is
+// emptied and filled.
+fn operate(game: &mut Game, crafting: &mut crafting::Crafting) {
+    let nearest = game.target().and_then(|id| game.factory.get(id));
+    let station = nearest.filter(|m| m.kind.spec().work == Work::Crafts);
+    match station.map(|m| m.id) {
+        Some(id) => crafting.toggle(Workplace::Machine(id)),
+        None => game.interact(),
     }
 }
 

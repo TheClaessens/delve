@@ -1,0 +1,50 @@
+# From a bench and an anvil to a bronze sword. E at the bench shows its recipes: craft the
+# furnace and set it down beside you. Fill it with E, and take the bars once it is done. E at
+# the anvil then makes the sword. Each panel shows its station at the top, and walking away
+# closes it.
+empty
+player 0,0
+bench -1,0
+anvil 3,0
+give wood 6
+give stone 12
+give bronze-ore 3
+---
+expect crafting closed
+press E
+expect crafting open
+wait 0.2
+snap bench
+click recipe:furnace
+until furnace 1
+expect wood 2
+expect stone 2
+expect crafting open
+press E
+expect crafting closed
+press 4
+expect holding furnace
+click 1,-1
+expect furnace at 1,-1
+walk 1,0
+press E
+expect furnace working
+until furnace ready 3
+press E
+expect bronze-bar 3
+walk 2,0
+press E
+expect crafting open
+wait 0.2
+snap anvil
+point recipe:bronze-sword
+wait 0.1
+snap hover
+click
+until bronze-sword 1
+expect wood 0
+expect bronze-bar 0
+wait 0.2
+snap sword
+walk 0,0
+expect crafting closed
