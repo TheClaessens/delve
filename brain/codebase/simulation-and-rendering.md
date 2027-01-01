@@ -7,6 +7,8 @@
 - `placement::swing_aim` and `Game::tree_at` decide both the tree highlight and the swing target. Keep them shared.
 - Everything that stands on the ground is depth-sorted by row: trees at `50 - y`, the worker at `50.5 - y`, machines at `49.9 - y`. Keep child offsets well below 1 so they do not cover the next row.
 - `src/trees.rs` owns how trees look. A tree sprite is anchored at the foot of its trunk, so its `Transform` is not the art's centre. It has an `AnimationPlayer` only while it falls or grows, which keeps an idle map free of animation work.
+- Trees sway in `assets/shaders/wind.wesl`. `src/wind.rs` makes the sprite rect wider than its tile and the shader cuts the margin, so keep the two margins equal. The material has data it never reads because only a bindless material lets gold and green trees batch.
+- Shader time (`globals.time`) follows the virtual clock and wraps after an hour, so every wave needs a whole number of cycles per hour.
 - Wheel units differ by platform. macOS sends trackpads as pixels and mouse notches as speed-scaled lines. Windows touchpads send fractions of a line.
 - Solid placements are refused on `Game.drops`, otherwise a machine could make a ground item unreachable.
 - `src/placement.rs` converts pointer input to a grid path. A preview may include a temporary endpoint. Committed routes run from feeder to mill regardless of drag direction.

@@ -14,6 +14,7 @@ use bevy::render::{
     settings::WgpuSettings,
     view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use bevy::shader::Shader;
 use bevy::time::TimeUpdateStrategy;
 use bevy::transform::TransformSystems;
 use bevy::winit::WinitPlugin;
@@ -168,13 +169,19 @@ impl Stage {
             .with_child((block(8., 8., 0xffffff), Transform::from_xyz(0., 0., 1.)));
         let sheets = ["town.png", "factory.png"]
             .map(|name| world.resource::<AssetServer>().load::<Image>(name));
+        let shader = world.resource::<AssetServer>().load::<Shader>(wind::SHADER);
         let start = Instant::now();
         while !sheets
             .iter()
             .all(|s| self.app.world().resource::<AssetServer>().is_loaded(s))
+            || !self
+                .app
+                .world()
+                .resource::<AssetServer>()
+                .is_loaded(&shader)
         {
             if start.elapsed() > Duration::from_secs(20) {
-                return Err("The sprite sheets did not load.".into());
+                return Err("The sprite sheets or the shader did not load.".into());
             }
             self.still();
         }

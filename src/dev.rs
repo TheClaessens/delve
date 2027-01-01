@@ -5,7 +5,7 @@ mod live;
 mod recording;
 mod scenario;
 mod script;
-mod stage;
+pub(crate) mod stage;
 
 use super::*;
 use scenario::Scenario;

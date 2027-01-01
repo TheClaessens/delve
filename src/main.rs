@@ -5,6 +5,7 @@ mod hud;
 mod placement;
 mod simulation;
 mod trees;
+mod wind;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
@@ -85,7 +86,7 @@ fn windowed(game: Game) -> App {
 }
 
 fn install(app: &mut App, game: Game) {
-    app.add_plugins(trees::plugin)
+    app.add_plugins((trees::plugin, wind::plugin))
         .insert_resource(Session(game))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
