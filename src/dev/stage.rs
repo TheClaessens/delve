@@ -8,7 +8,9 @@ use bevy::audio::{AudioLoader, AudioPlugin, AudioSource};
 use bevy::camera::{RenderTarget, visibility::VisibilitySystems};
 use bevy::gilrs::GilrsPlugin;
 use bevy::input::InputSystems;
+use bevy::input_focus::pointer_focus::PointerFocusPlugin;
 use bevy::log::{Level, LogPlugin};
+use bevy::picking::PickingSystems;
 use bevy::render::{
     RenderPlugin,
     pipelined_rendering::PipelinedRenderingPlugin,
@@ -19,6 +21,7 @@ use bevy::render::{
 use bevy::time::TimeUpdateStrategy;
 use bevy::ui::{IsDefaultUiCamera, UiSystems};
 use bevy::winit::WinitPlugin;
+use pause::{Control, THUMB_WIDTH};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -96,7 +99,9 @@ impl Stage {
             // Draws each frame before `update` returns.
             .disable::<PipelinedRenderingPlugin>()
             // It would wait for a run loop that does not exist here.
-            .disable::<TerminalCtrlCHandlerPlugin>();
+            .disable::<TerminalCtrlCHandlerPlugin>()
+            // As in the windowed game.
+            .disable::<PointerFocusPlugin>();
         // Only pictures can hit asset and shader problems worth reading about.
         app.add_plugins(if draws {
             plugins.set(LogPlugin {
@@ -119,7 +124,10 @@ impl Stage {
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
             .add_systems(
                 PreUpdate,
-                apply.after(InputSystems).before(gamepad::translate),
+                apply
+                    .after(InputSystems)
+                    .before(gamepad::translate)
+                    .before(PickingSystems::ProcessInput),
             )
             .add_systems(
                 PostUpdate,
@@ -181,6 +189,8 @@ impl Stage {
             BorderColor::all(rgb(0x302432)),
             BackgroundColor(Color::WHITE),
             GlobalZIndex(2),
+            // Or it would take every click for itself.
+            Pickable::IGNORE,
             Visibility::Hidden,
         ));
         let sheets = ["town.png", "factory.png"]
@@ -214,6 +224,28 @@ impl Stage {
 
     pub fn game(&self) -> &Game {
         &self.app.world().resource::<Session>().0
+    }
+
+    pub fn world(&self) -> &World {
+        self.app.world()
+    }
+
+    // The cursor position that points at a control of the pause panel. `along` is a value on
+    // the slider, from 0 to 1.
+    pub fn control(&mut self, control: Control, along: f32) -> Result<Vec2, String> {
+        let world = self.app.world_mut();
+        let mut controls = world.query::<(&Control, &ComputedNode, &UiGlobalTransform)>();
+        let (_, node, at) = controls
+            .iter(world)
+            .find(|c| *c.0 == control)
+            .ok_or("the game is not paused")?;
+        let scale = node.inverse_scale_factor();
+        let mut point = at.translation * scale;
+        if control == Control::Volume {
+            let travel = node.size().x * scale - THUMB_WIDTH;
+            point.x += (along - 0.5) * travel;
+        }
+        Ok(point)
     }
 
     fn window(&mut self) -> &Window {

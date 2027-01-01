@@ -4,11 +4,14 @@ mod gamepad;
 mod ground;
 mod hotbar;
 mod hud;
+mod pause;
 mod placement;
 mod save;
 mod simulation;
 mod sound;
 mod trees;
+use bevy::input_focus::pointer_focus::PointerFocusPlugin;
+use bevy::settings::SettingsPlugin;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
@@ -95,8 +98,12 @@ fn windowed(game: Game) -> App {
             .set(WindowPlugin {
                 primary_window: Some(window()),
                 ..default()
-            }),
-    );
+            })
+            // A clicked button would take Enter and Space, which a recording cannot replay.
+            .disable::<PointerFocusPlugin>(),
+    )
+    // Reads and writes the player's settings, so runs without a window leave it out.
+    .add_plugins(SettingsPlugin::new(pause::APP_NAME));
     install(&mut app, game);
     app
 }
@@ -108,20 +115,19 @@ fn install(app: &mut App, game: Game) {
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
         .add_message::<Happened>()
-        .add_plugins(sound::plugin)
-        .add_plugins(gamepad::plugin)
+        .add_plugins((sound::plugin, gamepad::plugin, pause::plugin))
         .add_systems(Startup, (setup, hud::spawn, placement::restore))
         .add_systems(
             Update,
             (
-                play,
+                play.run_if(pause::playing),
                 follow,
-                hud::equip,
-                placement::pointer,
+                hud::equip.run_if(pause::playing),
+                placement::pointer.run_if(pause::playing),
                 announce,
-                draw,
-                highlight,
-                bob_drops,
+                draw.run_if(pause::playing),
+                highlight.run_if(pause::playing),
+                bob_drops.run_if(pause::playing),
                 move_logs,
                 animate_belt,
                 counts,

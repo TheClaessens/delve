@@ -25,13 +25,17 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 
 `M` mutes and unmutes the game, also without `./dev`. Runs without a window are silent and open no audio device.
 
+## Pause menu
+
+`Escape` pauses when it has no drag or held machine to cancel, also without `./dev`. The panel continues the game, sets the volume and toggles fullscreen, and `F11` does that too. A windowed game keeps these three settings between runs. Runs without a window always start with the defaults.
+
 ## Live controls
 
 `./dev` and `./dev play` add these keys to the game. `./run.command` does not have them. They work while the window has focus, and are the same keys on QWERTY and AZERTY.
 
 | Key | Effect |
 | --- | --- |
-| `P` | Pauses and continues. You can still place things and press `E` |
+| `P` | Pauses and continues. You can still place things and press `E`. `P` and `N` do nothing while the pause menu is open |
 | `N` | While paused, plays one frame of 1/60 s |
 | `I`, `O` | Slower and faster: 0.1x, 0.25x, 0.5x, 1x, 2x, 4x, 8x |
 | `Backspace` | Starts again and reads the scenario file again. A file with a mistake keeps the current game |
@@ -50,7 +54,7 @@ A recording is a scenario with one `frame` step for each frame, so it works ever
 - `./dev video captures/report-1.txt last 10` films the last ten seconds.
 - `./dev test captures/report-1.txt` plays it again and fails if the game panics.
 
-The same build replays a recording exactly. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.
+The same build replays a recording exactly. Time stands still in the pause menu, so a video of a recording skips it. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.
 
 ## Scripts
 
@@ -61,8 +65,9 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | Step | Effect |
 | --- | --- |
 | `walk 3,-1 3,1` | Holds the movement keys until the player arrives at each stop. It does not walk around obstacles |
-| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `7`, `Up Down Left Right`, `Escape` |
+| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `7`, `Up Down Left Right`, `Escape`, `F11` |
 | `point 5,-2`, `point slot:3` | Moves the cursor to a tile or a hotbar slot |
+| `click play`, `drag volume:1 volume:0.3` | Works the pause menu: `play`, `mute`, `fullscreen` and a volume from 0 to 1 |
 | `click`, `click 5,-2` | Clicks where the cursor is, or points first. `right-click` works only where the cursor is |
 | `drag -3,0 0,0 0,2 3,2` | Presses at the first spot and releases at the last |
 | `scroll 2` | Scrolls forward through the hotbar. A negative number scrolls back |
@@ -83,3 +88,4 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 - `player 3,-1`
 - `mill at 3,2`, `feeder at nowhere`
 - `tree 5,2 standing`, `tree 5,2 felled`
+- `paused`, `running`, `volume 0.3`, `muted`, `unmuted`, `fullscreen`, `windowed`

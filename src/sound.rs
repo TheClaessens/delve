@@ -3,6 +3,7 @@ use super::*;
 use crate::simulation::noise;
 use bevy::audio::{SpatialScale, Volume as Gain};
 use bevy::input::keyboard::Key;
+use bevy::settings::{ReflectSettingsGroup, SettingsGroup};
 use std::collections::HashMap;
 
 const FILES: [&str; 9] = [
@@ -14,8 +15,10 @@ const HUM: f32 = 0.35;
 // Seconds to fade the hum, because cutting a loop off mid-wave clicks.
 const FADE: f32 = 0.15;
 
-// How loud the game is.
-#[derive(Resource)]
+// How loud the game is. Kept between runs.
+#[derive(Resource, SettingsGroup, Reflect)]
+#[reflect(Resource, SettingsGroup, Default)]
+#[settings_group(group = "sound")]
 pub struct Volume {
     // From 0 to 1.
     pub level: f32,

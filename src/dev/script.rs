@@ -5,6 +5,8 @@ use super::scenario::{Line, item, number, point};
 use super::stage::{FRAME, Stage};
 use super::*;
 use bevy::input::mouse::MouseScrollUnit;
+use pause::{Control, GameState, ScreenSettings};
+use sound::Volume;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -34,6 +36,8 @@ pub struct Run {
 enum Spot {
     Tile(Point),
     Slot(usize),
+    // A control of the pause panel, and a value on its slider.
+    Panel(Control, f32),
 }
 
 fn spot(text: &str) -> Result<Spot, String> {
@@ -42,7 +46,15 @@ fn spot(text: &str) -> Result<Spot, String> {
             n @ 1..=hotbar::SLOTS => Ok(Spot::Slot(n - 1)),
             _ => Err(format!("the hotbar has no slot {slot}")),
         },
-        None => point(text).map(Spot::Tile),
+        None => Ok(match text {
+            "play" => Spot::Panel(Control::Play, 0.),
+            "mute" => Spot::Panel(Control::Mute, 0.),
+            "fullscreen" => Spot::Panel(Control::Fullscreen, 0.),
+            _ => match text.strip_prefix("volume:") {
+                Some(level) => Spot::Panel(Control::Volume, number(level)?),
+                None => Spot::Tile(point(text)?),
+            },
+        }),
     }
 }
 
@@ -92,9 +104,20 @@ pub fn describe(g: &Game) -> String {
     )
 }
 
-fn holds(g: &Game, words: &[&str]) -> Result<bool, String> {
+fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
+    let g = &world.resource::<Session>().0;
+    let paused = *world.resource::<State<GameState>>().get() == GameState::Paused;
+    let volume = world.resource::<Volume>();
+    let full = world.resource::<ScreenSettings>().fullscreen;
     let machine = |name: &str| g.machines[(name == "mill") as usize];
     Ok(match *words {
+        ["paused"] => paused,
+        ["running"] => !paused,
+        ["volume", level] => (volume.level - number::<f32>(level)?).abs() < 0.02,
+        ["muted"] => volume.muted,
+        ["unmuted"] => !volume.muted,
+        ["fullscreen"] => full,
+        ["windowed"] => !full,
         ["holding", "nothing"] => g.hotbar.held().is_none(),
         ["holding", what] => g.hotbar.held() == Some(item(what)?),
         ["stored", n] => g.line.stored == number(n)?,
@@ -213,6 +236,7 @@ impl Run {
         match spot {
             Spot::Tile(at) => self.stage.screen(at),
             Spot::Slot(i) => Ok(self.stage.slot(i)),
+            Spot::Panel(control, along) => self.stage.control(control, along),
         }
     }
 
@@ -330,13 +354,13 @@ impl Run {
                 self.frame(vec![]);
             }
             ["expect", ref state @ ..] => {
-                if !holds(self.stage.game(), state)? {
+                if !holds(self.stage.world(), state)? {
                     return Err("this is not the case".into());
                 }
             }
             ["until", ref state @ ..] => {
                 let mut frames = 0;
-                while !holds(self.stage.game(), state)? {
+                while !holds(self.stage.world(), state)? {
                     if frames == PATIENCE {
                         return Err("this did not happen within two minutes".into());
                     }
@@ -435,6 +459,37 @@ mod tests {
             assert!(error.contains(expected), "{error}");
             assert!(error.contains("hotbar 1 feeder, 1 mill"), "{error}");
         }
+    }
+
+    #[test]
+    fn escape_cancels_a_drag_before_it_pauses() {
+        let setup = "clear -4,-2 4,3\nplayer -3,-1\nfeeder -3,0\nmill 3,2";
+        let mut run = Run::new(&Scenario::parse("test", setup), None).unwrap();
+        let button = |run: &mut Run, down| run.frame(vec![Input::Button(MouseButton::Left, down)]);
+        // A belt drag, then an item drag. Each first Escape only ends the drag.
+        for (from, to) in [("-3,0", "0,0"), ("slot:1", "slot:5")] {
+            run.step(&format!("point {from}")).unwrap();
+            button(&mut run, true);
+            run.step(&format!("point {to}")).unwrap();
+            run.step("press Escape").unwrap();
+            run.step("expect running").unwrap();
+            button(&mut run, false);
+            run.step("press Escape").unwrap();
+            run.step("expect paused").unwrap();
+            run.step("press Escape").unwrap();
+            run.step("expect running").unwrap();
+        }
+        run.step("expect belt 0").unwrap();
+        assert!(run.stage.game().hotbar.slots[4].is_none());
+
+        // Losing the window does not pause, and neither does Escape without it.
+        run.frame(vec![Input::Focus(false)]);
+        run.step("press Escape").unwrap();
+        run.step("expect running").unwrap();
+        run.frame(vec![Input::Focus(true)]);
+        run.step("press Escape").unwrap();
+        run.frame(vec![Input::Focus(false)]);
+        run.step("expect paused").unwrap();
     }
 
     #[test]

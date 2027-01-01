@@ -1,0 +1,62 @@
+# A working line. Press Escape to pause: the game stands still under a panel with play, mute
+# and volume, and fullscreen (also F11). Escape or the play button continues.
+clear -4,-2 4,3
+player -3,-1
+feeder -3,0
+mill 3,2
+belt 0,0 0,2
+give axe
+give wood 20
+tree 2,-3
+---
+press E
+wait 4
+# Escape puts a held machine away first, and only the next press pauses.
+press 2
+press Escape
+expect holding nothing
+expect running
+press 3
+press Escape
+expect paused
+expect logs 7
+expect stored 13
+expect ready 0
+# Long enough for every log to reach the mill, if the line were running.
+wait 30
+expect logs 7
+expect stored 13
+expect ready 0
+snap paused
+# Neither keys, the wheel nor a click reach the world or the hotbar.
+press D 1
+expect player -3,-1
+press 1
+scroll 1
+expect holding axe
+click 2,-3
+expect tree 2,-3 standing
+drag volume:1 volume:0.3
+expect volume 0.3
+click volume:0.7
+expect volume 0.7
+click mute
+expect muted
+snap muted
+click mute
+expect unmuted
+click fullscreen
+expect fullscreen
+press F11
+expect windowed
+press F11
+snap fullscreen
+click fullscreen
+expect windowed
+point play
+snap hover
+click play
+expect running
+wait 30
+expect stored 0
+expect ready 28

@@ -2,6 +2,7 @@
 use super::recording::{self, Recorder};
 use super::stage::FRAME;
 use super::*;
+use pause::GameState;
 use simulation::{REACH, SOLID_GAP, TREE_GAP};
 use std::path::{Path, PathBuf};
 
@@ -49,6 +50,11 @@ fn record_from(world: &mut World, scenario: Option<&Path>) {
 
 // Replaces the game in the same window. Call it between frames or before the game's systems.
 pub fn restart(world: &mut World, game: Game) {
+    // Leaves the pause menu, which also takes its panel away.
+    world
+        .resource_mut::<NextState<GameState>>()
+        .set_if_different(GameState::Playing);
+    world.run_schedule(StateTransition);
     // Sounds that play from nowhere have no transform.
     type Placed = Or<(With<Transform>, With<Node>, With<AudioPlayer>)>;
     let mut placed = world.query_filtered::<Entity, Placed>();
@@ -90,6 +96,9 @@ pub fn controls(world: &mut World) {
         let mut live = world.resource_mut::<Live>();
         live.overlay = !live.overlay;
     }
+    // The menu holds the clock itself.
+    let menu = *world.resource::<State<GameState>>().get() == GameState::Paused;
+    let (pause, step) = (pause && !menu, step && !menu);
     let mut clock = world.resource_mut::<Time<Virtual>>();
     let speed = clock.relative_speed_f64();
     if slower && let Some(&next) = SPEEDS.iter().rev().find(|&&s| s < speed) {
@@ -216,6 +225,7 @@ mod tests {
     use super::super::input::Input;
     use super::super::stage::Stage;
     use super::*;
+    use pause::Control;
     use simulation::FEEDER;
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -350,6 +360,51 @@ mod tests {
         assert_eq!(sounds(&mut stage), [false]);
         tap(&mut stage, KeyCode::Backspace);
         assert!(sounds(&mut stage).is_empty());
+    }
+
+    #[test]
+    fn the_menu_holds_the_game_and_a_restart_leaves_it() {
+        let mut stage = stage(Some(Scenario::path("production-line")));
+        let paused = |stage: &Stage| {
+            *stage.world().resource::<State<GameState>>().get() == GameState::Paused
+        };
+        let line = |stage: &Stage| {
+            let line = &stage.game().line;
+            (line.logs.clone(), line.elapsed, line.stored)
+        };
+        stage
+            .app()
+            .world_mut()
+            .resource_mut::<Session>()
+            .0
+            .line
+            .stored = 5;
+        for _ in 0..60 {
+            stage.frame(FRAME, vec![]);
+        }
+
+        // It keeps a development pause, and `P` and `N` do nothing under it.
+        tap(&mut stage, KeyCode::KeyP);
+        tap(&mut stage, KeyCode::Escape);
+        assert!(paused(&stage));
+        let before = line(&stage);
+        tap(&mut stage, KeyCode::KeyN);
+        tap(&mut stage, KeyCode::KeyP);
+        for _ in 0..60 {
+            stage.frame(FRAME, vec![]);
+        }
+        assert_eq!(line(&stage), before);
+        tap(&mut stage, KeyCode::Escape);
+        assert!(!paused(&stage));
+        assert!(clock(&mut stage).is_paused());
+        tap(&mut stage, KeyCode::KeyP);
+
+        tap(&mut stage, KeyCode::Escape);
+        assert!(stage.control(Control::Play, 0.).is_ok());
+        tap(&mut stage, KeyCode::Backspace);
+        assert!(!paused(&stage));
+        assert!(!clock(&mut stage).is_paused());
+        assert!(stage.control(Control::Play, 0.).is_err());
     }
 
     #[test]

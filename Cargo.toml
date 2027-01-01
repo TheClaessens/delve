@@ -9,6 +9,8 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "2d",
     "ui",
     "audio",
+    "bevy_settings",
+    "bevy_ui_widgets",
 ] }
 # Bevy's own format, used directly to write the save.
 ron = "0.12"
