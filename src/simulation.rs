@@ -1690,7 +1690,7 @@ mod tests {
         let mut g = lumberjack(&[(1, 0)]);
         g.hotbar.add(Item::BronzeSword, 1);
         g.hotbar.equip(1);
-        assert_eq!(g.source_at(Point(1., 0.)), None);
+        assert_eq!(g.target_at(Point(1., 0.)), None);
         assert!(chop(&mut g, Point(1., 0.)).is_empty());
         assert_eq!(g.events, [Event::Swung(Point(1., 0.))]);
         assert_eq!((g.sources[0].cooldown, g.sources[0].hits), (0., 0));
@@ -1803,8 +1803,8 @@ mod tests {
     fn a_station_takes_nothing_and_no_belt_reaches_it() {
         for kind in [MachineKind::Bench, MachineKind::Anvil] {
             let mut g = Game::default();
-            assert!(g.place(MachineKind::Feeder, Point(-3., 0.)));
-            assert!(g.place(kind, Point(1., 0.)));
+            assert!(g.set_up(MachineKind::Feeder, Point(-3., 0.)));
+            assert!(g.set_up(kind, Point(1., 0.)));
             assert!(g.factory.partners(0).is_empty() && g.factory.partners(1).is_empty());
             // A resource in the hand and more in the bar.
             g.hotbar.add(Item::Wood, 8);
@@ -1985,6 +1985,15 @@ mod tests {
         assert_eq!(g.hotbar.count(Item::Mill), 0);
         let mill = g.mill();
         assert_eq!((mill.id, mill.hits), (1, 0));
+    }
+
+    #[test]
+    fn every_kind_of_machine_can_be_taken_back() {
+        for kind in MachineKind::ALL {
+            let mut g = wrecker(kind);
+            knock(&mut g, MACHINE_HITS);
+            assert_eq!(lying(&g), [(kind.spec().item, 1)]);
+        }
     }
 
     #[test]
