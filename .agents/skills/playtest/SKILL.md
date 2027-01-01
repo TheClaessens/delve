@@ -20,11 +20,17 @@ description: >-
 
 A script replaces the temporary input and screenshot systems that earlier work added to the game code.
 
+## Look into something the creator saw
+
+1. Ask for the report name, or use `captures/latest.txt` if they just played or the game crashed. `B` saves reports as `captures/report-<n>.txt`, with a picture.
+2. Run `./dev snap captures/report-<n>.txt` and `./dev video captures/report-<n>.txt last 10`, and look at the pictures.
+3. Once you understand the problem, reproduce it with a short scenario that fails. Then fix the game and keep the scenario.
+
 ## Prepare a playtest for the creator
 
 1. Write `playtests/<name>.txt`. Start as close to the interesting moment as possible: machines placed, items in hand, `run` past the boring part.
 2. Put what to try and what should happen in the comment at the top. It appears in the terminal at launch.
 3. Check that it builds with `./dev test <name>`.
-4. Give the creator the exact command: `./dev play <name>`, and mention the live keys: `P` pause, `N` one frame, `I`/`O` slower or faster, `Backspace` restart, `G` collisions.
+4. Give the creator the exact command: `./dev play <name>`, and mention the live keys: `P` pause, `N` one frame, `I`/`O` slower or faster, `Backspace` restart, `G` collisions, `B` save a report.
 
 Keep a scenario if it will be useful again. Delete one that served a single question.

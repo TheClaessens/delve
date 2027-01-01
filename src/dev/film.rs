@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 const COLUMNS: usize = 4;
 const MOST_THUMBNAILS: usize = 24;
@@ -17,14 +18,15 @@ const MOST_THUMBNAILS: usize = 24;
 const THUMBNAIL: UVec2 = UVec2::new(384, 240);
 
 pub struct Film {
-    encoder: Child,
-    size: UVec2,
-    // Film one in so many frames. A GIF plays at a third of the frame rate.
-    interval: u32,
+    path: PathBuf,
+    // Starts with the first picture, which sets the size.
+    encoder: Option<(Child, UVec2)>,
     pub speed: u32,
-    frame: u32,
-    // Requested pictures that have not been written yet.
-    waiting: VecDeque<u64>,
+    // Game time so far, and when the next picture is due, in seconds of video.
+    time: f64,
+    next: u64,
+    // Requested pictures that have not been written yet, and how often each one is shown.
+    waiting: VecDeque<(u64, usize)>,
     written: usize,
     thumbnails: Vec<Vec<u8>>,
     thumbnail_interval: usize,
@@ -53,48 +55,49 @@ fn encoder() -> Result<PathBuf, String> {
 }
 
 impl Film {
-    pub fn new(path: &Path, size: Vec2) -> Result<Self, String> {
-        let size = size.as_uvec2();
-        let interval = if path.extension().is_some_and(|e| e == "gif") {
-            3
-        } else {
-            1
-        };
-        let fps = 60 / interval;
-        let encoder = Command::new(encoder()?)
-            .args([size.x, size.y, fps].map(|n| n.to_string()))
-            .arg(path)
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("The video encoder did not start: {e}"))?;
-        Ok(Self {
-            encoder,
-            size,
-            interval,
+    pub fn new(path: &Path) -> Self {
+        Self {
+            path: path.into(),
+            encoder: None,
             speed: 1,
-            frame: 0,
+            time: 0.,
+            next: 0,
             waiting: default(),
             written: 0,
             thumbnails: vec![],
             thumbnail_interval: 1,
-            fps,
-        })
+            // Browsers slow down a GIF that is much faster.
+            fps: if path.extension().is_some_and(|e| e == "gif") {
+                20
+            } else {
+                60
+            },
+        }
     }
 
-    // Call before a frame. It asks for a picture when one is due.
-    pub fn roll(&mut self, stage: &mut Stage) {
-        if self.frame.is_multiple_of(self.interval * self.speed) {
-            self.waiting.push_back(stage.request());
+    // Call before a frame. It asks for a picture when one is due. A paused game is not filmed,
+    // and a slow frame is shown more than once.
+    pub fn roll(&mut self, stage: &mut Stage, time: Duration) {
+        if time.is_zero() {
+            return;
         }
-        self.frame += 1;
+        let first = self.next;
+        while self.next as f64 <= self.time * self.fps as f64 {
+            self.next += 1;
+        }
+        if self.next > first {
+            let shown = (self.next - first) as usize;
+            self.waiting.push_back((stage.request(), shown));
+        }
+        self.time += time.as_secs_f64() / self.speed as f64;
     }
 
     // Writes the pictures that are ready, and waits while more than `most` are not.
     pub fn develop(&mut self, stage: &mut Stage, most: usize) -> Outcome {
-        while let Some(&id) = self.waiting.front() {
+        while let Some(&(id, shown)) = self.waiting.front() {
             if let Some(image) = stage.arrived(id) {
                 self.waiting.pop_front();
-                self.write(image)?;
+                self.write(image, shown)?;
             } else if self.waiting.len() > most {
                 stage.still();
             } else {
@@ -104,9 +107,13 @@ impl Film {
         Ok(())
     }
 
-    fn write(&mut self, image: Image) -> Outcome {
+    fn write(&mut self, image: Image, shown: usize) -> Outcome {
         let image = image.try_into_dynamic().map_err(|e| e.to_string())?;
-        if self.written.is_multiple_of(self.thumbnail_interval) {
+        for _ in 0..shown {
+            self.written += 1;
+            if !(self.written - 1).is_multiple_of(self.thumbnail_interval) {
+                continue;
+            }
             let small = image.thumbnail_exact(THUMBNAIL.x, THUMBNAIL.y);
             self.thumbnails.push(small.to_rgba8().into_raw());
             if self.thumbnails.len() > MOST_THUMBNAILS {
@@ -118,29 +125,42 @@ impl Film {
                 self.thumbnail_interval *= 2;
             }
         }
-        self.written += 1;
         let size = UVec2::new(image.width(), image.height());
         let mut pixels = image.to_rgba8().into_raw();
-        if size != self.size {
+        if self.encoder.is_none() {
+            let child = Command::new(encoder()?)
+                .args([size.x, size.y, self.fps].map(|n| n.to_string()))
+                .arg(&self.path)
+                .stdin(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("The video encoder did not start: {e}"))?;
+            self.encoder = Some((child, size));
+        }
+        let (encoder, film) = self.encoder.as_mut().unwrap();
+        if size != *film {
             // A video cannot change size, so a resized window is cut off or padded.
-            let mut fitted = vec![0; (self.size.x * self.size.y * 4) as usize];
-            let width = size.x.min(self.size.x) as usize * 4;
+            let mut fitted = vec![0; (film.x * film.y * 4) as usize];
+            let width = size.x.min(film.x) as usize * 4;
             let rows = pixels.chunks(size.x as usize * 4);
-            for (to, from) in fitted.chunks_mut(self.size.x as usize * 4).zip(rows) {
+            for (to, from) in fitted.chunks_mut(film.x as usize * 4).zip(rows) {
                 to[..width].copy_from_slice(&from[..width]);
             }
             pixels = fitted;
         }
-        let pipe = self.encoder.stdin.as_mut().ok_or("the encoder is closed")?;
-        pipe.write_all(&pixels)
-            .map_err(|e| format!("The video encoder stopped: {e}"))
+        let pipe = encoder.stdin.as_mut().ok_or("the encoder is closed")?;
+        for _ in 0..shown {
+            pipe.write_all(&pixels)
+                .map_err(|e| format!("The video encoder stopped: {e}"))?;
+        }
+        Ok(())
     }
 
     // Finishes the video and saves the overview: pictures in reading order, evenly spaced.
     pub fn finish(mut self, stage: &mut Stage, overview: &Path) -> Result<f32, String> {
         self.develop(stage, 0)?;
-        drop(self.encoder.stdin.take());
-        let status = self.encoder.wait().map_err(|e| e.to_string())?;
+        let (mut encoder, _) = self.encoder.take().ok_or("There was nothing to film.")?;
+        drop(encoder.stdin.take());
+        let status = encoder.wait().map_err(|e| e.to_string())?;
         if !status.success() {
             return Err("The video encoder failed.".into());
         }

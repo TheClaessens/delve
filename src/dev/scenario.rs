@@ -9,8 +9,11 @@ use std::{
 
 pub struct Scenario {
     pub name: String,
+    pub path: PathBuf,
     // The comment at the top of the file: what the scenario is for and what to look at.
     pub note: String,
+    // The text above the script.
+    pub source: String,
     setup: Vec<Line>,
     // What ./dev test and ./dev snap do. Playing by hand ignores it.
     pub script: Vec<Line>,
@@ -97,6 +100,10 @@ impl Scenario {
     }
 
     pub fn load(name: &str) -> Result<Self, String> {
+        // A recording is given as a path.
+        if name.ends_with(".txt") {
+            return Self::read(Path::new(name));
+        }
         Self::read(&Self::path(name))
     }
 
@@ -104,7 +111,10 @@ impl Scenario {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let text = fs::read_to_string(path)
             .map_err(|_| format!("There is no scenario `{name}`. Run ./dev list to see them."))?;
-        Ok(Self::parse(&name, &text))
+        Ok(Self {
+            path: path.into(),
+            ..Self::parse(&name, &text)
+        })
     }
 
     pub fn all() -> Result<Vec<Self>, String> {
@@ -129,6 +139,7 @@ impl Scenario {
             .map_while(|l| l.strip_prefix('#'))
             .map(str::trim)
             .collect();
+        let source: Vec<&str> = text.lines().take_while(|l| l.trim() != "---").collect();
         let mut lines: Vec<Line> = text
             .lines()
             .enumerate()
@@ -142,7 +153,9 @@ impl Scenario {
         let script = end.map_or(vec![], |i| lines.split_off(i).split_off(1));
         Self {
             name: name.into(),
+            path: default(),
             note: note.join("\n"),
+            source: source.join("\n"),
             setup: lines,
             script,
         }

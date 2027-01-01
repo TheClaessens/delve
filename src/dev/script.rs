@@ -1,7 +1,7 @@
 // Plays the steps below the `---` line of a scenario. playtests/README.md documents them.
 use super::film::Film;
 use super::input::{Input, key};
-use super::scenario::{item, number, point};
+use super::scenario::{Line, item, number, point};
 use super::stage::{FRAME, Stage};
 use super::*;
 use bevy::input::mouse::MouseScrollUnit;
@@ -9,6 +9,7 @@ use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
 };
+use std::time::Duration;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -133,7 +134,11 @@ impl Run {
     }
 
     pub fn play(&mut self, scenario: &Scenario) -> Outcome {
-        for line in &scenario.script {
+        self.steps(scenario, &scenario.script)
+    }
+
+    fn steps(&mut self, scenario: &Scenario, lines: &[Line]) -> Outcome {
+        for line in lines {
             self.step(&line.text).map_err(|problem| {
                 let state = describe(self.stage.game());
                 format!("{}.txt {}\n  {state}", scenario.name, line.fail(problem))
@@ -143,10 +148,14 @@ impl Run {
     }
 
     fn frame(&mut self, input: Vec<Input>) {
+        self.timed_frame(FRAME, input);
+    }
+
+    fn timed_frame(&mut self, time: Duration, input: Vec<Input>) {
         if let Some(film) = &mut self.film {
-            film.roll(&mut self.stage);
+            film.roll(&mut self.stage, time);
         }
-        self.stage.frame(FRAME, input);
+        self.stage.frame(time, input);
         if let Some(film) = &mut self.film
             && let Err(problem) = film.develop(&mut self.stage, 8)
         {
@@ -156,11 +165,32 @@ impl Run {
         }
     }
 
-    // Films the whole script, and also what happened up to a failure.
-    pub fn film(&mut self, scenario: &Scenario, video: &Path) -> Outcome {
-        self.film = Some(Film::new(video, self.stage.size())?);
-        self.wait(0.5);
-        let outcome = self.play(scenario);
+    // Films the whole script or the last seconds of a recording, and also what led to a failure.
+    pub fn film(&mut self, scenario: &Scenario, video: &Path, last: Option<f32>) -> Outcome {
+        let film = Some(Film::new(video));
+        let outcome = if let Some(last) = last {
+            let mut left = Duration::from_secs_f32(last.clamp(0.1, 3600.));
+            let mut start = scenario.script.len();
+            for line in scenario.script.iter().rev() {
+                let words: Vec<&str> = line.text.split_whitespace().collect();
+                let ["frame", inputs @ ..] = &words[..] else {
+                    return Err("`last` works only with a recording".into());
+                };
+                start -= 1;
+                let time = recording::frame(inputs).map_err(|e| line.fail(e))?.0;
+                left = left.saturating_sub(time);
+                if left.is_zero() {
+                    break;
+                }
+            }
+            let (before, filmed) = scenario.script.split_at(start);
+            self.steps(scenario, before)?;
+            self.film = film;
+            self.steps(scenario, filmed)
+        } else {
+            self.film = film;
+            self.play(scenario)
+        };
         self.wait(0.5);
         let film = self.film.take().ok_or("The video is incomplete.")?;
         let overview = video.with_extension("png");
@@ -322,6 +352,10 @@ impl Run {
                 if let Some(film) = &mut self.film {
                     film.speed = speed;
                 }
+            }
+            ["frame", ref inputs @ ..] => {
+                let (time, inputs) = recording::frame(inputs)?;
+                self.timed_frame(time, inputs);
             }
             ["log"] => println!("{}", describe(self.stage.game())),
             ["snap", name] => {

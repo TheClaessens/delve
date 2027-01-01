@@ -31,9 +31,22 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 | `N` | While paused, plays one frame of 1/60 s |
 | `I`, `O` | Slower and faster: 0.1x, 0.25x, 0.5x, 1x, 2x, 4x, 8x |
 | `Backspace` | Starts again and reads the scenario file again. A file with a mistake keeps the current game |
+| `B` | Saves a report in `captures/`: a picture and a recording since the last start |
 | `G` | Shows the tile grid, the player's centre and reach, and where that centre cannot go |
 
 The window title shows the scenario, the speed, the pause and, with the overlay on, the tile under the cursor.
+
+## Recordings
+
+Every game started with `./dev` or `./dev play` is recorded to `captures/latest.txt`, which the next start replaces. After a crash, that file shows how it happened. `B` keeps a copy as `captures/report-1.txt`, with a picture next to it.
+
+A recording is a scenario with one `frame` step for each frame, so it works everywhere a scenario does:
+
+- `./dev snap captures/report-1.txt` shows the start and the end.
+- `./dev video captures/report-1.txt last 10` films the last ten seconds.
+- `./dev test captures/report-1.txt` plays it again and fails if the game panics.
+
+The same build replays a recording exactly. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.
 
 ## Scripts
 

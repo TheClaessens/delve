@@ -102,6 +102,10 @@ impl Stage {
                 .disable::<TerminalCtrlCHandlerPlugin>(),
         );
         install(&mut app, game);
+        // Recorded frames may be longer than the limit that protects a live game.
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::from_secs(3600));
         app.init_resource::<Pending>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
             .add_systems(PreUpdate, apply.after(InputSystem))

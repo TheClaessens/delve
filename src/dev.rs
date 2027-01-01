@@ -2,6 +2,7 @@
 mod film;
 mod input;
 mod live;
+mod recording;
 mod scenario;
 mod script;
 mod stage;
@@ -20,6 +21,11 @@ const USAGE: &str = "\
 ./dev snap <scenario>    play one script and save its pictures in captures/
 ./dev video <scenario> [gif]
                          film one script, with an overview picture next to the video
+./dev video <recording.txt> [gif] last <seconds>
+                         film the end of a recording
+
+A recording from captures/ works in place of a scenario everywhere.
+
 ./dev check              run every check that a pull request must pass";
 
 type Outcome = Result<(), String>;
@@ -42,8 +48,7 @@ pub fn main() {
         ["test"] => Scenario::all().and_then(test),
         ["test", name] => Scenario::load(name).and_then(|s| test(vec![s])),
         ["snap", name] => Scenario::load(name).and_then(snap),
-        ["video", name] => Scenario::load(name).and_then(|s| video(s, "mp4")),
-        ["video", name, "gif"] => Scenario::load(name).and_then(|s| video(s, "gif")),
+        ["video", name, ref options @ ..] => Scenario::load(name).and_then(|s| video(s, options)),
         ["menu"] => menu(),
         _ => Err(USAGE.into()),
     };
@@ -56,7 +61,7 @@ pub fn main() {
 fn play(scenario: Scenario) -> Outcome {
     let game = scenario.build()?;
     println!("{}\n\n{}\n", scenario.name, scenario.note);
-    start(game, Some(Scenario::path(&scenario.name)));
+    start(game, Some(scenario.path));
     Ok(())
 }
 
@@ -64,7 +69,7 @@ fn play(scenario: Scenario) -> Outcome {
 fn start(game: Game, scenario: Option<PathBuf>) {
     println!("{}", live::KEYS);
     let mut app = windowed(game);
-    live::install(&mut app, scenario);
+    live::install(&mut app, scenario, &scenario::root().join("captures"));
     app.run();
 }
 
@@ -89,11 +94,20 @@ fn folder(scenario: &Scenario) -> PathBuf {
     scenario::root().join("captures").join(&scenario.name)
 }
 
-fn video(scenario: Scenario, kind: &str) -> Outcome {
+fn video(scenario: Scenario, options: &[&str]) -> Outcome {
+    let (kind, options) = match options {
+        ["gif", rest @ ..] => ("gif", rest),
+        rest => ("mp4", rest),
+    };
+    let last = match options {
+        [] => None,
+        ["last", seconds] => Some(scenario::number(seconds)?),
+        _ => return Err(USAGE.into()),
+    };
     let folder = folder(&scenario);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    Run::new(&scenario, Some(folder.clone()))?
-        .film(&scenario, &folder.join(format!("video.{kind}")))
+    let file = folder.join(format!("video.{kind}"));
+    Run::new(&scenario, Some(folder))?.film(&scenario, &file, last)
 }
 
 fn snap(scenario: Scenario) -> Outcome {

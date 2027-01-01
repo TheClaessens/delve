@@ -1,8 +1,9 @@
 // Controls for trying things out in the windowed game. playtests/README.md lists the keys.
+use super::recording::{self, Recorder};
 use super::stage::FRAME;
 use super::*;
 use simulation::{REACH, SOLID_GAP, TREE_GAP};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const KEYS: &str = "\
 Keys while you play:
@@ -10,21 +11,27 @@ Keys while you play:
   N          one frame forward while paused
   I, O       slower, faster
   Backspace  start again, with changes to the scenario file
-  G          show positions and collisions";
+  G          show positions and collisions
+  B          save a report: a picture and a recording since the last start";
 
 const SPEEDS: [f64; 7] = [0.1, 0.25, 0.5, 1., 2., 4., 8.];
 
 #[derive(Resource)]
-struct Live {
+pub struct Live {
     // The file that a restart reads. Without it, a restart is a fresh game.
     scenario: Option<PathBuf>,
     overlay: bool,
+    // The last report, for the window title.
+    pub saved: Option<String>,
 }
 
-pub fn install(app: &mut App, scenario: Option<PathBuf>) {
+pub fn install(app: &mut App, scenario: Option<PathBuf>, captures: &Path) {
+    recording::install(app, captures);
+    record_from(app.world_mut(), scenario.as_deref());
     app.insert_resource(Live {
         scenario,
         overlay: false,
+        saved: None,
     })
     .add_systems(
         Update,
@@ -32,6 +39,12 @@ pub fn install(app: &mut App, scenario: Option<PathBuf>) {
     );
     let mut gizmos = app.world_mut().resource_mut::<GizmoConfigStore>();
     gizmos.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 2.;
+}
+
+fn record_from(world: &mut World, scenario: Option<&Path>) {
+    let setup = scenario.and_then(|path| Scenario::read(path).ok());
+    let setup = setup.map_or("# A new game.".into(), |s| s.source);
+    world.resource_mut::<Recorder>().begin(&setup);
 }
 
 // Replaces the game in the same window. Call it between frames or before the game's systems.
@@ -60,7 +73,7 @@ pub fn restart(world: &mut World, game: Game) {
     }
 }
 
-fn controls(world: &mut World) {
+pub fn controls(world: &mut World) {
     use KeyCode::*;
     let mut windows = world.query::<&Window>();
     if !windows.single(world).is_ok_and(|w| w.focused) {
@@ -94,13 +107,16 @@ fn controls(world: &mut World) {
         *world.resource_mut::<Time>() = now;
     }
     if again {
-        let game = match &world.resource::<Live>().scenario {
+        let scenario = world.resource::<Live>().scenario.clone();
+        let game = match &scenario {
             Some(path) => Scenario::read(path).and_then(|s| s.build()),
             None => Ok(Game::new()),
         };
         match game {
             Ok(game) => {
                 restart(world, game);
+                record_from(world, scenario.as_deref());
+                world.resource_mut::<Live>().saved = None;
                 // Still held, so its key repeat is not a new press.
                 world
                     .resource_mut::<ButtonInput<KeyCode>>()
@@ -182,6 +198,9 @@ fn title(
         let tile = (world / TILE).round().as_ivec2();
         parts.push(format!("{},{}", tile.x, tile.y));
     }
+    if let Some(name) = &live.saved {
+        parts.push(format!("saved {name}"));
+    }
     let title = parts.join(" - ");
     if window.title != title {
         window.title = title;
@@ -195,6 +214,7 @@ mod tests {
     use super::*;
     use simulation::FEEDER;
     use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn stage(scenario: Option<PathBuf>) -> Stage {
         let game = match &scenario {
@@ -202,7 +222,10 @@ mod tests {
             None => Game::new(),
         };
         let mut stage = Stage::new(game, false).unwrap();
-        install(stage.app(), scenario);
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let captures = std::env::temp_dir().join(format!("delve-live-{}-{n}", std::process::id()));
+        install(stage.app(), scenario, &captures);
         for _ in 0..3 {
             stage.frame(FRAME, vec![]);
         }
