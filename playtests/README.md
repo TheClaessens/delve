@@ -41,8 +41,15 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 | `Backspace` | Starts again and reads the scenario file again. A file with a mistake keeps the current game |
 | `B` | Saves a report in `captures/`: a picture and a recording since the last start |
 | `G` | Shows the tile grid, the player's centre and reach, and where that centre cannot go |
+| `F` | Shows the frame rate, a graph of frame times and the number of entities. Off at the start, and a restart keeps it. The rate holds still while paused |
 
 The window title shows the scenario, the speed, the pause and, with the overlay on, the tile under the cursor.
+
+While such a game runs, saving `assets/town.png` or `assets/factory.png` shows the new art at once.
+
+## Reading a running game
+
+`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the seven hotbar slots, where the machines stand, the counters of the line and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
 
 ## Recordings
 

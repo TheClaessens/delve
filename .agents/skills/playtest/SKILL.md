@@ -26,11 +26,15 @@ A script replaces the temporary input and screenshot systems that earlier work a
 2. Run `./dev snap captures/report-<n>.txt` and `./dev video captures/report-<n>.txt last 10`, and look at the pictures.
 3. Once you understand the problem, reproduce it with a short scenario that fails. Then fix the game and keep the scenario.
 
+## Look into a game while the creator plays
+
+Give the creator `./dev play <name> remote`. It behaves like `./dev play` and also answers on port 15702, on this computer only. Run `./dev ask` to print the state as JSON: player, held item, hotbar, machines, line counters and pause. It is a snapshot of that moment, so ask again after the creator has done something. `./dev ask <method> [params]` reaches the rest of the Bevy Remote Protocol, for example `./dev ask rpc.discover`. Only read: a change made this way is not in the recording.
+
 ## Prepare a playtest for the creator
 
 1. Write `playtests/<name>.txt`. Start as close to the interesting moment as possible: machines placed, items in hand, `run` past the boring part.
 2. Put what to try and what should happen in the comment at the top. It appears in the terminal at launch.
 3. Check that it builds with `./dev test <name>`.
-4. Give the creator the exact command: `./dev play <name>`, and mention the live keys: `P` pause, `N` one frame, `I`/`O` slower or faster, `Backspace` restart, `G` collisions, `B` save a report.
+4. Give the creator the exact command: `./dev play <name>`, and mention the live keys: `P` pause, `N` one frame, `I`/`O` slower or faster, `Backspace` restart, `G` collisions, `F` frame rate and entity count, `B` save a report.
 
 Keep a scenario if it will be useful again. Delete one that served a single question.

@@ -14,6 +14,7 @@ Keys while you play:
   I, O       slower, faster
   Backspace  start again, with changes to the scenario file
   G          show positions and collisions
+  F          show frame rate, frame times and the number of entities
   B          save a report: a picture and a recording since the last start";
 
 const SPEEDS: [f64; 7] = [0.1, 0.25, 0.5, 1., 2., 4., 8.];
@@ -56,8 +57,8 @@ pub fn restart(world: &mut World, game: Game) {
         .resource_mut::<NextState<GameState>>()
         .set_if_different(GameState::Playing);
     world.run_schedule(StateTransition);
-    // Sounds that play from nowhere have no transform.
-    type Placed = Or<(With<Transform>, With<Node>, With<AudioPlayer>)>;
+    // The bar has no transform, and neither do sounds that play from nowhere.
+    type Placed = Or<(With<Transform>, With<hud::Bar>, With<AudioPlayer>)>;
     let mut placed = world.query_filtered::<Entity, Placed>();
     let placed: Vec<Entity> = placed.iter(world).collect();
     for entity in placed {
@@ -95,6 +96,13 @@ pub fn controls(world: &mut World) {
     let keys = world.resource::<ButtonInput<KeyCode>>();
     let [pause, step, slower, faster, again, show] =
         [KeyP, KeyN, KeyI, KeyO, Backspace, KeyG].map(|key| keys.just_pressed(key));
+    // The overlay is a resource of the engine, so a restart keeps it.
+    #[cfg(feature = "dev")]
+    if world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyF)
+        && let Some(mut config) = world.get_resource_mut()
+    {
+        super::performance::toggle(&mut config);
+    }
     if show {
         let mut live = world.resource_mut::<Live>();
         live.overlay = !live.overlay;

@@ -12,6 +12,7 @@ mod simulation;
 mod sound;
 mod trees;
 mod zoom;
+use bevy::app::PluginGroupBuilder;
 use bevy::input_focus::pointer_focus::PointerFocusPlugin;
 use bevy::settings::SettingsPlugin;
 use bevy::sprite::Anchor;
@@ -92,11 +93,18 @@ fn window() -> Window {
     }
 }
 
+fn default_plugins() -> PluginGroupBuilder {
+    let plugins = DefaultPlugins.build().set(ImagePlugin::default_nearest());
+    // The development features add an overlay for 3D rendering, which panics without it.
+    #[cfg(feature = "dev")]
+    let plugins = plugins.disable::<bevy::dev_tools::render_debug::RenderDebugOverlayPlugin>();
+    plugins
+}
+
 fn windowed(game: Game) -> App {
     let mut app = App::new();
     app.add_plugins(
-        DefaultPlugins
-            .set(ImagePlugin::default_nearest())
+        default_plugins()
             .set(WindowPlugin {
                 primary_window: Some(window()),
                 ..default()

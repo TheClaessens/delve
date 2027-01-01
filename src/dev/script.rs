@@ -128,10 +128,10 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
         ["windowed"] => !full,
         ["holding", "nothing"] => g.hotbar.held().is_none(),
         ["holding", what] => g.hotbar.held() == Some(item(what)?),
-        ["stored", n] => g.line.stored == number(n)?,
-        ["ready", n] => g.line.ready == number(n)?,
-        ["belt", n] => g.line.route.len() == number(n)?,
-        ["logs", n] => g.line.logs.len() == number(n)?,
+        ["stored", n] => g.line.stored == number::<u32>(n)?,
+        ["ready", n] => g.line.ready == number::<u32>(n)?,
+        ["belt", n] => g.line.route.len() == number::<usize>(n)?,
+        ["logs", n] => g.line.logs.len() == number::<usize>(n)?,
         ["player", at] => {
             let at = point(at)?;
             (at.0 - g.player.0).abs() < 0.1 && (at.1 - g.player.1).abs() < 0.1
@@ -148,7 +148,7 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
             let what = item(what)?;
             let stacks = g.hotbar.slots.iter().flatten();
             let count: u32 = stacks.filter(|s| s.item == what).map(|s| s.count).sum();
-            count == number(n)?
+            count == number::<u32>(n)?
         }
         _ => return Err("this is not something a script can check".into()),
     })

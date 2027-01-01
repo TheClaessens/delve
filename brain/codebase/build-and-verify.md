@@ -2,6 +2,7 @@
 
 - There is no CI. Run `./dev check` before every pull request.
 - `cargo` may be missing from an agent shell's PATH. `./run.command` finds it and passes its arguments on: `./run.command test --locked`, `./run.command clippy --all-targets --locked`, `./run.command fmt --check`. Without arguments it starts the game, which continues from the player's save. `new` starts over and keeps the old save under another name.
+- Engine features for development sit behind this crate's `dev` cargo feature, which `./dev` passes and `./run.command` does not. Tests that need one run only with `--features dev`, as in `./dev check`. The `dev` module itself is gated on `debug_assertions`, so plain `cargo test` still plays the scripts. Cargo caches both builds side by side, so switching between the two costs nothing.
 - Conflicting Bevy queries compile, and tests that register only some systems can miss them, but the full schedule panics at launch. The scripted playtests in `cargo test` run the full schedule.
 - When running the built binary directly, set `BEVY_ASSET_ROOT` to the repository root so assets load.
 - `./dev test` plays the scripts in `playtests/` through the complete game without a window. `./dev snap <name>` also saves pictures. Use these instead of temporary screenshot systems. The `playtest` skill explains when, `playtests/README.md` explains the format.

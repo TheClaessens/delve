@@ -72,6 +72,16 @@ fn extent(size: Vec2) -> Extent3d {
 
 impl Stage {
     pub fn new(game: Game, draws: bool) -> Result<Self, String> {
+        Self::with(game, draws, "assets", |_| {})
+    }
+
+    // Reads the sprite sheets from `assets` and lets `more` add plugins.
+    pub fn with(
+        game: Game,
+        draws: bool,
+        assets: &str,
+        more: impl FnOnce(&mut App),
+    ) -> Result<Self, String> {
         let mut app = App::new();
         let mut render = RenderPlugin {
             // Otherwise the first pictures miss everything that is still compiling.
@@ -85,13 +95,16 @@ impl Stage {
             }
             .into();
         }
-        let plugins = DefaultPlugins
-            .set(ImagePlugin::default_nearest())
+        let plugins = default_plugins()
             .set(WindowPlugin {
                 primary_window: Some(window()),
                 ..default()
             })
             .set(render)
+            .set(AssetPlugin {
+                file_path: assets.into(),
+                ..default()
+            })
             // Silent, without an audio device. Many runs share the computer.
             .disable::<AudioPlugin>()
             .disable::<WinitPlugin>()
@@ -117,6 +130,7 @@ impl Stage {
             .init_asset_loader::<AudioLoader>()
             .init_resource::<GlobalVolume>();
         install(&mut app, game);
+        more(&mut app);
         // Recorded frames may be longer than the limit that protects a live game.
         app.world_mut()
             .resource_mut::<Time<Virtual>>()
@@ -348,5 +362,48 @@ impl Stage {
                 return Err("The renderer returned no picture.".into());
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "dev"))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn wait_for(stage: &mut Stage, wanted: impl Fn(&Image) -> bool) {
+        let start = Instant::now();
+        while !wanted(&stage.snapshot().unwrap()) {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the picture did not change"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn a_saved_sprite_sheet_shows_at_once() {
+        let folder = std::env::temp_dir().join(format!("delve-assets-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        // The watcher reports real paths, and the temporary folder sits behind a link.
+        let folder = folder.canonicalize().unwrap();
+        let original = scenario::root().join("assets");
+        for sheet in ["town.png", "factory.png"] {
+            fs::copy(original.join(sheet), folder.join(sheet)).unwrap();
+        }
+        let path = folder.to_str().unwrap();
+        let mut stage = Stage::with(Game::new(), true, path, |_| {}).unwrap();
+        let before = stage.snapshot().unwrap();
+
+        // Written in place: the factory art takes the place of the town art.
+        fs::copy(original.join("factory.png"), folder.join("town.png")).unwrap();
+        wait_for(&mut stage, |now| now.data != before.data);
+
+        // Saved the way many editors do it, by moving a new file over the old one.
+        let new = folder.join("new.png");
+        fs::copy(original.join("town.png"), &new).unwrap();
+        fs::rename(new, folder.join("town.png")).unwrap();
+        wait_for(&mut stage, |now| now.data == before.data);
+        fs::remove_dir_all(folder).unwrap();
     }
 }
