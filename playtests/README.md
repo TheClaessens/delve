@@ -45,7 +45,7 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 
 The window title shows the scenario, the speed, the pause and, with the overlay on, the tile under the cursor.
 
-While such a game runs, saving `assets/town.png` or `assets/factory.png` shows the new art at once.
+While such a game runs, saving `assets/town.png` or `assets/factory.png` shows the new art at once. The ground is the exception: it is built into the game, so it needs a restart.
 
 ## Reading a running game
 

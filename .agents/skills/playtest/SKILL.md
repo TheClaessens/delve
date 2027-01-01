@@ -35,6 +35,7 @@ Give the creator `./dev play <name> remote`. It behaves like `./dev play` and al
 1. Write `playtests/<name>.txt`. Start as close to the interesting moment as possible: machines placed, items in hand, `run` past the boring part.
 2. Put what to try and what should happen in the comment at the top. It appears in the terminal at launch.
 3. Check that it builds with `./dev test <name>`.
-4. Give the creator the exact command: `./dev play <name>`, and mention the live keys: `P` pause, `N` one frame, `I`/`O` slower or faster, `Backspace` restart, `G` collisions, `F` frame rate and entity count, `B` save a report.
+4. Make sure the creator's own folder has the version to try. Work from other branches or worktrees is not in it, and an older version can look the same. Switch it only when it has no uncommitted work, build it, and name something visible that shows it is the right version.
+5. Give the creator the exact command: `./dev play <name>`, and mention the live keys: `P` pause, `N` one frame, `I`/`O` slower or faster, `Backspace` restart, `G` collisions, `F` frame rate and entity count, `B` save a report.
 
 Keep a scenario if it will be useful again. Delete one that served a single question.

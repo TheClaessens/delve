@@ -388,6 +388,20 @@ mod tests {
         }
     }
 
+    // Everything, so that a new kind of asset does not break the test.
+    fn copy_all(from: &std::path::Path, to: &std::path::Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_all(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn a_saved_sprite_sheet_shows_at_once() {
         let folder = std::env::temp_dir().join(format!("delve-assets-{}", std::process::id()));
@@ -395,10 +409,7 @@ mod tests {
         // The watcher reports real paths, and the temporary folder sits behind a link.
         let folder = folder.canonicalize().unwrap();
         let original = scenario::root().join("assets");
-        fs::create_dir(folder.join("shaders")).unwrap();
-        for file in ["town.png", "factory.png", wind::SHADER] {
-            fs::copy(original.join(file), folder.join(file)).unwrap();
-        }
+        copy_all(&original, &folder);
         let path = folder.to_str().unwrap();
         let mut stage = Stage::with(Game::new(), true, path, |_| {}).unwrap();
         let before = stage.snapshot().unwrap();

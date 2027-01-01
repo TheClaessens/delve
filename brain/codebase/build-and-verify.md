@@ -7,4 +7,7 @@
 - When running the built binary directly, set `BEVY_ASSET_ROOT` to the repository root so assets load.
 - `./dev test` plays the scripts in `playtests/` through the complete game without a window. `./dev snap <name>` also saves pictures. Use these instead of temporary screenshot systems. The `playtest` skill explains when, `playtests/README.md` explains the format.
 - `src/dev/stage.rs` runs the game without a window. It disables winit, pipelined rendering and audio, so no run opens an audio device, compiles pipelines synchronously and sets the time of each frame by hand. A frame with zero time redraws without changing the game, which is how a picture is read back. Engine warnings appear only in runs that make pictures.
+- The save, the settings file, the audio device and real gamepads exist only in a game with a window. To check those without touching the player's files, start the built binary with `HOME` set to a temporary folder. Losing focus already writes a save.
+- A test that compares pictures needs a scene that stands still. Trees sway, so clear them or keep the time at zero.
+- A warning that `bevy_ui_render/ui.wesl` has an unresolved import comes from the engine while its shaders load. The UI draws correctly afterwards.
 - To prove a regression test catches a bug, put the old code back, run the test and restore the fix. If you restore with `mv` or `cp -p`, `touch` the file afterwards. The old modification time can make Cargo treat the broken build as fresh.
