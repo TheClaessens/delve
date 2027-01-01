@@ -5,10 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
-bevy = { version = "=0.16.1", default-features = false, features = [
-    "std", "async_executor", "multi_threaded", "bevy_winit", "bevy_sprite",
-    "bevy_asset", "bevy_color", "bevy_render", "bevy_core_pipeline", "bevy_window",
-    "bevy_text", "bevy_gizmos", "default_font", "png", "x11"
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "2d",
+    "ui",
+    "audio",
 ] }
 
 [profile.dev]

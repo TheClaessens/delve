@@ -81,7 +81,7 @@ fn label(text: String, size: f32, x: f32, y: f32) -> impl Bundle {
     (
         Text2d::new(text),
         TextFont {
-            font_size: size,
+            font_size: FontSize::Px(size),
             ..default()
         },
         Transform::from_xyz(x, y, 5.),
@@ -91,7 +91,7 @@ fn label(text: String, size: f32, x: f32, y: f32) -> impl Bundle {
 pub fn spawn(mut commands: Commands) {
     for index in 0..SLOTS {
         let count = commands
-            .spawn((label(String::new(), 18., 26., -27.), Anchor::BottomRight))
+            .spawn((label(String::new(), 18., 26., -27.), Anchor::BOTTOM_RIGHT))
             .id();
         let face = commands
             .spawn((block(54., 54., FACE), Transform::from_xyz(0., 0., 1.)))
@@ -335,7 +335,7 @@ mod tests {
             .world_mut()
             .spawn(Window {
                 focused: true,
-                resolution: (800_f32, 600_f32).into(),
+                resolution: (800, 600).into(),
                 ..default()
             })
             .id();
@@ -498,7 +498,7 @@ mod tests {
         // A dragged icon follows the cursor from its slot, which dims, over a lit target.
         let window = Vec2::new(800., 600.);
         let mut cursor = Window {
-            resolution: (window.x, window.y).into(),
+            resolution: window.as_uvec2().into(),
             ..default()
         };
         cursor.set_cursor_position(Some(slot_rect(window, 4).center()));

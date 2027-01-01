@@ -149,7 +149,7 @@ pub fn apply(
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut wheel: ResMut<AccumulatedMouseScroll>,
     mut windows: Query<(Entity, &mut Window)>,
-    mut resized: EventWriter<WindowResized>,
+    mut resized: MessageWriter<WindowResized>,
 ) {
     let Ok((id, mut window)) = windows.single_mut() else {
         return;

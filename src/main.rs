@@ -66,7 +66,7 @@ fn main() {
 fn window() -> Window {
     Window {
         title: "Delve".into(),
-        resolution: (1152_f32, 720_f32).into(),
+        resolution: (1152, 720).into(),
         resize_constraints: WindowResizeConstraints {
             min_width: hud::MIN_WINDOW_WIDTH,
             min_height: 360.,
@@ -153,7 +153,7 @@ fn counter(kind: Count, x: f32, y: f32) -> impl Bundle {
         kind,
         Text2d::new("0"),
         TextFont {
-            font_size: 20.,
+            font_size: FontSize::Px(20.),
             ..default()
         },
         Transform::from_xyz(x, y, 4.),
@@ -229,10 +229,14 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>, session: Res<Session>
     commands
         .spawn((Worker, tile(&factory, 0, 10, 1, 54.), Transform::default()))
         .with_children(|c| {
-            let mut axe = tile(&town, 7, 10, 1, AXE_SIZE);
-            // The bottom of the handle, which is where the hand holds it.
-            axe.anchor = Anchor::Custom(Vec2::new(0., -6. / 16.));
-            c.spawn((HeldAxe, axe, Transform::default(), Visibility::Hidden));
+            c.spawn((
+                HeldAxe,
+                tile(&town, 7, 10, 1, AXE_SIZE),
+                // The bottom of the handle, which is where the hand holds it.
+                Anchor(Vec2::new(0., -6. / 16.)),
+                Transform::default(),
+                Visibility::Hidden,
+            ));
         });
     for selector in [Selector::Swing, Selector::Interact] {
         commands

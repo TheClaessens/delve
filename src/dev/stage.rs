@@ -3,21 +3,19 @@
 use super::input::{Input, Pending, apply};
 use super::*;
 use bevy::app::{PluginsState, TerminalCtrlCHandlerPlugin};
-use bevy::input::InputSystem;
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::{RenderTarget, visibility::VisibilitySystems};
+use bevy::input::InputSystems;
+use bevy::log::{Level, LogPlugin};
 use bevy::render::{
     RenderPlugin,
-    camera::RenderTarget,
     pipelined_rendering::PipelinedRenderingPlugin,
-    render_asset::RenderAssetUsages,
     render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     settings::WgpuSettings,
-    view::{
-        VisibilitySystems,
-        screenshot::{Screenshot, ScreenshotCaptured},
-    },
+    view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use bevy::time::TimeUpdateStrategy;
-use bevy::transform::TransformSystem;
+use bevy::transform::TransformSystems;
 use bevy::winit::WinitPlugin;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -87,20 +85,27 @@ impl Stage {
             }
             .into();
         }
-        app.add_plugins(
-            DefaultPlugins
-                .set(ImagePlugin::default_nearest())
-                .set(WindowPlugin {
-                    primary_window: Some(window()),
-                    ..default()
-                })
-                .set(render)
-                .disable::<WinitPlugin>()
-                // Draws each frame before `update` returns.
-                .disable::<PipelinedRenderingPlugin>()
-                // It would wait for a run loop that does not exist here.
-                .disable::<TerminalCtrlCHandlerPlugin>(),
-        );
+        let plugins = DefaultPlugins
+            .set(ImagePlugin::default_nearest())
+            .set(WindowPlugin {
+                primary_window: Some(window()),
+                ..default()
+            })
+            .set(render)
+            .disable::<WinitPlugin>()
+            // Draws each frame before `update` returns.
+            .disable::<PipelinedRenderingPlugin>()
+            // It would wait for a run loop that does not exist here.
+            .disable::<TerminalCtrlCHandlerPlugin>();
+        // Only pictures can hit asset and shader problems worth reading about.
+        app.add_plugins(if draws {
+            plugins.set(LogPlugin {
+                level: Level::WARN,
+                ..default()
+            })
+        } else {
+            plugins.disable::<LogPlugin>()
+        });
         install(&mut app, game);
         // Recorded frames may be longer than the limit that protects a live game.
         app.world_mut()
@@ -108,11 +113,11 @@ impl Stage {
             .set_max_delta(Duration::from_secs(3600));
         app.init_resource::<Pending>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
-            .add_systems(PreUpdate, apply.after(InputSystem))
+            .add_systems(PreUpdate, apply.after(InputSystems))
             .add_systems(
                 PostUpdate,
                 draw_cursor
-                    .before(TransformSystem::TransformPropagate)
+                    .before(TransformSystems::Propagate)
                     .before(VisibilitySystems::VisibilityPropagate),
             );
         while app.plugins_state() == PluginsState::Adding {
@@ -148,8 +153,8 @@ impl Stage {
         );
         image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
         let picture = world.resource_mut::<Assets<Image>>().add(image);
-        let mut cameras = world.query::<&mut Camera>();
-        cameras.single_mut(world).map_err(|e| e.to_string())?.target =
+        let mut targets = world.query::<&mut RenderTarget>();
+        *targets.single_mut(world).map_err(|e| e.to_string())? =
             RenderTarget::Image(picture.clone().into());
         self.picture = Some(picture);
         // The system cursor is not part of a picture, so draw one.
@@ -217,7 +222,7 @@ impl Stage {
         for input in &input {
             if let (Input::Size(size), Some(picture)) = (input, &self.picture) {
                 let mut images = self.app.world_mut().resource_mut::<Assets<Image>>();
-                if let Some(image) = images.get_mut(picture) {
+                if let Some(mut image) = images.get_mut(picture) {
                     image.resize(extent(*size));
                 }
             }
@@ -241,9 +246,9 @@ impl Stage {
         self.app
             .world_mut()
             .spawn(Screenshot::image(picture))
-            .observe(move |captured: Trigger<ScreenshotCaptured>| {
+            .observe(move |captured: On<ScreenshotCaptured>| {
                 // The stage may already be gone.
-                let _ = sender.send((id, captured.event().0.clone()));
+                let _ = sender.send((id, captured.image.clone()));
             });
         id
     }

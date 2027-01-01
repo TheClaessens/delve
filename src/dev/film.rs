@@ -2,10 +2,8 @@
 use super::scenario::root;
 use super::stage::Stage;
 use super::*;
-use bevy::render::{
-    render_asset::RenderAssetUsages,
-    render_resource::{Extent3d, TextureDimension, TextureFormat},
-};
+use bevy::asset::RenderAssetUsages;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};

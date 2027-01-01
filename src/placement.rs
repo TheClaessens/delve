@@ -361,7 +361,7 @@ fn rebuild(
 mod tests {
     use super::*;
     use bevy::input::mouse::AccumulatedMouseScroll;
-    use bevy::render::camera::{ManualTextureViews, camera_system};
+    use bevy::render::{camera::camera_system, texture::ManualTextureViews};
     use bevy::window::{PrimaryWindow, WindowCreated, WindowResized, WindowScaleFactorChanged};
     use simulation::{FEEDER, MACHINE};
 
@@ -377,9 +377,9 @@ mod tests {
             .init_resource::<hud::ItemDrag>()
             .init_resource::<Drag>()
             .insert_resource(Session(Game::new()))
-            .add_event::<WindowCreated>()
-            .add_event::<WindowResized>()
-            .add_event::<WindowScaleFactorChanged>()
+            .add_message::<WindowCreated>()
+            .add_message::<WindowResized>()
+            .add_message::<WindowScaleFactorChanged>()
             .add_systems(
                 Update,
                 (camera_system, hud::equip, pointer, move_logs, animate_belt).chain(),
@@ -389,7 +389,7 @@ mod tests {
             .spawn((
                 Window {
                     focused: true,
-                    resolution: (800_f32, 600_f32).into(),
+                    resolution: (800, 600).into(),
                     ..default()
                 },
                 PrimaryWindow,
