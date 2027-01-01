@@ -1,14 +1,20 @@
 // Development tools. Debug builds only, so none of this ships.
+mod input;
 mod scenario;
+mod script;
+mod stage;
 
 use super::*;
 use scenario::Scenario;
+use script::Run;
 use std::io::{Write, stdin, stdout};
 
 const USAGE: &str = "\
 ./dev                    choose a scenario from a list and play it
 ./dev play [scenario]    play a scenario, or a fresh game
 ./dev list               list the scenarios
+./dev test [scenario]    play the scripts without a window and check them
+./dev snap <scenario>    play one script and save its pictures in captures/
 ./dev check              run every check that a pull request must pass";
 
 type Outcome = Result<(), String>;
@@ -23,6 +29,9 @@ pub fn main() {
         }
         ["play", name] => Scenario::load(name).and_then(play),
         ["list"] => list().map(|_| ()),
+        ["test"] => Scenario::all().and_then(test),
+        ["test", name] => Scenario::load(name).and_then(|s| test(vec![s])),
+        ["snap", name] => Scenario::load(name).and_then(snap),
         ["menu"] => menu(),
         _ => Err(USAGE.into()),
     };
@@ -37,6 +46,37 @@ fn play(scenario: Scenario) -> Outcome {
     println!("{}\n\n{}", scenario.name, scenario.note);
     windowed(game).run();
     Ok(())
+}
+
+fn test(scenarios: Vec<Scenario>) -> Outcome {
+    let mut failed = 0;
+    for (scenario, outcome) in scenarios.iter().zip(script::play_all(&scenarios)) {
+        match outcome {
+            Ok(()) => println!("ok      {}", scenario.name),
+            Err(problem) => {
+                failed += 1;
+                println!("FAILED  {problem}");
+            }
+        }
+    }
+    match failed {
+        0 => Ok(()),
+        n => Err(format!("{n} failed")),
+    }
+}
+
+fn snap(scenario: Scenario) -> Outcome {
+    let folder = scenario::root().join("captures").join(&scenario.name);
+    let mut run = Run::new(&scenario, Some(folder))?;
+    run.snap("start")?;
+    // The picture of a failure is often the most useful one.
+    let outcome = run.play(&scenario);
+    run.snap("end")?;
+    for path in &run.saved {
+        println!("{}", path.display());
+    }
+    println!("{}", script::describe(run.stage.game()));
+    outcome
 }
 
 fn list() -> Result<Vec<Scenario>, String> {

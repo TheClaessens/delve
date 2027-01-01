@@ -17,3 +17,7 @@ debug = 1
 [lints.clippy]
 # Bevy systems take one argument for each resource and query.
 too_many_arguments = "allow"
+
+# The engine runs several times faster this way, and it is compiled only once.
+[profile.dev.package."*"]
+opt-level = 1

@@ -103,7 +103,7 @@ pub struct Line {
     pub route: Route,
     pub stored: u32,
     // Front log first. Distances are measured from the feeder exit in fixed ticks.
-    logs: std::collections::VecDeque<usize>,
+    pub logs: std::collections::VecDeque<usize>,
     pub ready: u32,
     pub elapsed: f32,
     running: bool,

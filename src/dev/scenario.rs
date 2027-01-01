@@ -9,12 +9,14 @@ pub struct Scenario {
     // The comment at the top of the file: what the scenario is for and what to look at.
     pub note: String,
     setup: Vec<Line>,
+    // What ./dev test and ./dev snap do. Playing by hand ignores it.
+    pub script: Vec<Line>,
 }
 
 // Keeps its line number for error messages.
 pub struct Line {
     number: usize,
-    text: String,
+    pub text: String,
 }
 
 impl Line {
@@ -23,9 +25,14 @@ impl Line {
     }
 }
 
-fn folder() -> PathBuf {
+// The repository, found the same way as the assets.
+pub fn root() -> PathBuf {
     let root = std::env::var_os("BEVY_ASSET_ROOT").or(std::env::var_os("CARGO_MANIFEST_DIR"));
-    PathBuf::from(root.unwrap_or_default()).join("playtests")
+    PathBuf::from(root.unwrap_or_default())
+}
+
+fn folder() -> PathBuf {
+    root().join("playtests")
 }
 
 pub fn point(text: &str) -> Result<Point, String> {
@@ -105,13 +112,13 @@ impl Scenario {
         names.iter().map(|name| Self::load(name)).collect()
     }
 
-    fn parse(name: &str, text: &str) -> Self {
+    pub fn parse(name: &str, text: &str) -> Self {
         let note: Vec<&str> = text
             .lines()
             .map_while(|l| l.strip_prefix('#'))
             .map(str::trim)
             .collect();
-        let setup = text
+        let mut lines: Vec<Line> = text
             .lines()
             .enumerate()
             .map(|(i, l)| Line {
@@ -120,10 +127,13 @@ impl Scenario {
             })
             .filter(|l| !l.text.is_empty())
             .collect();
+        let end = lines.iter().position(|l| l.text == "---");
+        let script = end.map_or(vec![], |i| lines.split_off(i).split_off(1));
         Self {
             name: name.into(),
             note: note.join("\n"),
-            setup,
+            setup: lines,
+            script,
         }
     }
 

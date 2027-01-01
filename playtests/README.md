@@ -20,3 +20,34 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 | `fell 5,2` | Fells trees, which grow back as usual |
 | `load 12` | Puts logs in the feeder |
 | `run 7.5` | Lets the factory run for some seconds before play starts |
+
+## Scripts
+
+Lines below `---` play the scenario. `./dev test` plays every script without a window and checks it, also as part of `cargo test`. `./dev snap <scenario>` plays one script and saves pictures in `captures/<scenario>/`, always including the start and the end. When you play by hand, the script is ignored.
+
+Scripts use the same keys, mouse and window as a player, at a fixed 60 frames per second. A run gives the same result every time. When a step fails, the message shows the line and the state of the game.
+
+| Step | Effect |
+| --- | --- |
+| `walk 3,-1 3,1` | Holds the movement keys until the player arrives at each stop. It does not walk around obstacles |
+| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `7`, `Up Down Left Right`, `Escape` |
+| `point 5,-2`, `point slot:3` | Moves the cursor to a tile or a hotbar slot |
+| `click`, `click 5,-2` | Clicks where the cursor is, or points first. `right-click` works only where the cursor is |
+| `drag -3,0 0,0 0,2 3,2` | Presses at the first spot and releases at the last |
+| `scroll 2` | Scrolls forward through the hotbar. A negative number scrolls back |
+| `size 800,500` | Resizes the window |
+| `wait 2` | Lets time pass |
+| `until ready 4` | Waits up to two minutes for something to be true |
+| `expect wood 3` | Fails unless this is true |
+| `snap running` | Saves a picture with this name |
+| `log` | Prints the state of the game |
+
+`until` and `expect` understand:
+
+- `wood 3`, and the same for the other items: the count in the hotbar
+- `holding axe`, `holding nothing`
+- `stored 4` and `ready 2`: the counters of the feeder and the mill
+- `belt 7` and `logs 3`: the length of the belt and the logs on it
+- `player 3,-1`
+- `mill at 3,2`, `feeder at nowhere`
+- `tree 5,2 standing`, `tree 5,2 felled`

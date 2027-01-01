@@ -8,3 +8,7 @@ belt -1,2 -1,-1
 give axe
 load 12
 run 4
+---
+snap running
+until ready 24
+expect stored 0

@@ -1,0 +1,340 @@
+// Plays the steps below the `---` line of a scenario. playtests/README.md documents them.
+use super::input::{Input, key};
+use super::scenario::{item, number, point};
+use super::stage::{FRAME, Stage};
+use super::*;
+use bevy::input::mouse::MouseScrollUnit;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::{fs, path::PathBuf};
+
+// Logical pixels per frame, slow enough to follow and to cross every tile on the way.
+const CURSOR_SPEED: f32 = 24.;
+// Each run also uses the engine's own threads, so this stays well below the number of cores.
+const WORKERS: usize = 4;
+const PATIENCE: u32 = 120 * 60;
+const MOVES: [KeyCode; 4] = [KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyS, KeyCode::KeyW];
+
+pub struct Run {
+    pub stage: Stage,
+    // Where snapshots go. Without it, `snap` does nothing.
+    folder: Option<PathBuf>,
+    pub saved: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy)]
+enum Spot {
+    Tile(Point),
+    Slot(usize),
+}
+
+fn spot(text: &str) -> Result<Spot, String> {
+    match text.strip_prefix("slot:") {
+        Some(slot) => match number(slot)? {
+            n @ 1..=hotbar::SLOTS => Ok(Spot::Slot(n - 1)),
+            _ => Err(format!("the hotbar has no slot {slot}")),
+        },
+        None => point(text).map(Spot::Tile),
+    }
+}
+
+// Plays every script without pictures, a few at a time.
+pub fn play_all(scenarios: &[Scenario]) -> Vec<Outcome> {
+    let next = AtomicUsize::new(0);
+    let outcomes = Mutex::new(vec![Ok(()); scenarios.len()]);
+    std::thread::scope(|threads| {
+        for _ in 0..WORKERS.min(scenarios.len()) {
+            threads.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(scenario) = scenarios.get(i) else {
+                        break;
+                    };
+                    let outcome = Run::new(scenario, None).and_then(|mut run| run.play(scenario));
+                    outcomes.lock().unwrap()[i] = outcome;
+                }
+            });
+        }
+    });
+    outcomes.into_inner().unwrap()
+}
+
+// One line with everything a script can check.
+pub fn describe(g: &Game) -> String {
+    let at =
+        |p: Option<Point>| p.map_or("nowhere".into(), |p| format!("{},{}", p.0 + 0., p.1 + 0.));
+    let bar = g.hotbar.slots.iter().flatten();
+    let bar: Vec<String> = bar
+        .map(|s| format!("{} {:?}", s.count, s.item).to_lowercase())
+        .collect();
+    format!(
+        "player {:.2},{:.2}; hotbar {}; holding {}; feeder at {}, stored {}; mill at {}, ready {}; belt {}, logs {}",
+        g.player.0,
+        g.player.1,
+        bar.join(", "),
+        g.hotbar
+            .held()
+            .map_or("nothing".into(), |i| format!("{i:?}").to_lowercase()),
+        at(g.machines[0]),
+        g.line.stored,
+        at(g.machines[1]),
+        g.line.ready,
+        g.line.route.len(),
+        g.line.logs.len(),
+    )
+}
+
+fn holds(g: &Game, words: &[&str]) -> Result<bool, String> {
+    let machine = |name: &str| g.machines[(name == "mill") as usize];
+    Ok(match *words {
+        ["holding", "nothing"] => g.hotbar.held().is_none(),
+        ["holding", what] => g.hotbar.held() == Some(item(what)?),
+        ["stored", n] => g.line.stored == number(n)?,
+        ["ready", n] => g.line.ready == number(n)?,
+        ["belt", n] => g.line.route.len() == number(n)?,
+        ["logs", n] => g.line.logs.len() == number(n)?,
+        ["player", at] => {
+            let at = point(at)?;
+            (at.0 - g.player.0).abs() < 0.1 && (at.1 - g.player.1).abs() < 0.1
+        }
+        [name @ ("feeder" | "mill"), "at", "nowhere"] => machine(name).is_none(),
+        [name @ ("feeder" | "mill"), "at", at] => machine(name) == Some(point(at)?),
+        ["tree", at, state @ ("standing" | "felled")] => {
+            let at = point(at)?;
+            let tree = g.trees.iter().find(|t| t.at == at);
+            let tree = tree.ok_or("no tree grows here")?;
+            (tree.cooldown == 0.) == (state == "standing")
+        }
+        [what, n] => {
+            let what = item(what)?;
+            let stacks = g.hotbar.slots.iter().flatten();
+            let count: u32 = stacks.filter(|s| s.item == what).map(|s| s.count).sum();
+            count == number(n)?
+        }
+        _ => return Err("this is not something a script can check".into()),
+    })
+}
+
+impl Run {
+    pub fn new(scenario: &Scenario, folder: Option<PathBuf>) -> Result<Self, String> {
+        Ok(Self {
+            stage: Stage::new(scenario.build()?, folder.is_some())?,
+            folder,
+            saved: vec![],
+        })
+    }
+
+    pub fn play(&mut self, scenario: &Scenario) -> Outcome {
+        for line in &scenario.script {
+            self.step(&line.text).map_err(|problem| {
+                let state = describe(self.stage.game());
+                format!("{}.txt {}\n  {state}", scenario.name, line.fail(problem))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn frame(&mut self, input: Vec<Input>) {
+        self.stage.frame(FRAME, input);
+    }
+
+    fn wait(&mut self, seconds: f32) {
+        for _ in 0..(seconds / FRAME.as_secs_f32()).round() as u32 {
+            self.frame(vec![]);
+        }
+    }
+
+    fn aim(&mut self, spot: Spot) -> Result<Vec2, String> {
+        match spot {
+            Spot::Tile(at) => self.stage.screen(at),
+            Spot::Slot(i) => Ok(hud::slot_rect(self.stage.size(), i).center()),
+        }
+    }
+
+    fn glide(&mut self, spot: Spot) -> Outcome {
+        loop {
+            // The camera may still be moving.
+            let goal = self.aim(spot)?;
+            let size = self.stage.size();
+            if !Rect::from_corners(Vec2::ZERO, size).contains(goal) {
+                return Err("this is outside the window".into());
+            }
+            let from = self.stage.cursor().unwrap_or(size / 2.);
+            let next = from.move_towards(goal, CURSOR_SPEED);
+            self.frame(vec![Input::Cursor(Some(next))]);
+            if next == goal {
+                return Ok(());
+            }
+        }
+    }
+
+    fn click(&mut self, button: MouseButton, spots: &[&str]) -> Outcome {
+        for (i, text) in spots.iter().enumerate() {
+            self.glide(spot(text)?)?;
+            if i == 0 {
+                self.frame(vec![Input::Button(button, true)]);
+            }
+        }
+        if spots.is_empty() {
+            self.frame(vec![Input::Button(button, true)]);
+        }
+        self.wait(0.05);
+        self.frame(vec![Input::Button(button, false)]);
+        Ok(())
+    }
+
+    // Holds the movement keys until the player arrives. It walks straight, not around things.
+    fn walk(&mut self, goal: Point) -> Outcome {
+        let mut held = [false; 4];
+        let mut stuck = 0;
+        loop {
+            let Point(x, y) = self.stage.game().player;
+            let (dx, dy) = (goal.0 - x, goal.1 - y);
+            let want = [dx < -0.05, dx > 0.05, dy < -0.05, dy > 0.05];
+            let changes = (0..4).filter(|&i| want[i] != held[i]);
+            let input = changes.map(|i| Input::Key(MOVES[i], want[i])).collect();
+            held = want;
+            self.frame(input);
+            if want == [false; 4] {
+                return Ok(());
+            }
+            let moved = self.stage.game().player != Point(x, y);
+            stuck = if moved { 0 } else { stuck + 1 };
+            if stuck == 20 {
+                let release = (0..4).filter(|&i| held[i]);
+                let input = release.map(|i| Input::Key(MOVES[i], false)).collect();
+                self.frame(input);
+                return Err("something blocks the player".into());
+            }
+        }
+    }
+
+    pub fn snap(&mut self, name: &str) -> Outcome {
+        let Some(folder) = &self.folder else {
+            return Ok(());
+        };
+        let path = folder.join(format!("{name}.png"));
+        fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        let image = self.stage.snapshot()?;
+        let image = image.try_into_dynamic().map_err(|e| e.to_string())?;
+        image.to_rgb8().save(&path).map_err(|e| e.to_string())?;
+        self.saved.push(path);
+        Ok(())
+    }
+
+    fn step(&mut self, line: &str) -> Outcome {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words[..] {
+            ["wait", seconds] => {
+                let seconds: f32 = number(seconds)?;
+                self.wait(seconds.clamp(0., 600.));
+            }
+            ["press", name] => {
+                self.frame(vec![Input::Key(key(name)?, true)]);
+                self.frame(vec![Input::Key(key(name)?, false)]);
+            }
+            ["press", name, seconds] => {
+                let seconds: f32 = number(seconds)?;
+                self.frame(vec![Input::Key(key(name)?, true)]);
+                self.wait(seconds.clamp(0., 600.));
+                self.frame(vec![Input::Key(key(name)?, false)]);
+            }
+            ["walk", ref stops @ ..] => {
+                for stop in stops {
+                    self.walk(point(stop)?)?;
+                }
+            }
+            ["point", at] => self.glide(spot(at)?)?,
+            ["click"] => self.click(MouseButton::Left, &[])?,
+            ["click", at] => self.click(MouseButton::Left, &[at])?,
+            ["right-click"] => self.click(MouseButton::Right, &[])?,
+            ["drag", _, _, ..] => self.click(MouseButton::Left, &words[1..])?,
+            ["scroll", slots] => {
+                let slots: i32 = number(slots)?;
+                for _ in 0..slots.abs() {
+                    let y = -slots.signum() as f32;
+                    self.frame(vec![Input::Wheel(MouseScrollUnit::Line, y)]);
+                }
+            }
+            ["size", size] => {
+                let Point(x, y) = point(size)?;
+                if !(hud::MIN_WINDOW_WIDTH..=4096.).contains(&x) || !(360. ..=4096.).contains(&y) {
+                    return Err("the window cannot have this size".into());
+                }
+                self.frame(vec![Input::Size(Vec2::new(x, y))]);
+                self.frame(vec![]);
+            }
+            ["expect", ref state @ ..] => {
+                if !holds(self.stage.game(), state)? {
+                    return Err("this is not the case".into());
+                }
+            }
+            ["until", ref state @ ..] => {
+                let mut frames = 0;
+                while !holds(self.stage.game(), state)? {
+                    if frames == PATIENCE {
+                        return Err("this did not happen within two minutes".into());
+                    }
+                    self.frame(vec![]);
+                    frames += 1;
+                }
+            }
+            ["log"] => println!("{}", describe(self.stage.game())),
+            ["snap", name] => {
+                let valid = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+                if !name.chars().all(valid) {
+                    return Err("use only letters, digits and dashes in the name".into());
+                }
+                self.snap(name)?;
+            }
+            _ => return Err("this is not a script step. See playtests/README.md".into()),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(text: &str) -> Outcome {
+        let scenario = Scenario::parse("test", text);
+        Run::new(&scenario, None)?.play(&scenario)
+    }
+
+    #[test]
+    fn every_scripted_playtest_passes() {
+        let scenarios = Scenario::all().unwrap();
+        let outcomes = play_all(&scenarios);
+        let failures: Vec<String> = outcomes.into_iter().filter_map(Result::err).collect();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn failures_name_the_step_and_the_state() {
+        for (script, expected) in [
+            ("expect wood 1", "line 3, `expect wood 1`: this is not"),
+            ("walk 0,0 5,-2", "something blocks the player"),
+            ("point 20,20", "outside the window"),
+            ("click slot:9", "no slot 9"),
+            ("snap ../x", "only letters"),
+            ("dance", "not a script step"),
+        ] {
+            let error = run(&format!("player 3,-2\n---\n{script}")).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert!(error.contains("hotbar 1 feeder, 1 mill"), "{error}");
+        }
+    }
+
+    #[test]
+    fn keys_slots_and_scrolling_reach_the_hotbar() {
+        run(
+            "player 0,-2\n---\npress 2\nexpect holding mill\nscroll -1\nexpect holding feeder\n\
+             right-click\nexpect holding nothing\nclick slot:2\nexpect holding mill\n\
+             drag slot:2 slot:5\npress 5\nexpect holding mill\npress D 1\nexpect axe 1",
+        )
+        .unwrap();
+    }
+}

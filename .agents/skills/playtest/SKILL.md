@@ -10,11 +10,20 @@ description: >-
 
 `./dev help` lists the commands. `playtests/README.md` documents the scenario format.
 
+## Check a change in the real game
+
+1. Add or extend a scenario with a script that goes through the change, including `expect` steps for the rules and `snap` steps for the looks.
+2. Run `./dev test <name>` while working. It needs no window or screen access and takes about a second.
+3. Run `./dev snap <name>` and look at the pictures it lists. Tests cannot judge overlap, alignment or readability.
+4. Show the creator the picture that matters.
+
+A script replaces the temporary input and screenshot systems that earlier work added to the game code.
+
 ## Prepare a playtest for the creator
 
 1. Write `playtests/<name>.txt`. Start as close to the interesting moment as possible: machines placed, items in hand, `run` past the boring part.
 2. Put what to try and what should happen in the comment at the top. It appears in the terminal at launch.
-3. Check that it builds with `./dev check`.
+3. Check that it builds with `./dev test <name>`.
 4. Give the creator the exact command: `./dev play <name>`.
 
 Keep a scenario if it will be useful again. Delete one that served a single question.

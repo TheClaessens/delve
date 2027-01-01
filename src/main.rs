@@ -63,22 +63,26 @@ fn main() {
     windowed(Game::new()).run();
 }
 
+fn window() -> Window {
+    Window {
+        title: "Delve".into(),
+        resolution: (1152_f32, 720_f32).into(),
+        resize_constraints: WindowResizeConstraints {
+            min_width: hud::MIN_WINDOW_WIDTH,
+            min_height: 360.,
+            ..default()
+        },
+        ..default()
+    }
+}
+
 fn windowed(game: Game) -> App {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
             .set(ImagePlugin::default_nearest())
             .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "Delve".into(),
-                    resolution: (1152_f32, 720_f32).into(),
-                    resize_constraints: WindowResizeConstraints {
-                        min_width: hud::MIN_WINDOW_WIDTH,
-                        min_height: 360.,
-                        ..default()
-                    },
-                    ..default()
-                }),
+                primary_window: Some(window()),
                 ..default()
             }),
     );

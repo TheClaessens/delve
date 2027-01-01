@@ -3,3 +3,10 @@
 clear 20,-26 26,-20
 player 25,-25
 give axe
+---
+press S 1
+press D 1
+expect player 26,-26
+snap corner
+size 800,500
+snap small-window
