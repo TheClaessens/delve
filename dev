@@ -5,15 +5,18 @@ cd "${0:A:h}"
 if [[ ${1-} == check ]]; then
     # Debug and release builds use separate folders, so they can run side by side.
     log=$(mktemp)
-    trap 'rm -f $log' EXIT
+    trap 'rm -f $log $log.plain' EXIT
     ./run.command clippy --release --locked -- -D warnings >$log 2>&1 &
     release=$!
     failed=()
     ./run.command fmt --check || failed+=format
     ./run.command clippy --all-targets --locked --features dev -- -D warnings || failed+=clippy
+    # The tests take longest, so the last check runs next to them. ./run.command builds without
+    # the development features, so that build is checked too.
+    ./run.command clippy --all-targets --locked -- -D warnings >$log.plain 2>&1 &
+    plain=$!
     ./run.command test --locked --features dev || failed+=tests
-    # ./run.command builds without the development features, so that build is checked too.
-    ./run.command clippy --all-targets --locked -- -D warnings || failed+=plain
+    wait $plain || { cat $log.plain; failed+=plain; }
     wait $release || { cat $log; failed+=release; }
     (( $#failed )) && { print -u2 "Failed: $failed"; exit 1; }
     print "All checks passed."
