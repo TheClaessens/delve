@@ -426,6 +426,12 @@ mod tests {
              click craft\nexpect crafting open\nclick craft\nexpect crafting closed\n\
              click craft\nright-click\nexpect crafting closed\n\
              right-click\nexpect crafting closed");
+        // The middle button spends nothing either.
+        run(
+            "empty\ngive wood 8\n---\npress C\nwait 0.1\npoint recipe:bench\n\
+             frame 16000000 +middle-mouse\nframe 16000000 -middle-mouse\nwait 0.1\nexpect wood 8\n\
+             click\nexpect wood 0",
+        );
     }
 
     #[test]
