@@ -210,9 +210,22 @@ pub fn noise(x: i32, y: i32) -> u32 {
     n ^ (n >> 16)
 }
 
-// Leaves the starting clearing and two travel lanes open.
+// Within a few steps of the start, so that the first tools take no searching. No other branch
+// lies close, so there is wood here for both of them.
+const FIRST_FINDS: [(SourceKind, i32, i32); 7] = [
+    (SourceKind::Branch, 2, -1),
+    (SourceKind::Branch, -3, -3),
+    (SourceKind::Branch, 1, 1),
+    (SourceKind::Branch, -4, -1),
+    (SourceKind::Pebble, 1, -3),
+    (SourceKind::Pebble, -1, 0),
+    (SourceKind::Pebble, 4, -1),
+];
+
+// Leaves the starting clearing, two travel lanes and two tiles south of the clearing open.
 fn is_wild(x: i32, y: i32) -> bool {
-    (x.abs() > 5 || y.abs() > 3) && x != 0 && y != 0
+    let open = matches!((x, y), (2 | 4, -4));
+    (x.abs() > 5 || y.abs() > 3) && x != 0 && y != 0 && !open
 }
 
 impl Game {
@@ -221,24 +234,18 @@ impl Game {
             player: Point(0., -2.),
             ..Self::default()
         };
-        // One for each of two belts.
-        game.hotbar.add(Item::Feeder, 2);
-        game.hotbar.add(Item::Mill, 1);
-        game.drop(Item::Axe, Point(2., -2.));
-        game.drop(Item::Stove, Point(-1., -3.));
-        game.drop(Item::Pickaxe, Point(2., -4.));
-        game.drop(Item::Furnace, Point(4., -4.));
         for (x, y) in [(-2, -2), (-5, 1), (-4, -3), (5, 2), (5, -2)] {
             game.put(SourceKind::Tree, x, y);
         }
         for y in -EDGE..=EDGE {
             for x in -EDGE..=EDGE {
-                let p = Point(x as f32, y as f32);
-                let taken = game.drops.iter().any(|loot| loot.at == p);
-                if is_wild(x, y) && noise(x, y) % 100 < 21 && !taken {
+                if is_wild(x, y) && noise(x, y) % 100 < 21 {
                     game.put(SourceKind::Tree, x, y);
                 }
             }
+        }
+        for (kind, x, y) in FIRST_FINDS {
+            game.put(kind, x, y);
         }
         for p in game.scatter(3, 4) {
             game.put(SourceKind::Mushroom, p.0 as i32, p.1 as i32);
@@ -398,6 +405,7 @@ impl Game {
     }
 
     // Lies there at once.
+    #[cfg(any(test, debug_assertions))]
     pub fn drop(&mut self, item: Item, at: Point) {
         self.throw(item, 1, at, at, 0.);
     }
@@ -875,10 +883,29 @@ impl Game {
 #[cfg(test)]
 pub use crate::factory::{FEEDER, MACHINE, test_route};
 
-// A new game with the feeder and the mill in place.
+// What most tests work with: a new game with two feeders and a mill in the bar, and tools and
+// machines on the ground. Without the finds by the start, so that the tiles there are free.
+#[cfg(test)]
+pub fn kitted_game() -> Game {
+    let mut game = Game::new();
+    let found = |s: &Source| {
+        let mut finds = FIRST_FINDS.iter();
+        finds.any(|&(kind, x, y)| s.kind == kind && s.at == Point(x as f32, y as f32))
+    };
+    game.sources.retain(|s| !found(s));
+    game.hotbar.add(Item::Feeder, 2);
+    game.hotbar.add(Item::Mill, 1);
+    game.drop(Item::Axe, Point(2., -2.));
+    game.drop(Item::Stove, Point(-1., -3.));
+    game.drop(Item::Pickaxe, Point(2., -4.));
+    game.drop(Item::Furnace, Point(4., -4.));
+    game
+}
+
+// The same with the feeder and the mill in place.
 #[cfg(test)]
 pub fn test_game() -> Game {
-    let mut game = Game::new();
+    let mut game = kitted_game();
     game.install(FEEDER, MACHINE);
     game
 }
@@ -996,7 +1023,7 @@ mod tests {
     #[test]
     fn every_action_is_reported_once_and_idle_ones_are_not() {
         use Event::*;
-        let mut g = Game::new();
+        let mut g = kitted_game();
         let happened = |g: &mut Game| std::mem::take(&mut g.events);
         g.update(0.5, Point(1., 0.));
         assert_eq!(happened(&mut g), [PickedUp(Point(2., -2.))]);
@@ -1358,6 +1385,27 @@ mod tests {
     }
 
     #[test]
+    fn a_new_game_starts_empty_handed_with_the_first_tools_close_by() {
+        let g = Game::new();
+        assert!(g.drops.is_empty() && g.hotbar.slots.iter().all(Option::is_none));
+        // Enough lies around for the axe and the pickaxe.
+        for (item, needed) in [(Item::Wood, 4), (Item::Stone, 5)] {
+            let near = g.sources.iter().filter(|s| {
+                let spec = s.kind.spec();
+                spec.tool.is_none() && s.at.distance(g.player) <= 8.
+            });
+            let drops = near.flat_map(|s| s.kind.spec().drops);
+            let found: u32 = drops.filter(|d| d.0 == item).map(|d| d.1).sum();
+            assert!(found >= needed, "{item:?}: {found}");
+        }
+        // And the first of each is a few steps away.
+        for kind in [SourceKind::Branch, SourceKind::Pebble] {
+            let close = |s: &&Source| s.kind == kind && s.at.distance(g.player) <= 4.5;
+            assert!(g.sources.iter().filter(close).count() >= 3, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn processing_starts_only_after_delivery() {
         let mut g = test_line();
         g.hotbar.add(Item::Wood, 1);
@@ -1458,7 +1506,7 @@ mod tests {
 
     #[test]
     fn walking_over_the_axe_picks_it_up_once() {
-        let mut g = Game::new();
+        let mut g = kitted_game();
         g.drops.retain(|d| d.item == Item::Axe);
         g.update(0.1, Point(1., 0.));
         assert_eq!(g.drops.len(), 1);
@@ -1478,7 +1526,7 @@ mod tests {
 
     #[test]
     fn standing_still_on_a_drop_picks_it_up() {
-        let mut g = Game::new();
+        let mut g = kitted_game();
         g.player = g.drops[0].at;
         g.update(0., Point::default());
         assert_eq!(g.hotbar.count(Item::Axe), 1);
@@ -1486,7 +1534,7 @@ mod tests {
 
     #[test]
     fn machines_and_belts_cannot_cover_the_axe() {
-        let mut g = Game::new();
+        let mut g = kitted_game();
         let axe = g.drops[0].at;
         assert!(!g.place(MachineKind::Feeder, axe));
         assert!(!g.allows_belt(axe, [FEEDER, MACHINE]));
@@ -1828,7 +1876,7 @@ mod tests {
 
     #[test]
     fn placed_machines_have_solid_footprints_and_reachable_interactions() {
-        let mut game = Game::new();
+        let mut game = kitted_game();
         assert!(game.factory.machines.is_empty());
         assert!(!game.place(MachineKind::Feeder, game.player));
         assert!(!game.place(MachineKind::Feeder, game.sources[0].at));

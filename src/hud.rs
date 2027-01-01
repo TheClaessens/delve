@@ -506,7 +506,7 @@ pub mod tests {
         .init_resource::<ButtonInput<Key>>()
         .init_resource::<AccumulatedMouseScroll>()
         .init_resource::<ItemDrag>()
-        .insert_resource(Session(Game::new(), None))
+        .insert_resource(Session(simulation::kitted_game(), None))
         .add_systems(Startup, spawn);
         app.world_mut().spawn(Camera2d);
         app.update();

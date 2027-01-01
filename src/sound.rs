@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn every_event_makes_one_sound_of_its_own() {
-        let mut app = app(Game::new());
+        let mut app = app(simulation::kitted_game());
         let at = Point::default();
         for (event, name) in [
             (Event::Swung(at), "miss"),
@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_repeated_sound_varies_its_pitch_a_little() {
-        let mut app = app(Game::new());
+        let mut app = app(simulation::kitted_game());
         for _ in 0..20 {
             game(&mut app).events.push(Event::Equipped);
             app.update();
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn m_mutes_and_unmutes() {
-        let mut app = app(Game::new());
+        let mut app = app(simulation::kitted_game());
         app.world_mut().resource_mut::<Volume>().level = 0.5;
         let mut tap = |key: &str| {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<Key>>();

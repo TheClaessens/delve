@@ -4,7 +4,7 @@ Each `.txt` file here describes a situation to start from. `./dev` lists them an
 
 The comment at the top of a file appears in the terminal when the scenario starts. Say there what the player should try and what should happen.
 
-A scenario begins as a normal new game, and its lines run from top to bottom. Positions are tiles, written `x,y` without a space. `0,0` is the center of the map, `x` grows to the right and `y` grows upward. The map ends at 26 tiles from the center. Text after `#` is a comment.
+A scenario begins as a normal new game, with empty hands, and its lines run from top to bottom. Positions are tiles, written `x,y` without a space. `0,0` is the center of the map, `x` grows to the right and `y` grows upward. The map ends at 26 tiles from the center. Text after `#` is a comment.
 
 | Line | Effect |
 | --- | --- |

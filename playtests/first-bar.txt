@@ -8,6 +8,8 @@ bronze-rock 1,-2
 rock -1,-4 3,-4 -7,2
 bronze-rock 5,-4 -7,-3
 tree 7,-2 -5,-4
+give feeder 2
+give mill
 give axe
 give pickaxe
 give furnace

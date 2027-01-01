@@ -544,7 +544,7 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use catalog::SourceKind::Tree;
+    use catalog::SourceKind::{BronzeRock, Pebble, Rock, Tree};
 
     fn run(text: &str) -> Outcome {
         let scenario = Scenario::parse("test", text);
@@ -559,13 +559,18 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    // Two feeders and a mill in the first two slots.
+    const LINE: &str = "give feeder 2\ngive mill\n";
+
     #[derive(Resource, Default)]
     struct Heard(Vec<Event>);
 
     #[test]
-    fn a_session_reports_what_happened_in_order() {
+    fn a_new_game_is_played_from_empty_hands_to_the_sword() {
         use Event::*;
-        let scenario = Scenario::load("first-session").unwrap();
+        let scenario = Scenario::load("first-loop").unwrap();
+        // Nothing is prepared for it.
+        assert!(scenario.source.lines().all(|l| l.starts_with('#')));
         let mut run = Run::new(&scenario, None).unwrap();
         run.stage.app().init_resource::<Heard>().add_systems(
             Last,
@@ -574,54 +579,50 @@ mod tests {
             },
         );
         run.play(&scenario).unwrap();
-        let (feeder, mill) = (Point(-3., 0.), Point(3., 2.));
-        // Where a pulled piece is picked up depends on the walk, and an aim comes from pixels.
+        // Where something was gathered, crafted or swung at depends on the walk and on pixels.
+        let anywhere = Point::default();
         let heard = run.stage.app().world().resource::<Heard>().0.iter();
-        let heard: Vec<Event> = heard
-            .map(|&e| match e {
-                PickedUp(_) => PickedUp(Point::default()),
-                Swung(_) => Swung(Point::default()),
-                e => e,
-            })
-            .collect();
-        let (tree, anywhere) = (Point(5., -2.), Point::default());
-        assert_eq!(
-            heard,
-            [
-                PickedUp(anywhere),
-                Equipped,
-                Swung(anywhere),
-                Struck(Tree, tree),
-                Swung(anywhere),
-                Struck(Tree, tree),
-                Swung(anywhere),
-                Struck(Tree, tree),
-                Broke(Tree, tree),
-                PickedUp(anywhere),
-                PickedUp(anywhere),
-                PickedUp(anywhere),
-                Equipped,
-                Placed(feeder),
-                Equipped,
-                Placed(mill),
-                Connected(mill),
-                Loaded(feeder),
-                Collected(mill),
-            ]
-        );
+        let mut heard = heard.map(|&e| match e {
+            Broke(kind, _) => Broke(kind, anywhere),
+            Crafted(_) => Crafted(anywhere),
+            Swung(_) => Swung(anywhere),
+            e => e,
+        });
+        let (bench, furnace, anvil) = (Point(3., 0.), Point(1., 0.), Point(5., 0.));
+        // Only the steps of the loop, with anything in between.
+        for step in [
+            Broke(Pebble, anywhere),
+            Crafted(anywhere), // The axe.
+            Broke(Tree, anywhere),
+            Crafted(anywhere), // The pickaxe.
+            Crafted(anywhere), // The bench.
+            Placed(bench),
+            Broke(Rock, anywhere),
+            Broke(BronzeRock, anywhere),
+            Crafted(anywhere), // The furnace.
+            Placed(furnace),
+            Loaded(furnace),
+            Collected(furnace),
+            Crafted(anywhere), // The anvil.
+            Placed(anvil),
+            Crafted(anywhere), // The sword.
+            Swung(anywhere),
+        ] {
+            assert!(heard.any(|e| e == step), "{step:?}");
+        }
     }
 
     #[test]
     fn failures_name_the_step_and_the_state() {
         for (script, expected) in [
-            ("expect wood 1", "line 3, `expect wood 1`: this is not"),
+            ("expect wood 1", "line 5, `expect wood 1`: this is not"),
             ("walk 0,0 5,-2", "something blocks the player"),
             ("point 20,20", "outside the window"),
             ("click slot:19", "no slot 19"),
             ("snap ../x", "only letters"),
             ("dance", "not a script step"),
         ] {
-            let error = run(&format!("player 3,-2\n---\n{script}")).unwrap_err();
+            let error = run(&format!("player 3,-2\n{LINE}---\n{script}")).unwrap_err();
             assert!(error.contains(expected), "{error}");
             assert!(error.contains("hotbar 2 feeder, 1 mill"), "{error}");
         }
@@ -630,21 +631,21 @@ mod tests {
     // `frame` steps give the keys a layout would: one frame, each key and what it types.
     #[test]
     fn zoom_keys_follow_the_typed_character() {
-        run(
-            // A French `-` is on the 6 key. It zooms and leaves the hotbar alone, and with
-            // the game paused it does so at once.
-            "---\npress 2\nframe 0 +6 typed:+-\nframe 0 -6 typed:--\nexpect zoom 2\n\
+        // A French `-` is on the 6 key. It zooms and leaves the hotbar alone, and with
+        // the game paused it does so at once.
+        run(&format!(
+            "{LINE}---\npress 2\nframe 0 +6 typed:+-\nframe 0 -6 typed:--\nexpect zoom 2\n\
              expect holding mill\n\
              frame 16666667 +Shift typed:++\nframe 16666667 -Shift\nframe 16666667 typed:-=\n\
-             press +\nwait 0.5\nexpect zoom 4",
-        )
+             press +\nwait 0.5\nexpect zoom 4"
+        ))
         .unwrap();
     }
 
     #[test]
     fn escape_cancels_a_drag_before_it_pauses() {
-        let setup = "clear -4,-2 4,3\nplayer -3,-1\nfeeder -3,0\nmill 3,2";
-        let mut run = Run::new(&Scenario::parse("test", setup), None).unwrap();
+        let setup = format!("{LINE}clear -4,-2 4,3\nplayer -3,-1\nfeeder -3,0\nmill 3,2");
+        let mut run = Run::new(&Scenario::parse("test", &setup), None).unwrap();
         let button = |run: &mut Run, down| run.frame(vec![Input::Button(MouseButton::Left, down)]);
         // A belt drag, then an item drag. Each first Escape only ends the drag.
         for (from, to) in [("-3,0", "0,0"), ("slot:1", "slot:5")] {
@@ -674,11 +675,11 @@ mod tests {
 
     #[test]
     fn keys_slots_and_scrolling_reach_the_hotbar() {
-        run(
-            "player 0,-2\n---\npress 2\nexpect holding mill\nscroll -1\nexpect holding feeder\n\
+        run(&format!(
+            "{LINE}player 0,-2\ndrop axe 2,-2\n---\npress 2\nexpect holding mill\nscroll -1\nexpect holding feeder\n\
              right-click\nexpect holding nothing\nclick slot:2\nexpect holding mill\n\
-             drag slot:2 slot:5\npress 5\nexpect holding mill\npress D 1\nexpect axe 1",
-        )
+             drag slot:2 slot:5\npress 5\nexpect holding mill\npress D 1\nexpect axe 1"
+        ))
         .unwrap();
     }
 }

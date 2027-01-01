@@ -3,7 +3,7 @@
 // development tools all follow from these tables, and the compiler names each match to extend.
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub enum Item {
     Feeder,
     Mill,
@@ -440,6 +440,37 @@ mod tests {
         assert_eq!(Item::ALL.len(), kinds::<Item>());
         assert_eq!(SourceKind::ALL.len(), kinds::<SourceKind>());
         assert_eq!(MachineKind::ALL.len(), kinds::<MachineKind>());
+    }
+
+    // Walks the tables from what bare hands can gather to all that follows from it, so that no
+    // later content is out of anybody's reach.
+    #[test]
+    fn everything_can_be_obtained_from_empty_hands() {
+        let mut known = HashSet::new();
+        loop {
+            let before = known.len();
+            let has = |item: &Item| known.contains(item);
+            let sources = SourceKind::ALL.map(SourceKind::spec);
+            let sources = sources
+                .into_iter()
+                .filter(|s| s.tool.is_none_or(|t| has(&t)));
+            let gathered = sources.flat_map(|s| s.drops).map(|d| d.0);
+            let stations = MachineKind::ALL.map(MachineKind::spec).into_iter();
+            let stations = stations.filter(|m| has(&m.item)).flat_map(|m| m.recipes);
+            let made = HAND_RECIPES.iter().chain(stations);
+            let made = made.filter(|r| r.inputs.iter().all(|i| has(&i.0)));
+            let found: Vec<Item> = gathered.chain(made.map(|r| r.output.0)).collect();
+            known.extend(found);
+            if known.len() == before {
+                break;
+            }
+        }
+        let missing: Vec<Item> = Item::ALL
+            .into_iter()
+            .filter(|i| !known.contains(i))
+            .collect();
+        // A new game has no belts yet, and nothing uses planks.
+        assert_eq!(missing, [Item::Feeder, Item::Mill, Item::Planks]);
     }
 
     #[test]

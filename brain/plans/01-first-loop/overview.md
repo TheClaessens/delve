@@ -79,7 +79,7 @@ Upgrades later: give `Recipe` and `Machine` a `level`, and let `Game::recipes_at
 10. [[plans/01-first-loop/phase-10-harvest-by-hand]] (done)
 11. [[plans/01-first-loop/phase-11-branches-and-stones]] (done)
 12. [[plans/01-first-loop/phase-12-sword-swing]] (done)
-13. [[plans/01-first-loop/phase-13-empty-start]]
+13. [[plans/01-first-loop/phase-13-empty-start]] (done)
 
 Phases 1 to 9 build on each other. Phase 10 needs 9, because both change what E does. Phase 11 needs 10, phase 12 only 6, and phase 13 all of them.
 

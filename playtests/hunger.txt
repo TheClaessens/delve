@@ -4,6 +4,8 @@
 # whole stews. It cooks while it has both. A stew fills four.
 clear -9,-5 9,5
 player 0,-2
+give feeder 2
+give mill
 give axe
 give wood 1
 stove 2,0
