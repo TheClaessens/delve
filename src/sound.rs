@@ -143,7 +143,11 @@ fn play(
 fn voice(kind: MachineKind) -> Option<&'static str> {
     match kind {
         MachineKind::Mill => Some("mill"),
-        MachineKind::Feeder | MachineKind::Stove | MachineKind::Furnace => None,
+        MachineKind::Feeder
+        | MachineKind::Stove
+        | MachineKind::Furnace
+        | MachineKind::Bench
+        | MachineKind::Anvil => None,
     }
 }
 

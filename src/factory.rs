@@ -158,7 +158,7 @@ impl Machine {
         if self.working.is_some() {
             return;
         }
-        if let Some(recipe) = choose(self.kind.spec().recipes, &self.stock) {
+        if let Some(recipe) = choose(self.kind.processed(), &self.stock) {
             for &(item, count) in recipe.inputs {
                 self.stock.remove(item, count);
             }
@@ -184,7 +184,7 @@ impl Machine {
         let soon = self
             .recipe()
             .is_none_or(|r| r.seconds - self.elapsed < lead);
-        let mut inputs = self.kind.spec().recipes.iter().flat_map(|r| r.inputs);
+        let mut inputs = self.kind.processed().iter().flat_map(|r| r.inputs);
         soon && inputs.any(|&(i, count)| i == item && self.stock.count(item) < count)
     }
 }

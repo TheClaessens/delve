@@ -11,7 +11,7 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 | `empty` | Removes everything that stands or lies on the map, and the hotbar contents |
 | `clear -4,-1 4,3` | Removes trees, rocks and items on the ground between two corners |
 | `player -3,-1` | Moves the player. Fractions are allowed |
-| `feeder -3,0`, `mill 3,2`, `stove 0,3`, `furnace 3,-1` | Puts a machine on the map, whether or not the hotbar holds one, and leaves the hotbar as it is |
+| `feeder -3,0`, `mill 3,2`, `stove 0,3`, `furnace 3,-1`, `bench 1,0`, `anvil 2,0` | Puts a machine on the map, whether or not the hotbar holds one, and leaves the hotbar as it is |
 | `belt mill 0,0 0,2` | Lays a belt from the feeder to this machine through these corners. Of several feeders or machines of a kind, it takes the one placed last. Without corners the belt is straight |
 | `give wood 20`, `give axe` | Adds items to the hotbar. The names are in `Item` in `src/catalog.rs`, such as `pickaxe`, `bronze-ore` and `bronze-bar` |
 | `hold axe` | Equips an item from the hotbar |

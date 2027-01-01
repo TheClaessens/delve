@@ -9,8 +9,11 @@ pub enum Item {
     Mill,
     Stove,
     Furnace,
+    Bench,
+    Anvil,
     Axe,
     Pickaxe,
+    BronzeSword,
     #[default]
     Wood,
     Planks,
@@ -29,18 +32,22 @@ pub enum Role {
     Food(f32),
     // Swings at the sources it fits.
     Tool,
+    Weapon,
     Machine(MachineKind),
 }
 
 impl Item {
     #[cfg(any(test, debug_assertions))]
-    pub const ALL: [Item; 13] = [
+    pub const ALL: [Item; 16] = [
         Item::Feeder,
         Item::Mill,
         Item::Stove,
         Item::Furnace,
+        Item::Bench,
+        Item::Anvil,
         Item::Axe,
         Item::Pickaxe,
+        Item::BronzeSword,
         Item::Wood,
         Item::Planks,
         Item::Stone,
@@ -57,8 +64,11 @@ impl Item {
             Item::Mill => ("mill", Role::Machine(MachineKind::Mill)),
             Item::Stove => ("stove", Role::Machine(MachineKind::Stove)),
             Item::Furnace => ("furnace", Role::Machine(MachineKind::Furnace)),
+            Item::Bench => ("bench", Role::Machine(MachineKind::Bench)),
+            Item::Anvil => ("anvil", Role::Machine(MachineKind::Anvil)),
             Item::Axe => ("axe", Role::Tool),
             Item::Pickaxe => ("pickaxe", Role::Tool),
+            Item::BronzeSword => ("bronze-sword", Role::Weapon),
             Item::Wood => ("wood", Role::Material),
             Item::Planks => ("planks", Role::Material),
             Item::Stone => ("stone", Role::Material),
@@ -180,6 +190,8 @@ pub enum MachineKind {
     Mill,
     Stove,
     Furnace,
+    Bench,
+    Anvil,
 }
 
 // What a machine does.
@@ -189,13 +201,36 @@ pub enum Work {
     Passes,
     // Works through its recipes over time. Belts connect to it if `belt` says so.
     Processes { belt: bool },
+    // A station where the player crafts from its recipes. Nothing goes in and no belt connects.
+    Crafts,
 }
 
 pub struct Recipe {
     pub inputs: &'static [(Item, u32)],
     pub output: (Item, u32),
+    // How long a machine works on it. Crafting is instant.
     pub seconds: f32,
 }
+
+// What the player crafts without a station.
+#[cfg(test)]
+pub const HAND_RECIPES: &[Recipe] = &[
+    Recipe {
+        inputs: &[(Item::Wood, 2), (Item::Stone, 2)],
+        output: (Item::Axe, 1),
+        seconds: 0.,
+    },
+    Recipe {
+        inputs: &[(Item::Wood, 2), (Item::Stone, 3)],
+        output: (Item::Pickaxe, 1),
+        seconds: 0.,
+    },
+    Recipe {
+        inputs: &[(Item::Wood, 8)],
+        output: (Item::Bench, 1),
+        seconds: 0.,
+    },
+];
 
 pub struct MachineSpec {
     pub item: Item,
@@ -205,11 +240,13 @@ pub struct MachineSpec {
 
 impl MachineKind {
     #[cfg(test)]
-    pub const ALL: [MachineKind; 4] = [
+    pub const ALL: [MachineKind; 6] = [
         MachineKind::Feeder,
         MachineKind::Mill,
         MachineKind::Stove,
         MachineKind::Furnace,
+        MachineKind::Bench,
+        MachineKind::Anvil,
     ];
 
     pub const fn spec(self) -> &'static MachineSpec {
@@ -246,19 +283,57 @@ impl MachineKind {
                     seconds: 3.,
                 }],
             },
+            MachineKind::Bench => &MachineSpec {
+                item: Item::Bench,
+                work: Work::Crafts,
+                recipes: &[
+                    Recipe {
+                        inputs: &[(Item::Wood, 4), (Item::Stone, 10)],
+                        output: (Item::Furnace, 1),
+                        seconds: 0.,
+                    },
+                    Recipe {
+                        inputs: &[(Item::Wood, 4), (Item::Stone, 6)],
+                        output: (Item::Stove, 1),
+                        seconds: 0.,
+                    },
+                    Recipe {
+                        inputs: &[(Item::BronzeBar, 5)],
+                        output: (Item::Anvil, 1),
+                        seconds: 0.,
+                    },
+                ],
+            },
+            MachineKind::Anvil => &MachineSpec {
+                item: Item::Anvil,
+                work: Work::Crafts,
+                recipes: &[Recipe {
+                    inputs: &[(Item::BronzeBar, 3), (Item::Wood, 2)],
+                    output: (Item::BronzeSword, 1),
+                    seconds: 0.,
+                }],
+            },
         }
     }
 
-    // The recipe that makes this. Its output names it within the list.
+    // The recipes it works through by itself. What a station crafts is made by the player.
+    pub fn processed(self) -> &'static [Recipe] {
+        match self.spec().work {
+            Work::Processes { .. } => self.spec().recipes,
+            Work::Passes | Work::Crafts => &[],
+        }
+    }
+
+    // The processed recipe that makes this. Its output names it within the list.
     pub fn recipe_for(self, output: Item) -> Option<&'static Recipe> {
-        let mut recipes = self.spec().recipes.iter();
+        let mut recipes = self.processed().iter();
         recipes.find(|r| r.output.0 == output)
     }
 
     pub fn feeds_belts(self) -> bool {
         match self.spec().work {
             Work::Passes => true,
-            Work::Processes { .. } => false,
+            Work::Processes { .. } | Work::Crafts => false,
         }
     }
 
@@ -266,12 +341,13 @@ impl MachineKind {
         match self.spec().work {
             Work::Passes => false,
             Work::Processes { belt } => belt,
+            Work::Crafts => false,
         }
     }
 
-    // What its recipes need, each item once.
+    // What the recipes it works through need, each item once.
     pub fn inputs(self) -> impl Iterator<Item = Item> {
-        ingredients(self.spec().recipes)
+        ingredients(self.processed())
     }
 
     // What can go in. A feeder passes on any resource.
@@ -279,6 +355,7 @@ impl MachineKind {
         match self.spec().work {
             Work::Passes => item.is_resource(),
             Work::Processes { .. } => self.inputs().any(|i| i == item),
+            Work::Crafts => false,
         }
     }
 }
@@ -340,19 +417,35 @@ mod tests {
     fn the_tables_agree_with_each_other() {
         let names: HashSet<_> = Item::ALL.iter().map(|i| i.name()).collect();
         assert_eq!(names.len(), Item::ALL.len());
+        // What every list needs, and whether it is crafted or processed.
+        let check = |list: &[Recipe], crafted: bool, of: &str| {
+            let outputs: HashSet<_> = list.iter().map(|r| r.output.0.name()).collect();
+            assert_eq!(outputs.len(), list.len(), "{of}");
+            for recipe in list {
+                assert!(recipe.output.1 > 0);
+                assert!(recipe.inputs.iter().all(|i| i.1 > 0 && i.0.is_resource()));
+                if crafted {
+                    assert_eq!(recipe.seconds, 0., "{of}");
+                } else {
+                    assert!(recipe.seconds > 0., "{of}");
+                    assert!(recipe.output.0.is_resource(), "{of}");
+                }
+            }
+        };
+        assert!(!HAND_RECIPES.is_empty());
+        check(HAND_RECIPES, true, "hands");
         for kind in MachineKind::ALL {
             assert_eq!(kind.spec().item.machine(), Some(kind));
             let recipes = kind.spec().recipes;
             match kind.spec().work {
                 Work::Passes => assert!(recipes.is_empty(), "{kind:?}"),
-                Work::Processes { .. } => assert!(!recipes.is_empty(), "{kind:?}"),
+                Work::Processes { .. } | Work::Crafts => assert!(!recipes.is_empty(), "{kind:?}"),
             }
-            let outputs: HashSet<_> = recipes.iter().map(|r| r.output.0.name()).collect();
-            assert_eq!(outputs.len(), recipes.len(), "{kind:?}");
-            for recipe in recipes {
-                assert!(recipe.seconds > 0. && recipe.output.1 > 0);
-                assert!(recipe.inputs.iter().all(|i| i.1 > 0 && i.0.is_resource()));
-            }
+            check(
+                recipes,
+                kind.spec().work == Work::Crafts,
+                &format!("{kind:?}"),
+            );
         }
         for kind in SourceKind::ALL {
             let spec = kind.spec();

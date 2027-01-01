@@ -68,7 +68,7 @@ pub fn body(kind: MachineKind, assets: &AssetServer) -> Sprite {
 // What sits on the body: a saw blade, or a fire that burns while it works.
 pub fn front(c: &mut ChildSpawnerCommands, kind: MachineKind, machine: u32, assets: &AssetServer) {
     match kind {
-        MachineKind::Feeder => {}
+        MachineKind::Feeder | MachineKind::Bench | MachineKind::Anvil => {}
         MachineKind::Mill => {
             let gear = tile(&assets.load("factory.png"), 6, 9, 1, 32.);
             c.spawn((gear, Transform::from_xyz(0., 10., 0.05)));
@@ -119,7 +119,7 @@ fn slots(factory: &Factory, machine: u32) -> Vec<Item> {
 // of the first recipe.
 fn product(machine: &Machine) -> Option<Item> {
     let ready = machine.ready.stacks().first().map(|s| s.item);
-    let first = machine.kind.spec().recipes.first().map(|r| r.output.0);
+    let first = machine.kind.processed().first().map(|r| r.output.0);
     ready.or(machine.working).or(first)
 }
 

@@ -686,6 +686,7 @@ impl Game {
                 let rounds = whole_rounds(kind.spec().recipes, &machine.stock, &self.hotbar);
                 rounds.stacks().iter().map(|s| (s.item, s.count)).collect()
             }
+            (_, Work::Crafts) => Vec::new(),
         };
         let mut loaded = 0;
         for (item, count) in load {
@@ -1784,6 +1785,29 @@ mod tests {
             g.player = Point::default();
             g.update(spec.regrow, Point::default());
             assert!(g.sources[0].stands(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_station_takes_nothing_and_no_belt_reaches_it() {
+        for kind in [MachineKind::Bench, MachineKind::Anvil] {
+            let mut g = Game::default();
+            assert!(g.place(MachineKind::Feeder, Point(-3., 0.)));
+            assert!(g.place(kind, Point(1., 0.)));
+            assert!(g.factory.partners(0).is_empty() && g.factory.partners(1).is_empty());
+            // A resource in the hand and more in the bar.
+            g.hotbar.add(Item::Wood, 8);
+            g.hotbar.add(Item::BronzeBar, 5);
+            g.events.clear();
+            for held in [Item::Wood, Item::BronzeBar] {
+                g.hold(held);
+                g.interact();
+            }
+            assert_eq!(g.hotbar.count(Item::Wood), 8);
+            assert_eq!(g.hotbar.count(Item::BronzeBar), 5);
+            assert!(g.events.iter().all(|e| *e != Event::Loaded(Point(1., 0.))));
+            let station = g.machine(kind);
+            assert!(station.stock.stacks().is_empty() && station.working.is_none());
         }
     }
 

@@ -120,7 +120,7 @@ fn belongings(g: &Game) -> String {
         for stack in m.stock.stacks() {
             text += &format!(", {} {}", stack.item.name(), stack.count);
         }
-        if !m.kind.spec().recipes.is_empty() {
+        if !m.kind.processed().is_empty() {
             let state = match m.working {
                 Some(_) => "working",
                 None => "idle",
