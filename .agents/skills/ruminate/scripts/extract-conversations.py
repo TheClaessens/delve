@@ -17,8 +17,14 @@ Where sessions come from:
 
 A session belongs to the project when it ran inside the repository or one of its
 git worktrees. Codex also records the git remote, so a Codex session from another
-clone, or from a worktree that is gone, matches by remote. Subagent sessions are
-skipped: their prompts come from an agent, not from the user.
+clone, or from a worktree that is gone, matches by remote. Claude Code does not,
+so a deleted T3 Code worktree matches by the repository name in its path, which
+T3 Code lays out as <worktrees>/<repository name>/<branch>. Two repositories with
+the same folder name cannot be told apart that way once the worktree is gone.
+Subagent sessions are skipped: their prompts come from an agent, not the user.
+
+Answers the user gave to the agent's question cards are included, each with its
+question, as [USER ANSWERED] messages.
 
 Output:
   <output-dir>/000_<source>_<id>.txt — extracted messages per session
@@ -64,19 +70,42 @@ def normalize_remote(url):
     return re.sub(r"(\.git)?/*$", "", url)
 
 
+def t3_worktree_dirs():
+    """Return the folders where T3 Code puts worktrees: the default and any custom ones."""
+    home = os.environ.get("T3CODE_HOME") or os.path.expanduser("~/.t3")
+    dirs = [os.path.join(home, "worktrees")]
+    try:
+        with open(os.path.join(home, "userdata", "settings.json"), encoding="utf-8") as f:
+            settings = json.load(f)
+        custom = [settings.get("worktreesDirectory"), *settings.get("previousWorktreesDirectories", [])]
+        dirs += [os.path.abspath(os.path.expanduser(d)) for d in custom if d]
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return {d for path in dirs for d in (path, os.path.realpath(path))}
+
+
 class Project:
     def __init__(self, path):
         path = os.path.abspath(os.path.expanduser(path))
         root = git(path, "rev-parse", "--show-toplevel") or path
-        roots = {path, root, os.path.realpath(root)}
-        for line in git(path, "worktree", "list", "--porcelain").splitlines():
-            if line.startswith("worktree "):
-                roots.add(line[len("worktree "):])
-        self.roots = sorted(roots)
+        # The first worktree that git lists is the main checkout.
+        worktrees = [line[len("worktree "):]
+                     for line in git(path, "worktree", "list", "--porcelain").splitlines()
+                     if line.startswith("worktree ")]
+        self.roots = sorted({path, root, os.path.realpath(root), *worktrees})
+        name = os.path.basename(worktrees[0] if worktrees else root)
+        self.t3_dirs = sorted(os.path.join(d, name) for d in t3_worktree_dirs())
         self.remote = normalize_remote(git(path, "remote", "get-url", "origin"))
 
     def contains(self, cwd):
-        return any(cwd == r or cwd.startswith(r.rstrip("/") + "/") for r in self.roots)
+        if any(cwd == r or cwd.startswith(r.rstrip("/") + "/") for r in self.roots):
+            return True
+        for folder in self.t3_dirs:
+            if cwd.startswith(folder + "/"):
+                worktree = cwd[len(folder) + 1:].split("/")[0]
+                # One that still exists but is not in roots is another repository's.
+                return not os.path.exists(os.path.join(folder, worktree))
+        return False
 
 
 def open_session(path):
@@ -124,7 +153,14 @@ def format_message(role, text):
         return None
     if role == "user":
         return f"[USER]: {text[:USER_LIMIT]}"
+    if role == "answers":
+        return f"[USER ANSWERED]:\n{text[:USER_LIMIT]}"
     return f"[ASSISTANT]: {text[:ASSISTANT_LIMIT]}"
+
+
+def format_answers(pairs):
+    """Render (question, answer) pairs, leaving out questions without an answer."""
+    return "\n".join(f"Q: {q}\nA: {a}" for q, a in pairs if a)
 
 
 # --- Claude Code ---
@@ -133,12 +169,27 @@ def format_message(role, text):
 def claude_files(project):
     home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     found = set()
-    for root in project.roots:
+    for root in project.roots + project.t3_dirs:
         encoded = re.sub(r"[^A-Za-z0-9]", "-", root)
         # The trailing * also finds sessions started in a subdirectory. It finds
         # sibling projects with a longer name too; read_claude drops those by cwd.
         found.update(glob.glob(f"{glob.escape(home)}/projects/{encoded}*/*.jsonl"))
     return sorted(found)
+
+
+def claude_answers(result):
+    """Return the answers in a question card's tool result, or "" for any other result."""
+    if not isinstance(result, dict) or "questions" not in result:
+        return ""
+    answers = result.get("answers")
+    if not isinstance(answers, dict):
+        return ""
+    annotations = result.get("annotations") or {}
+    pairs = []
+    for question, answer in answers.items():
+        notes = (annotations.get(question) or {}).get("notes")
+        pairs.append((question, f"{answer} (note: {notes})" if notes else answer))
+    return format_answers(pairs)
 
 
 def read_claude(path, project):
@@ -157,6 +208,7 @@ def read_claude(path, project):
         if record.get("isMeta") or record.get("isSidechain"):
             continue
         messages += [format_message(role, t) for t in text_parts(message.get("content"))]
+        messages.append(format_message("answers", claude_answers(record.get("toolUseResult"))))
     return [m for m in messages if m] if in_project else []
 
 
@@ -184,12 +236,37 @@ def codex_session_matches(meta, project):
     return bool(project.remote) and normalize_remote(remote) == project.remote
 
 
+def codex_questions(payload):
+    """Return the questions of a request_user_input call by id."""
+    try:
+        questions = json.loads(payload.get("arguments") or "")["questions"]
+        return {q["id"]: q for q in questions}
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
+def codex_answers(questions, output):
+    """Return the answers to a request_user_input call, or "" when it was cancelled."""
+    try:
+        answers = json.loads(output)["answers"]
+        pairs = []
+        for question_id, answer in answers.items():
+            question = questions.get(question_id, {})
+            text = "(secret)" if question.get("isSecret") else ", ".join(answer["answers"])
+            pairs.append((question.get("question", question_id), text))
+        return format_answers(pairs)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ""
+
+
 def read_codex(path, project):
     # Events are what the user saw and typed. Older sessions store them as
     # user_message and agent_message, newer ones as item_completed. Response items
     # are the model's input, where the same messages repeat next to injected
     # context, so use those only when a session lacks events for either role.
+    # Question cards exist only as tool calls, so their answers go in both lists.
     events, items = [], []
+    questions = {}
     forked_from = None
     seen_meta = False
     for record in read_records(path):
@@ -222,8 +299,16 @@ def read_codex(path, project):
                 if role == "user" and CODEX_INJECTED.match(text.strip()):
                     continue
                 items.append((role, text))
+        elif record.get("type") == "response_item" and kind == "function_call":
+            if payload.get("name") == "request_user_input":
+                questions[payload.get("call_id")] = codex_questions(payload)
+        elif record.get("type") == "response_item" and kind == "function_call_output":
+            if payload.get("call_id") in questions:
+                text = codex_answers(questions[payload["call_id"]], payload.get("output"))
+                events.append(("answers", text))
+                items.append(("answers", text))
     with_events = {role for role, _ in events}
-    if with_events == {"user", "assistant"} or not items:
+    if {"user", "assistant"} <= with_events or all(role == "answers" for role, _ in items):
         chosen = events
     else:
         chosen = items
