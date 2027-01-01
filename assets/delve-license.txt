@@ -1,0 +1,6 @@
+	delve.png was made for this game, in the style and the colors of Tiny Town (1.1)
+	and Tiny Factory (1.0) by Kenney (www.kenney.nl). It is CC0 like its sources:
+	http://creativecommons.org/publicdomain/zero/1.0/
+
+	From left to right: rock, rock with bronze ore, stone, bronze ore, bronze bar,
+	planks, furnace.

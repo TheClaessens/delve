@@ -210,8 +210,11 @@ fn replace(folder: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hotbar::{Item, MOST};
-    use crate::simulation::{CHOPS, FEEDER, Point, SWING, TREE_RISE, test_game, test_line};
+    use crate::catalog::{Item, MachineKind, SourceKind, SourceSpec};
+    use crate::hotbar::{MOST, SLOTS};
+    use crate::simulation::{FEEDER, Point, SWING, test_line};
+
+    const TREE: &SourceSpec = SourceKind::Tree.spec();
 
     // An empty temporary folder, never the player's.
     fn folder(name: &str) -> PathBuf {
@@ -223,17 +226,13 @@ mod tests {
     // Logs on the belt, the mill running, one tree half grown, a swing at another and a log
     // on its way to the player.
     fn busy() -> Game {
-        let mut game = Game {
-            player: Point(FEEDER.0, -1.),
-            line: test_line(),
-            ..test_game()
-        };
+        let mut game = test_line();
         game.hotbar.add(Item::Axe, 1);
         game.hotbar.equip(2);
         let chop = |game: &mut Game, x, y| {
-            game.swing_at(Point(x, y + TREE_RISE));
+            game.swing_at(Point(x, y + TREE.rise));
         };
-        for _ in 0..CHOPS {
+        for _ in 0..TREE.hits {
             chop(&mut game, -2., -2.);
             game.update(SWING, Point::default());
         }
@@ -247,14 +246,14 @@ mod tests {
         for _ in 0..5 * 47 {
             game.update(1. / 47., Point::default());
         }
-        game.plant(-4, -1);
+        game.put(SourceKind::Tree, -4, -1);
         chop(&mut game, -4., -1.);
         game.drop(Item::Wood, Point(game.player.0 + 1.2, game.player.1));
         game.update(SWING / 4., Point::default());
 
-        assert!(!game.line.logs.is_empty() && game.line.elapsed > 0.);
+        assert!(!game.belt().cargo.is_empty() && game.mill().elapsed > 0.);
         assert!(
-            game.trees
+            game.sources
                 .iter()
                 .any(|t| t.cooldown > 0. && t.cooldown < 30.)
         );
@@ -311,7 +310,7 @@ mod tests {
     fn a_field_that_an_older_save_lacks_gets_its_default() {
         let game = busy();
         let text = encode(&game).unwrap();
-        // One each from the game, the line, a tree and a stack.
+        // One each from the game, the machines, a tree and a stack.
         let older: Vec<&str> = text
             .lines()
             .filter(|line| {
@@ -323,12 +322,12 @@ mod tests {
             .collect();
         let loaded = decode(older.join("\n").as_bytes()).unwrap();
         assert_eq!(loaded.player, Point::default());
-        assert_eq!(loaded.line.ready, 0);
-        assert!(loaded.trees.iter().all(|t| t.cooldown == 0.));
+        assert_eq!(loaded.mill().ready, 0);
+        assert!(loaded.sources.iter().all(|t| t.cooldown == 0.));
         assert!(loaded.hotbar.slots.iter().flatten().all(|s| s.count == 0));
         // Nothing around them was lost.
-        assert_eq!(loaded.trees.len(), game.trees.len());
-        assert_eq!(loaded.line.logs, game.line.logs);
+        assert_eq!(loaded.sources.len(), game.sources.len());
+        assert_eq!(loaded.belt().cargo, game.belt().cargo);
         assert_eq!(loaded.hotbar.equipped, game.hotbar.equipped);
     }
 
@@ -345,29 +344,34 @@ mod tests {
             good[..good.len() / 2].into(),
             good.replacen(HEADER, "// Delve save 3", 1),
             good.replacen("item: Axe", "item: Bow", 1),
-            // Eight hotbar slots.
+            // One hotbar slot too few.
             good.replacen("None, None, None, None)", "None, None, None)", 1),
-            broken(|g| g.hotbar.equipped = Some(9)),
+            broken(|g| g.hotbar.equipped = Some(SLOTS)),
             broken(|g| g.hotbar.slots[4] = g.hotbar.slots[0]),
             broken(|g| g.hotbar.slots[0].as_mut().unwrap().count = MOST + 1),
             broken(|g| g.player = Point(f32::NAN, 0.)),
-            broken(|g| g.trees[0].hits = CHOPS),
+            broken(|g| g.sources[0].hits = TREE.hits),
             broken(|g| g.drops[0].at = Point(100., 0.)),
             broken(|g| g.drops[0].from = Point(f32::NAN, 0.)),
             broken(|g| g.drops[0].wait = -1.),
             broken(|g| g.drops[0].speed = f32::INFINITY),
-            broken(|g| g.machines[0] = Some(Point(-3.5, 0.))),
-            broken(|g| g.machines[1] = None),
+            broken(|g| g.factory.machines[0].at = Point(-3.5, 0.)),
+            broken(|g| g.factory.machines.truncate(1)),
             broken(|g| {
-                g.line.route.0.remove(3);
+                g.factory.belts[0].route.0.remove(3);
             }),
-            broken(|g| g.line.route.0.clear()),
-            broken(|g| g.line.logs[0] = 100_000),
-            broken(|g| g.line.stored = u32::MAX),
-            broken(|g| g.trees.truncate(1)),
+            broken(|g| g.factory.belts[0].route.0.clear()),
+            broken(|g| g.factory.belts[0].cargo[0].ticks = 100_000),
+            broken(|g| g.factory.machines[0].stock.add(Item::Wood, MOST)),
+            broken(|g| g.factory.machines[0].stock.add(Item::Axe, 1)),
+            broken(|g| g.factory.belts[0].to = 0),
+            broken(|g| g.sources.truncate(1)),
             broken(|g| g.hunger = f32::NAN),
-            broken(|g| g.stove.at = Some(Point(FEEDER.0, FEEDER.1 + 1.))),
-            broken(|g| g.stove.elapsed = -1.),
+            broken(|g| {
+                g.factory
+                    .place(MachineKind::Stove, Point(FEEDER.0, FEEDER.1 + 1.))
+            }),
+            broken(|g| g.factory.machines[1].elapsed = -1.),
             "\u{0}\u{1}".into(),
         ];
         for (i, case) in cases.iter().enumerate() {
@@ -389,7 +393,7 @@ mod tests {
         save(&folder, &busy());
         let old = fs::read_to_string(folder.join(NAME)).unwrap();
         let (game, _) = open(&folder, true);
-        assert_eq!(game.machines, [None, None]);
+        assert!(game.factory.machines.is_empty());
         assert_eq!(fs::read_to_string(folder.join("save-1.ron")).unwrap(), old);
         fs::remove_dir_all(folder).unwrap();
     }
@@ -427,10 +431,10 @@ mod tests {
     fn quitting_saves_and_the_next_start_continues() {
         let folder = folder("quit");
         let mut first = app(&folder);
-        first.world_mut().resource_mut::<Session>().0.line.ready = 8;
+        first.world_mut().resource_mut::<Session>().0.hunger = 8.;
         // What winit does on the way out, also for Cmd+Q.
         first.world_mut().clear_all();
-        assert_eq!(game(&app(&folder)).line.ready, 8);
+        assert_eq!(game(&app(&folder)).hunger, 8.);
         fs::remove_dir_all(folder).unwrap();
     }
 

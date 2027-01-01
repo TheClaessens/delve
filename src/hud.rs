@@ -1,7 +1,7 @@
 use super::*;
 use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
-use hotbar::{SLOTS, Stack};
+use hotbar::{ROW, SLOTS};
 use simulation::STARVING;
 
 const SLOT: f32 = 60.;
@@ -9,7 +9,9 @@ const GAP: f32 = 8.;
 const MARGIN: f32 = 12.;
 // An equipped slot grows past its click rectangle by this much on every side.
 const GROW: f32 = 3.;
-const BAR_HEIGHT: f32 = MARGIN + SLOT + GROW;
+const ROWS: f32 = (SLOTS / ROW) as f32;
+const BAR_WIDTH: f32 = ROW as f32 * (SLOT + GAP) - GAP + 2. * GROW;
+const BAR_HEIGHT: f32 = MARGIN + ROWS * (SLOT + GAP) - GAP + GROW;
 // The hunger meter above the bar: a row of mushrooms, each worth one eaten mushroom.
 const PIPS: usize = 10;
 // The larger of the two mushrooms in the tile, at twice its size.
@@ -24,8 +26,9 @@ const METER_PADDING: f32 = 4.;
 const FEW: f32 = 2.;
 // The strip along the bottom that the bar and the meter cover.
 pub const HEIGHT: f32 = BAR_HEIGHT + METER_LIFT + 11. * PIP_SCALE + 2. * (METER_PADDING + GROW);
-// Narrower windows would push the outer slots off screen.
-pub const MIN_WINDOW_WIDTH: f32 = SLOTS as f32 * (SLOT + GAP) - GAP + 2. * MARGIN;
+// Narrower windows would push the outer slots off screen, and in lower ones the bar would
+// cover the player.
+pub const MIN_WINDOW: Vec2 = Vec2::new(BAR_WIDTH + 2. * (MARGIN - GROW), 480.);
 // Trackpad pixels per slot.
 const SCROLL_STEP: f32 = 40.;
 // Screen pixels a press may wobble and still count as a click.
@@ -97,6 +100,12 @@ pub fn rect((node, at): (&ComputedNode, &UiGlobalTransform)) -> Rect {
 }
 
 fn slot(index: usize) -> impl Scene {
+    // The key that equips it.
+    let key = if index < ROW {
+        (index + 1).to_string()
+    } else {
+        String::new()
+    };
     bsn! {
         Slot(index)
         Node {
@@ -111,7 +120,7 @@ fn slot(index: usize) -> impl Scene {
             Icon
             Node { flex_direction: FlexDirection::Column }
             --
-            Text({(index + 1).to_string()})
+            Text(key)
             TextFont { font_size: px(14.) }
             Node { position_type: PositionType::Absolute, left: px(3.), top: px(1.) }
             --
@@ -163,7 +172,11 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             align_self: AlignSelf::End,
             margin: UiRect::bottom(px(MARGIN - GROW)),
             padding: px(GROW),
+            width: px(BAR_WIDTH),
             column_gap: px(GAP),
+            row_gap: px(GAP),
+            // The first row stays at the bottom.
+            flex_wrap: FlexWrap::WrapReverse,
         }
         Children [ {(0..SLOTS).map(slot).collect::<Vec<_>>()} ]
     });
@@ -204,75 +217,56 @@ pub fn hunger(
     }
 }
 
-// Planks have no tile. They are drawn from blocks.
-fn tile_of(item: Item, assets: &AssetServer) -> Option<Sprite> {
-    let (sheet, x, y, size) = match item {
+// The picture of an item: its sheet, its column and row there, and its size.
+fn tile_of(item: Item) -> (&'static str, u32, u32, f32) {
+    match item {
         Item::Feeder => ("factory.png", 3, 8, 44.),
         Item::Mill => ("factory.png", 3, 7, 44.),
-        Item::Axe => ("town.png", 7, 10, 44.),
-        Item::Wood => ("town.png", 10, 8, 40.),
         Item::Stove => ("factory.png", 4, 6, 44.),
+        Item::Furnace => ("delve.png", 6, 0, 44.),
+        Item::Axe => ("town.png", 7, 10, 44.),
+        Item::Pickaxe => ("town.png", 7, 9, 44.),
+        Item::Wood => ("town.png", 10, 8, 40.),
+        Item::Planks => ("delve.png", 5, 0, 40.),
+        Item::Stone => ("delve.png", 2, 0, 40.),
+        Item::BronzeOre => ("delve.png", 3, 0, 40.),
+        Item::BronzeBar => ("delve.png", 4, 0, 40.),
         Item::Mushroom => ("town.png", 5, 2, 40.),
         Item::Stew => ("stew.png", 0, 0, 40.),
-        Item::Planks => return None,
-    };
-    Some(tile(&assets.load(sheet), x, y, 1, size))
+    }
 }
 
 pub fn icon_tile(item: Item, assets: &AssetServer) -> Sprite {
-    tile_of(item, assets).expect("only planks have no tile")
+    let (sheet, x, y, size) = tile_of(item);
+    tile(&assets.load(sheet), x, y, 1, size)
 }
 
 // An item on the ground.
 pub fn icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
-    match tile_of(item, assets) {
-        Some(mut sprite) => {
-            // Smaller than one that stands, so it reads as something to pick up.
-            if item == Item::Stove {
-                sprite.custom_size = Some(Vec2::splat(32.));
-            }
-            c.spawn((sprite, Transform::from_xyz(0., 0., 2.)));
-        }
-        None => planks(c, 0.),
+    let mut sprite = icon_tile(item, assets);
+    // Smaller than one that stands, so it reads as something to pick up.
+    if item.machine().is_some() {
+        sprite.custom_size = Some(Vec2::splat(32.));
     }
+    c.spawn((sprite, Transform::from_xyz(0., 0., 2.)));
 }
 
 // The same picture in the bar.
 fn slot_icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
-    if let Some(Sprite {
-        image,
-        rect,
-        custom_size: Some(size),
-        ..
-    }) = tile_of(item, assets)
-    {
-        c.spawn((
-            ImageNode {
-                image,
-                rect,
-                ..default()
-            },
-            Node {
-                width: px(size.x),
-                height: px(size.y),
-                ..default()
-            },
-        ));
-        return;
-    }
-    for overlap in [0., -1., -1.] {
-        c.spawn((
-            Node {
-                width: px(32.),
-                height: px(10.),
-                border: UiRect::axes(px(3.), px(2.)),
-                margin: px(overlap).top(),
-                ..default()
-            },
-            BorderColor::all(rgb(FRAME)),
-            BackgroundColor(rgb(0xffbe70)),
-        ));
-    }
+    let size = tile_of(item).3;
+    let Sprite { image, rect, .. } = icon_tile(item, assets);
+    c.spawn((
+        ImageNode {
+            image,
+            rect,
+            ..default()
+        },
+        Node {
+            width: px(size),
+            height: px(size),
+            ..default()
+        },
+    ));
 }
 
 pub fn show(
@@ -340,10 +334,16 @@ pub fn show(
             continue;
         };
         text.set_if_neq(Text(match hotbar.slots[slot.0] {
-            Some(Stack {
-                item: Item::Wood | Item::Planks | Item::Mushroom | Item::Stew,
-                count,
-            }) => count.to_string(),
+            Some(stack) if stack.item.is_resource() => stack.count.to_string(),
+            // Of several machines, how many are left to put down.
+            Some(stack) if stack.count > 1 => {
+                let left = stack.item.machine().map_or(0, |k| session.0.unplaced(k));
+                if left > 0 {
+                    left.to_string()
+                } else {
+                    String::new()
+                }
+            }
             _ => String::new(),
         }));
     }
@@ -521,16 +521,20 @@ pub mod tests {
     fn the_bar_is_centered_and_covers_the_gaps() {
         let (mut app, window) = app();
         let (bar, slots) = rects(&mut app);
-        assert_eq!(bar, Rect::new(95., 525., 705., 591.));
+        assert_eq!(bar, Rect::new(95., 457., 705., 591.));
         assert_eq!(slots[0], Rect::new(98., 528., 158., 588.));
         assert_eq!(slots[8], Rect::new(642., 528., 702., 588.));
+        // The second row is above the first.
+        assert_eq!(slots[9], Rect::new(98., 460., 158., 520.));
         app.add_systems(Update, equip);
         for (x, y, hit, over_bar) in [
             (128., 558., Some(0), true),
             (672., 558., Some(8), true),
             (162., 558., None, true),
             (80., 558., None, false),
-            (400., 520., None, false),
+            (672., 490., Some(17), true),
+            (400., 524., None, true),
+            (400., 450., None, false),
         ] {
             let mut window = app.world_mut().get_mut::<Window>(window).unwrap();
             window.set_cursor_position(Some(Vec2::new(x, y)));
@@ -675,16 +679,16 @@ pub mod tests {
         let mut small = app.world_mut().get_mut::<Window>(window).unwrap();
         // Also on a display with two physical pixels for each logical one.
         small.resolution.set_scale_factor_override(Some(2.));
-        small.resolution.set(MIN_WINDOW_WIDTH, 360.);
+        small.resolution.set(MIN_WINDOW.x, MIN_WINDOW.y);
         app.world_mut().write_message(bevy::window::WindowResized {
             window,
-            width: MIN_WINDOW_WIDTH,
-            height: 360.,
+            width: MIN_WINDOW.x,
+            height: MIN_WINDOW.y,
         });
         app.update();
         let bar = rects(&mut app).0;
-        assert_eq!(bar.min, Vec2::new(MARGIN - GROW, 360. - BAR_HEIGHT));
-        assert_eq!(bar.max.x, MIN_WINDOW_WIDTH - MARGIN + GROW);
+        assert_eq!(bar.min, Vec2::new(MARGIN - GROW, MIN_WINDOW.y - BAR_HEIGHT));
+        assert_eq!(bar.max.x, MIN_WINDOW.x - MARGIN + GROW);
     }
 
     #[test]
@@ -709,7 +713,15 @@ pub mod tests {
             )
         };
         let (feeder, count, equipped) = slot(&app, 0);
-        assert!(feeder.len() == 1 && count.is_empty() && !equipped);
+        assert!(feeder.len() == 1 && !equipped);
+        // Two feeders to put down, and one mill, which needs no number.
+        assert_eq!((count.as_str(), slot(&app, 1).1.as_str()), ("2", ""));
+        for (x, left) in [(-3., "1"), (0., "")] {
+            let game = &mut app.world_mut().resource_mut::<Session>().0;
+            assert!(game.place(catalog::MachineKind::Feeder, Point(x, 0.)));
+            app.update();
+            assert_eq!(slot(&app, 0).1, left);
+        }
         assert_eq!(slot(&app, 2), (vec![], String::new(), false));
 
         let hotbar = |app: &mut App, change: fn(&mut hotbar::Hotbar)| {
@@ -774,8 +786,10 @@ pub mod tests {
         assert_eq!(middle(&app), slots[0].center() + LIFT);
         assert_eq!(faces(&mut app), plain);
 
-        hotbar(&mut app, |h| h.add(Item::Planks, 1));
+        hotbar(&mut app, |h| {
+            h.add(Item::Planks, 1);
+        });
         let (planks, count, _) = slot(&app, 2);
-        assert_eq!((planks.len(), count.as_str()), (3, "1"));
+        assert_eq!((planks.len(), count.as_str()), (1, "1"));
     }
 }

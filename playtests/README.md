@@ -8,19 +8,19 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 
 | Line | Effect |
 | --- | --- |
-| `empty` | Removes all trees, items and hotbar contents |
-| `clear -4,-1 4,3` | Removes trees and items on the ground between two corners |
+| `empty` | Removes everything that stands or lies on the map, and the hotbar contents |
+| `clear -4,-1 4,3` | Removes trees, rocks and items on the ground between two corners |
 | `player -3,-1` | Moves the player. Fractions are allowed |
-| `feeder -3,0`, `mill 3,2`, `stove 0,3` | Places a machine |
-| `belt 0,0 0,2` | Connects the machines through these corners. Without corners the belt is straight |
-| `give wood 20`, `give axe` | Adds items to the hotbar: `feeder`, `mill`, `stove`, `axe`, `wood`, `planks`, `mushroom` or `stew` |
+| `feeder -3,0`, `mill 3,2`, `stove 0,3`, `furnace 3,-1` | Places a machine. Once all of a kind are on the map, the closest one moves here. A new game has two feeders |
+| `belt mill 0,0 0,2` | Lays a belt from the feeder to this machine through these corners. Of several feeders or machines of a kind, it takes the one placed last. Without corners the belt is straight |
+| `give wood 20`, `give axe` | Adds items to the hotbar. The names are in `Item` in `src/catalog.rs`, such as `pickaxe`, `bronze-ore` and `bronze-bar` |
 | `hold axe` | Equips an item from the hotbar |
 | `drop axe 2,-2` | Puts an item on the ground |
-| `tree 1,-2 1,-3` | Plants trees |
-| `fell 5,2` | Fells trees, which grow back as usual |
+| `tree 1,-2 1,-3`, `rock 2,0`, `bronze-rock 3,0` | Puts trees or rocks here |
+| `fell 5,2` | Fells trees and breaks rocks, which come back as usual |
 | `mushrooms 1,-2 1,-3` | Makes mushrooms grow |
 | `hunger 60` | Sets the hunger, from 0 for well fed to 100 for starving |
-| `load 12` | Puts logs in the feeder |
+| `load wood 12` | Puts a resource in the feeder that was placed last |
 | `run 7.5` | Lets the factory run for some seconds before play starts |
 
 ## Sound
@@ -47,11 +47,11 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 
 The window title shows the scenario, the speed, the pause and, with the overlay on, the tile under the cursor.
 
-While such a game runs, saving `assets/town.png` or `assets/factory.png` shows the new art at once. The ground is the exception: it is built into the game, so it needs a restart.
+While such a game runs, saving a sprite sheet in `assets/` shows the new art at once. The ground is the exception: it is built into the game, so it needs a restart.
 
 ## Reading a running game
 
-`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the nine hotbar slots, where the machines stand, the hunger, the counters of the line and the stove and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
+`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the hotbar slots, the hunger, each machine with its stock, products and belt, and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
 
 ## Recordings
 
@@ -61,7 +61,7 @@ A recording is a scenario with one `frame` step for each frame, so it works ever
 
 - `./dev snap captures/report-1.txt` shows the start and the end.
 - `./dev video captures/report-1.txt last 10` films the last ten seconds.
-- `./dev trace captures/report-1.txt` prints every change in the hotbar, the machines and the stove with its time. `at 20 28.5` at the end also saves pictures of those seconds.
+- `./dev trace captures/report-1.txt` prints every change in the hotbar and the machines with its time. `at 20 28.5` at the end also saves pictures of those seconds.
 - `./dev test captures/report-1.txt` plays it again and fails if the game panics.
 
 The same build replays a recording exactly. Time stands still in the pause menu, so a video of a recording skips it. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.
@@ -85,7 +85,7 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | `pinch 0.5` | Pinches the trackpad over a few frames. A positive number zooms in |
 | `size 800,500` | Resizes the window |
 | `wait 2` | Lets time pass |
-| `until ready 4` | Waits up to two minutes for something to be true |
+| `until mill ready 4` | Waits up to two minutes for something to be true |
 | `expect wood 3` | Fails unless this is true |
 | `expect cursor grab` | Fails unless the mouse cursor is `default`, `grab`, `grabbing`, `crosshair` or `not-allowed` |
 | `snap running` | Saves a picture with this name |
@@ -96,16 +96,13 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 
 - `wood 3`, and the same for the other items: the count in the hotbar
 - `holding axe`, `holding nothing`
-- `stored 4` and `ready 2`: the counters of the feeder and the mill
+- about any machine: `mill at 3,2`, `feeder at nowhere`, `mill working`, `stove idle`, `mill ready 2` for its products, and `feeder wood 4` or `stove mushroom 3` for what waits in it
+- With two feeders, `feeder at` is true for either one, and `feeder wood` counts both together
+- `furnace belt 7` and `furnace cargo 3`: the length of the belt to a machine and what is on it
 - `hunger 60`, give or take 1
-- `stove wood 2` and `stove mushroom 3`: what waits in the two slots of the stove
-- `cooking`, `cold`: whether a stew is on
-- `cooked 2`: the stews ready at the stove
 - `loot 3`: the number of pieces on the ground
-- `belt 7` and `logs 3`: the length of the belt and the logs on it
 - `player 3,-1`
 - `zoom 3`: the screen pixels for each pixel of the art. Scripts have no Retina screen, so the levels are 1 to 5, and a game starts at 3
-- `mill at 3,2`, `feeder at nowhere`, `stove at 0,3`
-- `tree 5,2 standing`, `tree 5,2 felled`
+- `tree 5,2 standing`, `rock 2,0 felled`
 - `mushrooms 1,-2 grown`, `mushrooms 1,-2 picked`
 - `paused`, `running`, `volume 0.3`, `muted`, `unmuted`, `fullscreen`, `windowed`

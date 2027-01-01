@@ -210,7 +210,12 @@ mod tests {
             .add_systems(Update, follow);
         let window = app.world_mut().spawn(Window::default()).id();
         let camera = app.world_mut().spawn((Camera2d, Transform::default())).id();
-        let sizes = [(1152., 720.), (801., 501.), (1920., 1200.), (4096., 360.)];
+        let sizes = [
+            (1152., 720.),
+            (801., 501.),
+            (1920., 1200.),
+            (4096., hud::MIN_WINDOW.y),
+        ];
         for (density, level) in [1., 2.]
             .into_iter()
             .flat_map(|d| (0..LEVELS.len()).map(move |l| (d, l)))

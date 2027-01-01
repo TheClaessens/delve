@@ -3,7 +3,7 @@
 use super::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
-use trees::TreeSprite;
+use sources::Sways;
 
 pub const SHADER: &str = "shaders/wind.wesl";
 // Room beside the art for the rows that lean out of it, in art pixels. The shader has the same.
@@ -39,10 +39,10 @@ pub fn plugin(app: &mut App) {
 }
 
 fn sway(
-    added: On<Add<TreeSprite>>,
+    added: On<Add<Sways>>,
     mut commands: Commands,
     material: Res<Material>,
-    mut sprites: Query<&mut Sprite, With<TreeSprite>>,
+    mut sprites: Query<&mut Sprite, With<Sways>>,
 ) {
     let Ok(mut sprite) = sprites.get_mut(added.entity) else {
         return;
@@ -63,6 +63,7 @@ fn sway(
 mod tests {
     use super::*;
     use crate::dev::stage::Stage;
+    use catalog::SourceKind;
     use std::time::Duration;
 
     // The tree at 3,0 on the screen: the top left of its art, and the size of an art pixel.
@@ -106,21 +107,21 @@ mod tests {
     #[test]
     fn the_crown_sways_by_whole_art_pixels_and_a_pause_stops_it() {
         let mut game = simulation::test_game();
-        game.trees.clear();
-        game.plant(3, 0);
+        game.sources.clear();
+        game.put(SourceKind::Tree, 3, 0);
         // The camera follows, so this puts the map's centre in the middle of the screen.
         game.player = Point(0., 0.);
         let mut stage = Stage::new(game, true).unwrap();
         // Only the tree, against the plain background.
         let world = stage.app().world_mut();
         type Scenery = Or<(With<Sprite>, With<bevy::sprite_render::TilemapChunk>)>;
-        let mut others = world.query_filtered::<Entity, (Scenery, Without<TreeSprite>)>();
+        let mut others = world.query_filtered::<Entity, (Scenery, Without<Sways>)>();
         for entity in others.iter(world).collect::<Vec<_>>() {
             if let Ok(entity) = world.get_entity_mut(entity) {
                 entity.despawn();
             }
         }
-        let mut trees = world.query_filtered::<Entity, With<TreeSprite>>();
+        let mut trees = world.query_filtered::<Entity, With<Sways>>();
         let tree = trees.single(world).unwrap();
         let scale = |stage: &mut Stage, scale: f32| {
             let mut tree = stage.app().world_mut().entity_mut(tree);

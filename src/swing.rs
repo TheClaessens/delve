@@ -1,4 +1,4 @@
-// How a swing of the axe moves, the air it cuts and what flies off a tree that is hit.
+// How a swing of a tool moves, the air it cuts and what flies off what it hits.
 use super::*;
 use crate::simulation::noise;
 use bevy::render::render_resource::AsBindGroup;
@@ -9,14 +9,14 @@ use std::f32::consts::FRAC_PI_2;
 pub const SHADER: &str = "shaders/swoosh.wesl";
 // The square that holds the trail. The shader has the same, in art pixels.
 const SIZE: f32 = 48. * TILE / 16.;
-// What the axe turns around, relative to the worker.
+// What the tool turns around, relative to the worker.
 const CHEST: Vec2 = Vec2::new(0., -8.);
-// The outer corner of the blade from the hand, for a worker that faces right.
+// The outer corner of the axe's blade from the hand, for a worker that faces right.
 const BLADE: Vec2 = Vec2::new(16., 32.);
 const IMPACT_AT: f32 = IMPACT / SWING;
-// When the axe stops going back and comes down.
+// When the tool stops going back and comes down.
 const STRIKE: f32 = IMPACT_AT * 0.6;
-// When the axe has come to a stop.
+// When the tool has come to a stop.
 const STOP: f32 = IMPACT_AT + 0.2;
 // While the trail closes behind the blade. Until then all of it shows, or it would be gone in
 // a few frames.
@@ -44,7 +44,7 @@ impl Material2d for Air {
 #[derive(Component)]
 struct Swoosh;
 
-// A splinter or a leaf. Its path follows from its age alone.
+// A splinter, a pebble or a leaf. Its path follows from its age alone.
 #[derive(Component, Clone, Copy)]
 struct Chip {
     from: Vec2,
@@ -83,10 +83,10 @@ fn equip(
     ));
 }
 
-// Rotation and hand position of the held axe, relative to the worker. `progress` runs from 0 to
-// 1 over a swing and `aim` points from the player to the swing's target. The axe sticks in what
+// Rotation and hand position of the held tool, relative to the worker. `progress` runs from 0 to
+// 1 over a swing and `aim` points from the player to the swing's target. The tool sticks in what
 // it hits. Otherwise it swings through.
-pub fn axe_pose(progress: f32, aim: Vec2, left: bool, hits: bool) -> (f32, Vec2) {
+pub fn tool_pose(progress: f32, aim: Vec2, left: bool, hits: bool) -> (f32, Vec2) {
     // Solved for the unmirrored art, which faces left, then mirrored.
     let side = if left { -1. } else { 1. };
     let elevation = aim.y.atan2(aim.x * side);
@@ -135,7 +135,7 @@ pub fn lunge(progress: f32, aim: Vec2) -> Vec2 {
 
 // Where the edge of the blade is, from the worker's chest.
 fn blade(progress: f32, aim: Vec2, left: bool, hits: bool) -> Vec2 {
-    let (angle, hand) = axe_pose(progress, aim, left, hits);
+    let (angle, hand) = tool_pose(progress, aim, left, hits);
     let edge = if left {
         BLADE * Vec2::new(-1., 1.)
     } else {
@@ -145,7 +145,7 @@ fn blade(progress: f32, aim: Vec2, left: bool, hits: bool) -> Vec2 {
 }
 
 // The stretch the blade went through: the angle and distance of its tail, how far it
-// turned since and its distance now. Nothing while the axe is not coming down.
+// turned since and its distance now. Nothing while the tool is not coming down.
 fn arc(progress: f32, aim: Vec2, left: bool, hits: bool) -> Option<Vec4> {
     const PARTS: usize = 12;
     let closed = (progress - CLOSING.0) / (CLOSING.1 - CLOSING.0);
@@ -174,7 +174,7 @@ fn cut(
     let left = workers.single().is_ok_and(|s| s.flip_x);
     let swing = g.swing.as_ref();
     let arc = swing
-        .filter(|_| g.hotbar.held() == Some(Item::Axe))
+        .filter(|s| g.hotbar.held() == Some(s.tool))
         .and_then(|s| arc(s.elapsed / SWING, pos(s.aim) - pos(s.from), left, s.hits()));
     for (material, mut visible) in &mut trails {
         visible.set_if_neq(if arc.is_some() {
@@ -190,10 +190,7 @@ fn cut(
     }
 }
 
-const WOOD: [u32; 3] = [0xeaa56c, 0xbd6c4a, 0x763b36];
-
-// Splinters fly back at the player and leaves fall from the crown. A tree that goes down loses
-// more of them.
+// Splinters fly back at the player and leaves fall from a crown. What breaks loses more.
 fn splinter(
     mut commands: Commands,
     mut happened: MessageReader<Happened>,
@@ -201,24 +198,42 @@ fn splinter(
     time: Res<Time>,
 ) {
     for &Happened(event) in happened.read() {
-        let (at, splinters, leaves) = match event {
-            Event::Chopped(at) => (at, 6, 3),
-            Event::Felled(at) => (at, 4, 9),
+        let (kind, at, splinters, leaves) = match event {
+            Event::Struck(kind, at) => (kind, at, 6, 3),
+            Event::Broke(kind, at) => (kind, at, 4, 9),
             _ => continue,
         };
-        let Some(index) = session.0.trees.iter().position(|t| t.at == at) else {
+        let sources = &session.0.sources;
+        let Some(index) = sources.iter().position(|s| s.at == at) else {
             continue;
+        };
+        let look = sources::look(kind, index, at);
+        // Without a crown, all of them are splinters.
+        let (splinters, leaves) = match look.leaves {
+            Some(_) => (splinters, leaves),
+            None => (splinters + leaves / 2, 0),
         };
         let foot = pos(at);
         let back = (pos(session.0.player) - foot).normalize_or_zero();
-        // In front of the tree and of the worker beside it.
+        // In front of it and of the worker beside it.
         let z = 50.6 - at.1.min(session.0.player.1);
         let now = time.elapsed().as_millis() as i32;
         for i in 0..splinters + leaves {
             // Three numbers from -1 to 1.
             let n = noise(now, i + 100 * splinters);
             let [a, b, c] = [0, 8, 16].map(|s| ((n >> s) & 255) as f32 / 127.5 - 1.);
-            let (chip, color, size) = if i < splinters {
+            let leaf = look.leaves.filter(|_| i >= splinters);
+            let (chip, color, size) = if let Some(colors) = leaf {
+                let chip = Chip {
+                    from: foot + Vec2::new(a * 20., 45. + b * 18.),
+                    speed: Vec2::new(c * 45., 20.),
+                    gravity: 130.,
+                    ground: foot.y - 10. + b * 8.,
+                    age: 0.,
+                    life: 0.85 + c * 0.15,
+                };
+                (chip, colors[i as usize % 2], 6.)
+            } else {
                 let from = foot + back * 8. + Vec2::Y * 2.;
                 let chip = Chip {
                     from,
@@ -228,18 +243,11 @@ fn splinter(
                     age: 0.,
                     life: 0.5 + c * 0.1,
                 };
-                (chip, WOOD[i as usize % 3], if i % 2 == 0 { 6. } else { 3. })
-            } else {
-                let chip = Chip {
-                    from: foot + Vec2::new(a * 20., 45. + b * 18.),
-                    speed: Vec2::new(c * 45., 20.),
-                    gravity: 130.,
-                    ground: foot.y - 10. + b * 8.,
-                    age: 0.,
-                    life: 0.85 + c * 0.15,
-                };
-                let colors = trees::leaves(index, at);
-                (chip, colors[i as usize % 2], 6.)
+                (
+                    chip,
+                    look.splinters[i as usize % 3],
+                    if i % 2 == 0 { 6. } else { 3. },
+                )
             };
             commands.spawn((
                 chip,
@@ -284,16 +292,16 @@ mod tests {
     fn the_axe_swings_onto_its_aim_mirrors_and_returns_to_rest() {
         for (aim, hits) in AIMS.into_iter().flat_map(|a| [(a, true), (a, false)]) {
             let mirrored = Vec2::new(-aim.x, aim.y);
-            let (angle, _) = axe_pose(IMPACT_AT, aim, false, hits);
+            let (angle, _) = tool_pose(IMPACT_AT, aim, false, hits);
             let handle = Vec2::from_angle(angle).rotate(Vec2::Y);
             assert!((handle - aim.normalize()).length() < 0.001, "{aim}");
             for progress in [0., 0.2, IMPACT_AT, 0.6, 1.] {
-                let (a, p) = axe_pose(progress, aim, false, hits);
-                let (b, q) = axe_pose(progress, mirrored, true, hits);
+                let (a, p) = tool_pose(progress, aim, false, hits);
+                let (b, q) = tool_pose(progress, mirrored, true, hits);
                 assert!((a + b).abs() < 0.001 && (p - q * Vec2::new(-1., 1.)).length() < 0.001);
             }
-            let (angle, offset) = axe_pose(0., aim, false, hits);
-            let end = axe_pose(1., aim, false, hits);
+            let (angle, offset) = tool_pose(0., aim, false, hits);
+            let end = tool_pose(1., aim, false, hits);
             assert!((end.0 - angle).abs() < 0.001 && (end.1 - offset).length() < 0.001);
         }
     }

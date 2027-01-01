@@ -18,23 +18,23 @@ struct Summary {
     holding: Option<String>,
     // One entry for each slot, such as `4 wood`.
     hotbar: Vec<Option<String>>,
-    feeder: Option<Vec2>,
-    mill: Option<Vec2>,
-    // Logs waiting in the feeder and planks waiting at the mill.
-    stored: u32,
-    ready: u32,
     // From 0 to 100.
     hunger: f32,
-    stove: Option<Vec2>,
-    // What waits in its two slots, whether a stew is on and how many are ready.
-    stove_wood: u32,
-    stove_mushrooms: u32,
-    cooking: bool,
-    cooked: u32,
-    // The belt length in tiles and the logs on it.
-    belt: usize,
-    logs: usize,
+    machines: Vec<MachineSummary>,
     paused: bool,
+}
+
+#[derive(Reflect, Default)]
+struct MachineSummary {
+    name: String,
+    at: Vec2,
+    // What waits in it, such as `4 wood`, and how many products are ready.
+    stock: Vec<String>,
+    working: bool,
+    ready: u32,
+    // The length in tiles of its belt, and the cargo on it.
+    belt: usize,
+    cargo: usize,
 }
 
 pub struct RemoteInspectionPlugin {
@@ -66,7 +66,7 @@ impl Plugin for RemoteInspectionPlugin {
 
 fn summarize(session: Res<Session>, clock: Res<Time<Virtual>>, mut summary: ResMut<Summary>) {
     let g = &session.0;
-    let name = |item: Item| format!("{item:?}").to_lowercase();
+    let name = |item: Item| item.name().to_string();
     let tile = |p: Point| Vec2::new(p.0, p.1);
     let slots = g.hotbar.slots.iter();
     *summary = Summary {
@@ -75,18 +75,28 @@ fn summarize(session: Res<Session>, clock: Res<Time<Virtual>>, mut summary: ResM
         hotbar: slots
             .map(|s| s.map(|s| format!("{} {}", s.count, name(s.item))))
             .collect(),
-        feeder: g.machines[0].map(tile),
-        mill: g.machines[1].map(tile),
-        stored: g.line.stored,
-        ready: g.line.ready,
         hunger: g.hunger,
-        stove: g.stove.at.map(tile),
-        stove_wood: g.stove.wood,
-        stove_mushrooms: g.stove.mushrooms,
-        cooking: g.stove.cooking,
-        cooked: g.stove.ready,
-        belt: g.line.route.len(),
-        logs: g.line.logs.len(),
+        machines: g
+            .factory
+            .machines
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let belt = g.factory.belt_at(i);
+                let stock = m.stock.stacks().iter();
+                MachineSummary {
+                    name: name(m.kind.spec().item),
+                    at: tile(m.at),
+                    stock: stock
+                        .map(|s| format!("{} {}", s.count, name(s.item)))
+                        .collect(),
+                    working: m.working,
+                    ready: m.ready,
+                    belt: belt.map_or(0, |b| b.route.len()),
+                    cargo: belt.map_or(0, |b| b.cargo.len()),
+                }
+            })
+            .collect(),
         paused: clock.is_paused(),
     };
 }
@@ -140,7 +150,7 @@ mod tests {
             .port();
         let scenario = Scenario::parse(
             "test",
-            "empty\nfeeder -3,0\nmill 3,2\ngive wood 4\nhold wood\nload 30\n",
+            "empty\nfeeder -3,0\nmill 3,2\ngive wood 4\nhold wood\nload wood 30\n",
         );
         let game = scenario.build().unwrap();
         let mut stage = Stage::with(game, false, "assets", |app| {
@@ -168,9 +178,10 @@ mod tests {
         for part in [
             r#""holding":"wood""#,
             r#""hotbar":["4 wood",null"#,
-            r#""feeder":[-3.0,0.0]"#,
-            r#""mill":[3.0,2.0]"#,
-            r#""stored":30"#,
+            r#""at":[-3.0,0.0]"#,
+            r#""name":"feeder""#,
+            r#""stock":["30 wood"]"#,
+            r#""at":[3.0,2.0]"#,
         ] {
             assert!(state.contains(part), "{part} is not in {state}");
         }

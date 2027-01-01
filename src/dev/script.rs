@@ -1,10 +1,11 @@
 // Plays the steps below the `---` line of a scenario. playtests/README.md documents them.
 use super::film::Film;
 use super::input::{Input, key};
-use super::scenario::{Line, item, number, point};
+use super::scenario::{Line, item, machine, number, point, source};
 use super::stage::{FRAME, Stage};
 use super::*;
 use bevy::input::mouse::MouseScrollUnit;
+use catalog::MachineKind;
 use pause::{Control, GameState, ScreenSettings};
 use sound::Volume;
 use std::sync::{
@@ -107,31 +108,56 @@ pub fn describe(g: &Game) -> String {
 
 // The part that changes only when something happens.
 fn belongings(g: &Game) -> String {
-    let at =
-        |p: Option<Point>| p.map_or("nowhere".into(), |p| format!("{},{}", p.0 + 0., p.1 + 0.));
     let bar = g.hotbar.slots.iter().flatten();
     let bar: Vec<String> = bar
-        .map(|s| format!("{} {:?}", s.count, s.item).to_lowercase())
+        .map(|s| format!("{} {}", s.count, s.item.name()))
         .collect();
+    let held = g.hotbar.held().map_or("nothing", Item::name);
+    let machines = g.factory.machines.iter().enumerate().map(|(i, m)| {
+        let Point(x, y) = m.at;
+        let mut text = format!("{} at {},{}", m.kind.spec().item.name(), x + 0., y + 0.);
+        for stack in m.stock.stacks() {
+            text += &format!(", {} {}", stack.item.name(), stack.count);
+        }
+        if m.kind.recipe().is_some() {
+            let state = if m.working { "working" } else { "idle" };
+            text += &format!(", {state}, ready {}", m.ready);
+        }
+        if let Some(belt) = g.factory.belt_at(i) {
+            text += &format!(", belt {}, cargo {}", belt.route.len(), belt.cargo.len());
+        }
+        text + "; "
+    });
     format!(
-        "hotbar {}; holding {}; feeder at {}, stored {}; mill at {}, ready {}; belt {}, logs {}; stove at {}, wood {}, mushrooms {}, cooking {}, cooked {}; loot {}",
+        "hotbar {}; holding {held}; {}loot {}",
         bar.join(", "),
-        g.hotbar
-            .held()
-            .map_or("nothing".into(), |i| format!("{i:?}").to_lowercase()),
-        at(g.machines[0]),
-        g.line.stored,
-        at(g.machines[1]),
-        g.line.ready,
-        g.line.route.len(),
-        g.line.logs.len(),
-        at(g.stove.at),
-        g.stove.wood,
-        g.stove.mushrooms,
-        g.stove.cooking,
-        g.stove.ready,
+        machines.collect::<String>(),
         g.drops.len(),
     )
+}
+
+// What a script can check about a kind of machine. Of two feeders, `at` is true for either, and
+// their stock counts together. None at all is empty.
+fn machine_holds(g: &Game, kind: MachineKind, words: &[&str]) -> Result<bool, String> {
+    let all = || g.factory.machines.iter().filter(|m| m.kind == kind);
+    let belt = g.factory.find(kind).and_then(|i| g.factory.belt_at(i));
+    Ok(match *words {
+        ["at", "nowhere"] => all().next().is_none(),
+        ["at", at] => {
+            let at = point(at)?;
+            all().any(|m| m.at == at)
+        }
+        ["working"] => all().any(|m| m.working),
+        ["idle"] => !all().any(|m| m.working),
+        ["ready", n] => all().map(|m| m.ready).sum::<u32>() == number::<u32>(n)?,
+        ["belt", n] => belt.map_or(0, |b| b.route.len()) == number::<usize>(n)?,
+        ["cargo", n] => belt.map_or(0, |b| b.cargo.len()) == number::<usize>(n)?,
+        [what, n] => {
+            let what = item(what)?;
+            all().map(|m| m.stock.count(what)).sum::<u32>() == number::<u32>(n)?
+        }
+        _ => return Err("this is not something a script can check about a machine".into()),
+    })
 }
 
 fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
@@ -139,11 +165,6 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
     let paused = *world.resource::<State<GameState>>().get() == GameState::Paused;
     let volume = world.resource::<Volume>();
     let full = world.resource::<ScreenSettings>().fullscreen;
-    let machine = |name: &str| match name {
-        "feeder" => g.machines[0],
-        "mill" => g.machines[1],
-        _ => g.stove.at,
-    };
     Ok(match *words {
         ["paused"] => paused,
         ["running"] => !paused,
@@ -154,34 +175,31 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
         ["windowed"] => !full,
         ["holding", "nothing"] => g.hotbar.held().is_none(),
         ["holding", what] => g.hotbar.held() == Some(item(what)?),
-        ["stored", n] => g.line.stored == number::<u32>(n)?,
-        ["ready", n] => g.line.ready == number::<u32>(n)?,
         ["hunger", n] => (g.hunger - number::<f32>(n)?).abs() < 1.,
-        ["cooking"] => g.stove.cooking,
-        ["cold"] => !g.stove.cooking,
-        ["stove", "wood", n] => g.stove.wood == number::<u32>(n)?,
-        ["stove", "mushroom", n] => g.stove.mushrooms == number::<u32>(n)?,
-        ["cooked", n] => g.stove.ready == number::<u32>(n)?,
         ["loot", n] => g.drops.len() == number::<usize>(n)?,
-        ["belt", n] => g.line.route.len() == number::<usize>(n)?,
-        ["logs", n] => g.line.logs.len() == number::<usize>(n)?,
         ["player", at] => {
             let at = point(at)?;
             (at.0 - g.player.0).abs() < 0.1 && (at.1 - g.player.1).abs() < 0.1
         }
-        [name @ ("feeder" | "mill" | "stove"), "at", "nowhere"] => machine(name).is_none(),
-        [name @ ("feeder" | "mill" | "stove"), "at", at] => machine(name) == Some(point(at)?),
-        ["tree", at, state @ ("standing" | "felled")] => {
+        [name, at, state @ ("standing" | "felled")] if let Some(kind) = source(name) => {
             let at = point(at)?;
-            let tree = g.trees.iter().find(|t| t.at == at);
-            let tree = tree.ok_or("no tree grows here")?;
-            (tree.cooldown == 0.) == (state == "standing")
+            let mut sources = g.sources.iter();
+            let found = sources.find(|s| s.at == at && s.kind == kind);
+            let found = found.ok_or(format!("there is no {name} here"))?;
+            found.stands() == (state == "standing")
         }
         ["mushrooms", at, state @ ("grown" | "picked")] => {
             let at = point(at)?;
             let patch = g.patches.iter().find(|p| p.at == at);
             let patch = patch.ok_or("no mushrooms grow here")?;
             (patch.cooldown == 0.) == (state == "grown")
+        }
+        // `mill 1` counts the mills in the hotbar.
+        [name, ref rest @ ..]
+            if let Some(kind) = machine(name)
+                && (rest.len() > 1 || matches!(rest, ["working" | "idle"])) =>
+        {
+            machine_holds(g, kind, rest)?
         }
         [what, n] => {
             let what = item(what)?;
@@ -449,7 +467,9 @@ impl Run {
             }
             ["size", size] => {
                 let Point(x, y) = point(size)?;
-                if !(hud::MIN_WINDOW_WIDTH..=4096.).contains(&x) || !(360. ..=4096.).contains(&y) {
+                if !(hud::MIN_WINDOW.x..=4096.).contains(&x)
+                    || !(hud::MIN_WINDOW.y..=4096.).contains(&y)
+                {
                     return Err("the window cannot have this size".into());
                 }
                 self.frame(vec![Input::Size(Vec2::new(x, y))]);
@@ -506,6 +526,7 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use catalog::SourceKind::Tree;
 
     fn run(text: &str) -> Outcome {
         let scenario = Scenario::parse("test", text);
@@ -552,12 +573,12 @@ mod tests {
                 PickedUp(anywhere),
                 Equipped,
                 Swung(anywhere),
-                Chopped(tree),
+                Struck(Tree, tree),
                 Swung(anywhere),
-                Chopped(tree),
+                Struck(Tree, tree),
                 Swung(anywhere),
-                Chopped(tree),
-                Felled(tree),
+                Struck(Tree, tree),
+                Broke(Tree, tree),
                 PickedUp(anywhere),
                 PickedUp(anywhere),
                 PickedUp(anywhere),
@@ -578,13 +599,13 @@ mod tests {
             ("expect wood 1", "line 3, `expect wood 1`: this is not"),
             ("walk 0,0 5,-2", "something blocks the player"),
             ("point 20,20", "outside the window"),
-            ("click slot:10", "no slot 10"),
+            ("click slot:19", "no slot 19"),
             ("snap ../x", "only letters"),
             ("dance", "not a script step"),
         ] {
             let error = run(&format!("player 3,-2\n---\n{script}")).unwrap_err();
             assert!(error.contains(expected), "{error}");
-            assert!(error.contains("hotbar 1 feeder, 1 mill"), "{error}");
+            assert!(error.contains("hotbar 2 feeder, 1 mill"), "{error}");
         }
     }
 
@@ -620,7 +641,7 @@ mod tests {
             run.step("press Escape").unwrap();
             run.step("expect running").unwrap();
         }
-        run.step("expect belt 0").unwrap();
+        run.step("expect mill belt 0").unwrap();
         assert!(run.stage.game().hotbar.slots[4].is_none());
 
         // Losing the window does not pause, and neither does Escape without it.

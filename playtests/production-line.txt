@@ -5,16 +5,16 @@ clear -4,-2 4,3
 player -3,-1
 feeder -3,0
 mill 3,2
-belt 0,0 0,2
+belt mill 0,0 0,2
 give axe
 give wood 20
 ---
 press E
 expect wood 0
-expect stored 19
+expect feeder wood 19
 wait 4
 snap running
-until ready 4
+until mill ready 4
 walk 3,-1 3,1
 press E
 expect planks 4

@@ -1,5 +1,6 @@
-// Plays what the game reports, and the hum of the working mill.
+// Plays what the game reports, and the hum of working machines.
 use super::*;
+use crate::catalog::{MachineKind, SourceKind};
 use crate::simulation::noise;
 use bevy::audio::{SpatialScale, Volume as Gain};
 use bevy::input::keyboard::Key;
@@ -9,7 +10,7 @@ use std::collections::HashMap;
 const FILES: [&str; 9] = [
     "chop", "miss", "pickup", "place", "connect", "load", "collect", "equip", "mill",
 ];
-// The mill is at full volume within this many pixels of the worker, then falls off.
+// A machine is at full volume within this many pixels of the worker, then falls off.
 const HEARING: f32 = 3. * TILE;
 const HUM: f32 = 0.35;
 // Seconds to fade the hum, because cutting a loop off mid-wave clicks.
@@ -48,8 +49,9 @@ impl Volume {
 #[derive(Resource)]
 struct Library(HashMap<&'static str, Handle<AudioSource>>);
 
-#[derive(Component, Default)]
+#[derive(Component)]
 struct Hum {
+    machine: usize,
     // From 0 to 1 while it fades in or out.
     fade: f32,
 }
@@ -107,13 +109,16 @@ fn play(
 ) {
     for (i, &Happened(event)) in happened.read().enumerate() {
         let (name, loudness) = match event {
+            // Stone has no sound of its own yet: a sharp click, then a knock.
+            Event::Struck(SourceKind::Tree, _) => ("chop", 0.3),
+            Event::Struck(SourceKind::Rock | SourceKind::BronzeRock, _) => ("connect", 0.3),
+            Event::Broke(..) => ("place", 0.4),
             // The miss sound is a whoosh, so it fits every swing.
             Event::Swung(_) => ("miss", 0.4),
-            Event::Chopped(_) => ("chop", 0.3),
-            Event::Felled(_) => ("place", 0.4),
             Event::PickedUp(_) => ("pickup", 0.7),
             Event::Placed(_) => ("place", 0.35),
             Event::Connected(_) => ("connect", 0.2),
+            Event::Spilled(_) => ("load", 0.15),
             Event::Loaded(_) => ("load", 0.3),
             Event::Collected(_) => ("collect", 0.3),
             Event::Ate => ("miss", 0.6),
@@ -130,7 +135,15 @@ fn play(
     }
 }
 
-// A loop at the mill while it works on a log. Nearer to the worker is louder.
+// The loop that a machine plays while it works.
+fn voice(kind: MachineKind) -> Option<&'static str> {
+    match kind {
+        MachineKind::Mill => Some("mill"),
+        MachineKind::Feeder | MachineKind::Stove | MachineKind::Furnace => None,
+    }
+}
+
+// Nearer to the worker is louder.
 fn hum(
     mut commands: Commands,
     session: Res<Session>,
@@ -145,27 +158,29 @@ fn hum(
         Option<&mut SpatialAudioSink>,
     )>,
 ) {
-    let g = &session.0;
-    let mill = g.machines[1].filter(|_| g.line.running);
-    if hums.is_empty()
-        && let Some(at) = mill
-    {
+    let machines = &session.0.factory.machines;
+    for (machine, m) in machines.iter().enumerate().filter(|(_, m)| m.working) {
+        let Some(voice) = voice(m.kind) else { continue };
+        if hums.iter().any(|(_, hum, ..)| hum.machine == machine) {
+            continue;
+        }
         let mut settings = PlaybackSettings::LOOP
             .with_volume(Gain::SILENT)
             .with_spatial(true)
             .with_spatial_scale(SpatialScale::new_2d(1. / HEARING));
         settings.paused = clock.is_paused();
         commands.spawn((
-            Hum::default(),
-            AudioPlayer::new(library.0["mill"].clone()),
+            Hum { machine, fade: 0. },
+            AudioPlayer::new(library.0[voice].clone()),
             settings,
-            Transform::from_translation(pos(at).extend(0.)),
+            Transform::from_translation(pos(m.at).extend(0.)),
         ));
     }
     let step = time.delta_secs() / FADE;
     for (entity, mut hum, mut t, sink) in &mut hums {
-        if let Some(at) = mill {
-            t.translation = pos(at).extend(0.);
+        let m = &machines[hum.machine];
+        if m.working {
+            t.translation = pos(m.at).extend(0.);
             hum.fade = (hum.fade + step).min(1.);
         } else {
             hum.fade -= step;
@@ -189,7 +204,7 @@ mod tests {
     use super::*;
     use bevy::audio::{AudioLoader, Decodable, Source};
     use bevy::time::TimeUpdateStrategy;
-    use simulation::{FEEDER, MACHINE, test_line};
+    use simulation::{MACHINE, test_line};
     use std::time::Duration;
 
     // The sound systems without an audio device, at ten frames a second.
@@ -239,12 +254,14 @@ mod tests {
         let at = Point::default();
         for (event, name) in [
             (Event::Swung(at), "miss"),
-            (Event::Chopped(at), "chop"),
-            (Event::Felled(at), "place"),
+            (Event::Struck(SourceKind::Tree, at), "chop"),
+            (Event::Struck(SourceKind::Rock, at), "connect"),
+            (Event::Broke(SourceKind::Rock, at), "place"),
             (Event::PickedUp(at), "pickup"),
             (Event::Placed(at), "place"),
             (Event::Connected(at), "connect"),
             (Event::Loaded(at), "load"),
+            (Event::Spilled(at), "load"),
             (Event::Collected(at), "collect"),
             (Event::Equipped, "equip"),
         ] {
@@ -282,11 +299,7 @@ mod tests {
 
     #[test]
     fn the_mill_hums_only_while_it_works() {
-        let mut g = Game {
-            player: Point(FEEDER.0, FEEDER.1 - 1.),
-            line: test_line(),
-            ..simulation::test_game()
-        };
+        let mut g = test_line();
         g.hotbar.add(Item::Wood, 2);
         g.interact();
         let mut app = app(g);
@@ -305,11 +318,11 @@ mod tests {
         assert_eq!(run(&mut app, 3.), 1);
         assert_eq!(hums(&mut app), [(1., pos(MACHINE).extend(0.))]);
         // Moving the mill moves the sound with it, while it finishes its log.
-        assert!(game(&mut app).place(Target::Mill, Point(4., 2.)));
+        assert!(game(&mut app).place(MachineKind::Mill, Point(4., 2.)));
         run(&mut app, 0.1);
         assert_eq!(hums(&mut app), [(1., pos(Point(4., 2.)).extend(0.))]);
         run(&mut app, 10.);
-        assert!(!game(&mut app).line.running);
+        assert!(!game(&mut app).mill().working);
         assert!(hums(&mut app).is_empty());
     }
 

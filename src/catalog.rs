@@ -1,0 +1,325 @@
+// Everything that exists in the game and the numbers that go with it. A new resource, product,
+// tool or machine is a row here and a picture in `hud::tile_of`. The rules, the drawing and the
+// development tools all follow from these tables, and the compiler names each match to extend.
+use bevy::reflect::{Reflect, std_traits::ReflectDefault};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub enum Item {
+    Feeder,
+    Mill,
+    Stove,
+    Furnace,
+    Axe,
+    Pickaxe,
+    #[default]
+    Wood,
+    Planks,
+    Stone,
+    BronzeOre,
+    BronzeBar,
+    Mushroom,
+    Stew,
+}
+
+// What an item is for while it is in the hand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Role {
+    Material,
+    // How much hunger it takes away when eaten.
+    Food(f32),
+    // Swings at the sources it fits.
+    Tool,
+    Machine(MachineKind),
+}
+
+impl Item {
+    #[cfg(any(test, debug_assertions))]
+    pub const ALL: [Item; 13] = [
+        Item::Feeder,
+        Item::Mill,
+        Item::Stove,
+        Item::Furnace,
+        Item::Axe,
+        Item::Pickaxe,
+        Item::Wood,
+        Item::Planks,
+        Item::Stone,
+        Item::BronzeOre,
+        Item::BronzeBar,
+        Item::Mushroom,
+        Item::Stew,
+    ];
+
+    // The name in scenarios and reports, and what it is for.
+    const fn row(self) -> (&'static str, Role) {
+        match self {
+            Item::Feeder => ("feeder", Role::Machine(MachineKind::Feeder)),
+            Item::Mill => ("mill", Role::Machine(MachineKind::Mill)),
+            Item::Stove => ("stove", Role::Machine(MachineKind::Stove)),
+            Item::Furnace => ("furnace", Role::Machine(MachineKind::Furnace)),
+            Item::Axe => ("axe", Role::Tool),
+            Item::Pickaxe => ("pickaxe", Role::Tool),
+            Item::Wood => ("wood", Role::Material),
+            Item::Planks => ("planks", Role::Material),
+            Item::Stone => ("stone", Role::Material),
+            Item::BronzeOre => ("bronze-ore", Role::Material),
+            Item::BronzeBar => ("bronze-bar", Role::Material),
+            Item::Mushroom => ("mushroom", Role::Food(10.)),
+            Item::Stew => ("stew", Role::Food(40.)),
+        }
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub fn name(self) -> &'static str {
+        self.row().0
+    }
+
+    pub fn role(self) -> Role {
+        self.row().1
+    }
+
+    pub fn is_tool(self) -> bool {
+        self.role() == Role::Tool
+    }
+
+    pub fn food(self) -> Option<f32> {
+        match self.role() {
+            Role::Food(amount) => Some(amount),
+            _ => None,
+        }
+    }
+
+    pub fn machine(self) -> Option<MachineKind> {
+        match self.role() {
+            Role::Machine(kind) => Some(kind),
+            _ => None,
+        }
+    }
+
+    // Whether it is there in numbers, and can go on a belt.
+    pub fn is_resource(self) -> bool {
+        matches!(self.role(), Role::Material | Role::Food(_))
+    }
+}
+
+// Something that stands on the map and breaks into loot under the right tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub enum SourceKind {
+    #[default]
+    Tree,
+    Rock,
+    BronzeRock,
+}
+
+pub struct SourceSpec {
+    // The name in scenarios.
+    #[cfg(any(test, debug_assertions))]
+    pub name: &'static str,
+    pub tool: Item,
+    // Hits that break it.
+    pub hits: u32,
+    // What comes out then.
+    pub drops: &'static [(Item, u32)],
+    // Seconds from the last hit until the loot pops out.
+    pub breaks: f32,
+    // Seconds until it is back.
+    pub regrow: f32,
+    // The player's centre stays this far from its centre.
+    pub gap: f32,
+    // The art is one tile wide and this many tall, raised this far above its tile's centre.
+    pub tall: f32,
+    pub rise: f32,
+}
+
+const ROCK: SourceSpec = SourceSpec {
+    #[cfg(any(test, debug_assertions))]
+    name: "rock",
+    tool: Item::Pickaxe,
+    hits: 4,
+    drops: &[(Item::Stone, 4)],
+    breaks: 0.1,
+    regrow: 90.,
+    gap: 0.7,
+    tall: 1.,
+    rise: 6. / 48.,
+};
+
+impl SourceKind {
+    #[cfg(any(test, debug_assertions))]
+    pub const ALL: [SourceKind; 3] = [SourceKind::Tree, SourceKind::Rock, SourceKind::BronzeRock];
+
+    pub const fn spec(self) -> &'static SourceSpec {
+        match self {
+            SourceKind::Tree => &SourceSpec {
+                #[cfg(any(test, debug_assertions))]
+                name: "tree",
+                tool: Item::Axe,
+                hits: 3,
+                drops: &[(Item::Wood, 3)],
+                breaks: 0.36,
+                regrow: 40.,
+                gap: 0.59,
+                tall: 2.,
+                rise: 23. / 48.,
+            },
+            SourceKind::Rock => &ROCK,
+            SourceKind::BronzeRock => &SourceSpec {
+                #[cfg(any(test, debug_assertions))]
+                name: "bronze-rock",
+                drops: &[(Item::BronzeOre, 3), (Item::Stone, 1)],
+                ..ROCK
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub enum MachineKind {
+    // Sends whatever it holds over its belt.
+    #[default]
+    Feeder,
+    Mill,
+    Stove,
+    Furnace,
+}
+
+// How a machine gets what it works on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Supply {
+    Hand,
+    Belt,
+}
+
+pub struct Recipe {
+    pub inputs: &'static [(Item, u32)],
+    pub output: (Item, u32),
+    pub seconds: f32,
+}
+
+pub struct MachineSpec {
+    pub item: Item,
+    pub supply: Supply,
+    // Without one it makes nothing, and feeds the belts instead.
+    pub recipe: Option<Recipe>,
+}
+
+impl MachineKind {
+    #[cfg(test)]
+    pub const ALL: [MachineKind; 4] = [
+        MachineKind::Feeder,
+        MachineKind::Mill,
+        MachineKind::Stove,
+        MachineKind::Furnace,
+    ];
+
+    pub const fn spec(self) -> &'static MachineSpec {
+        match self {
+            MachineKind::Feeder => &MachineSpec {
+                item: Item::Feeder,
+                supply: Supply::Hand,
+                recipe: None,
+            },
+            MachineKind::Mill => &MachineSpec {
+                item: Item::Mill,
+                supply: Supply::Belt,
+                recipe: Some(Recipe {
+                    inputs: &[(Item::Wood, 1)],
+                    output: (Item::Planks, 2),
+                    seconds: 2.,
+                }),
+            },
+            MachineKind::Stove => &MachineSpec {
+                item: Item::Stove,
+                supply: Supply::Hand,
+                recipe: Some(Recipe {
+                    inputs: &[(Item::Wood, 1), (Item::Mushroom, 1)],
+                    output: (Item::Stew, 1),
+                    seconds: 5.,
+                }),
+            },
+            MachineKind::Furnace => &MachineSpec {
+                item: Item::Furnace,
+                supply: Supply::Belt,
+                recipe: Some(Recipe {
+                    inputs: &[(Item::BronzeOre, 1)],
+                    output: (Item::BronzeBar, 1),
+                    seconds: 3.,
+                }),
+            },
+        }
+    }
+
+    pub const fn recipe(self) -> Option<&'static Recipe> {
+        self.spec().recipe.as_ref()
+    }
+
+    pub fn feeds_belts(self) -> bool {
+        self.recipe().is_none()
+    }
+
+    pub fn takes_belts(self) -> bool {
+        self.spec().supply == Supply::Belt
+    }
+
+    // What its recipe needs.
+    pub fn inputs(self) -> impl Iterator<Item = Item> {
+        let inputs = self.recipe().map_or(&[][..], |r| r.inputs);
+        inputs.iter().map(|i| i.0)
+    }
+
+    // What can go in. A feeder passes on any resource.
+    pub fn accepts(self, item: Item) -> bool {
+        if self.feeds_belts() {
+            item.is_resource()
+        } else {
+            self.inputs().any(|i| i == item)
+        }
+    }
+}
+
+// Some of one item.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub struct Stack {
+    pub item: Item,
+    pub count: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::reflect::{Typed, enums::EnumInfo};
+    use std::collections::HashSet;
+
+    fn kinds<T: Typed>() -> usize {
+        let info: &EnumInfo = T::type_info().as_enum().unwrap();
+        info.variant_len()
+    }
+
+    #[test]
+    fn the_lists_hold_every_kind() {
+        assert_eq!(Item::ALL.len(), kinds::<Item>());
+        assert_eq!(SourceKind::ALL.len(), kinds::<SourceKind>());
+        assert_eq!(MachineKind::ALL.len(), kinds::<MachineKind>());
+    }
+
+    #[test]
+    fn the_tables_agree_with_each_other() {
+        let names: HashSet<_> = Item::ALL.iter().map(|i| i.name()).collect();
+        assert_eq!(names.len(), Item::ALL.len());
+        for kind in MachineKind::ALL {
+            assert_eq!(kind.spec().item.machine(), Some(kind));
+            // A machine that makes nothing could not use what a belt brings.
+            assert!(!(kind.takes_belts() && kind.feeds_belts()), "{kind:?}");
+            if let Some(recipe) = kind.recipe() {
+                assert!(recipe.seconds > 0. && recipe.output.1 > 0);
+                assert!(recipe.inputs.iter().all(|i| i.1 > 0 && i.0.is_resource()));
+            }
+        }
+        for kind in SourceKind::ALL {
+            let spec = kind.spec();
+            assert!(spec.tool.is_tool(), "{kind:?}");
+            assert!(spec.hits > 0 && !spec.drops.is_empty());
+        }
+    }
+}

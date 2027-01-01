@@ -17,7 +17,7 @@ wait 0.4
 click
 wait 1
 expect tree 5,-2 felled
-expect loot 4
+expect loot 6
 walk 4.5,-2
 wait 0.5
 expect wood 3
@@ -31,14 +31,14 @@ press 2
 click 3,2
 expect mill at 3,2
 drag -3,0 0,0 0,2 3,2
-expect belt 7
+expect mill belt 7
 walk 0,-2 -3,-1
 press E
 expect wood 0
-until ready 6
+until mill ready 6
 walk 3,-1
 snap delivered
 walk 4.2,-1 4.2,1.2
 press E
 expect planks 6
-expect ready 0
+expect mill ready 0

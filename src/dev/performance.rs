@@ -98,7 +98,7 @@ mod tests {
         let captures = std::env::temp_dir().join(format!("delve-perf-{}", std::process::id()));
         // Trees sway, which would change the picture too.
         let mut game = Game::new();
-        game.trees.clear();
+        game.sources.clear();
         let mut stage = Stage::with(game, true, "assets", |app| {
             app.add_plugins(PerformancePlugin);
             live::install(app, None, &captures);

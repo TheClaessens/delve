@@ -1,10 +1,10 @@
-// How loot looks: thrown from a felled tree, bobbing on the ground and flying to the player.
+// How loot looks: thrown from a broken source, bobbing on the ground and flying to the player.
 // `Game` decides where it lies and when it moves.
 use super::*;
 use simulation::{Loot, TOSS};
 use std::collections::HashSet;
 
-// How high a log is thrown, in tiles.
+// How high loot is thrown, in tiles.
 const HOP: f32 = 0.7;
 
 #[derive(Component)]
@@ -44,7 +44,7 @@ fn show(
             commands.entity(entity).despawn();
             continue;
         };
-        // Until the tree is down, its logs are still in it.
+        // Until its source breaks, it is still in there.
         visible.set_if_neq(if loot.wait > TOSS {
             Visibility::Hidden
         } else {

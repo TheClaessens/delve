@@ -5,14 +5,14 @@ clear -4,-1 4,3
 player 2,0
 feeder -3,0
 mill 3,2
-belt 0,0 0,2
-load 40
+belt mill 0,0 0,2
+load wood 40
 run 15
 ---
-expect logs 7
+expect mill cargo 7
 snap waiting
 wait 3
 speed 10
-until stored 0
-until ready 80
-expect logs 0
+until feeder wood 0
+until mill ready 80
+expect mill cargo 0

@@ -195,16 +195,19 @@ pub fn frame(words: &[&str]) -> Result<(Duration, Vec<Input>), String> {
 mod tests {
     use super::super::stage::Stage;
     use super::*;
-    use crate::hotbar::SLOTS;
+    use crate::hotbar::ROW;
     use pause::Control;
     use sound::Volume;
 
     fn exact(g: &Game) -> String {
-        let trees: f32 = g.trees.iter().map(|t| t.cooldown).sum();
+        let sources: f32 = g.sources.iter().map(|t| t.cooldown).sum();
         let (x, y) = (g.player.0.to_bits(), g.player.1.to_bits());
-        let line = (&g.line.logs, g.line.elapsed, g.line.belt_travel());
+        let factory = (&g.factory.machines, &g.factory.belts);
         let loot = &g.drops;
-        format!("{x} {y} {trees} {line:?} {loot:?} {}", script::describe(g))
+        format!(
+            "{x} {y} {sources} {factory:?} {loot:?} {}",
+            script::describe(g)
+        )
     }
 
     // Plays with uneven frames, several inputs in one frame and every kind of input.
@@ -222,7 +225,7 @@ mod tests {
         let tree = stage.screen(Point(1., -1.4)).unwrap();
         let left = MouseButton::Left;
         let (w, a) = (KeyCode::KeyW, KeyCode::KeyA);
-        // The first and the last slot in a window of 900 by 600.
+        // The first and the last slot of the first row in a window of 900 by 600.
         let slots = [178., 722.].map(|x| Input::Cursor(Some(Vec2::new(x, 558.))));
         let click = vec![Input::Button(left, true), Input::Button(left, false)];
         let d = KeyCode::KeyD;
@@ -272,7 +275,7 @@ mod tests {
                 stage.frame(time, std::mem::take(&mut inputs));
             }
         }
-        assert!(stage.game().hotbar.slots[SLOTS - 1].is_some());
+        assert!(stage.game().hotbar.slots[ROW - 1].is_some());
         assert!(script::describe(stage.game()).contains("3 wood"));
         stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
 
