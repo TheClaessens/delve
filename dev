@@ -17,5 +17,7 @@ if [[ ${1-} == check ]]; then
     print "All checks passed."
     exit
 fi
+# `new` is for the player's game, whose save these tools leave alone.
+[[ ${1-} == new ]] && set -- help
 (( $# )) || set -- menu
 exec ./run.command run --quiet --locked -- "$@"

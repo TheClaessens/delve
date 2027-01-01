@@ -35,8 +35,8 @@ pub fn main() {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let outcome = match args[..] {
         // `./run.command` is the game as a player gets it.
-        [] => {
-            windowed(Game::new()).run();
+        [] | ["new"] => {
+            player(!args.is_empty());
             Ok(())
         }
         ["play"] => {

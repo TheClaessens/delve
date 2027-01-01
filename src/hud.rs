@@ -385,7 +385,7 @@ pub mod tests {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<AccumulatedMouseScroll>()
         .init_resource::<ItemDrag>()
-        .insert_resource(Session(Game::new()))
+        .insert_resource(Session(Game::new(), None))
         .add_systems(Startup, spawn);
         app.world_mut().spawn(Camera2d);
         app.update();

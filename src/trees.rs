@@ -1,5 +1,6 @@
 // How a felled tree tips over and how it grows back. Only looks: `Game` decides what stands.
 use super::*;
+use crate::simulation::noise;
 use bevy::animation::{AnimatedBy, AnimationTargetId, animated_field};
 use bevy::curve::adaptors::LinearReparamCurve;
 use std::f32::consts::FRAC_PI_2;
@@ -193,7 +194,7 @@ mod tests {
             .world_mut()
             .spawn(bundle(0, &game.trees[0], Sprite::default()))
             .id();
-        app.insert_resource(Session(game));
+        app.insert_resource(Session(game, None));
         app.update();
         (app, tree)
     }

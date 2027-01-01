@@ -2,6 +2,7 @@
 
 - `src/simulation.rs` owns the game state and runs without Bevy. `Game::update` advances the production line in fixed steps and moves the player with collision substeps.
 - The rules report what happened in `Game.events`, and `announce` turns it into `Happened` messages. Sound reads those, and other reactions such as animation should too. Equip through `Game::equip` or `Game::scroll`, which report it.
+- `src/save.rs` writes `Game` through reflection, so new fields are saved by themselves. A new struct inside it needs `#[reflect(Default)]`: without it, an older save that lacks a field loses that whole part without a message. A renamed or removed field makes older saves unusable. A new index, count or position needs a check in `Game::is_sound`. Only `./run.command` and release builds have a save.
 - `src/hotbar.rs` holds the inventory rules without Bevy. `Game.hotbar` is the only record of wood and planks. Seven slots cannot fill up with five item kinds, and `add` panics if that stops being true.
 - `src/hud.rs` owns the bar: layout, equip input, item dragging and display. `ItemDrag::blocks_world` keeps a dragged item or its cancel button from acting on the world.
 - The bar is Bevy UI, so it does not depend on the camera's position or scale. Positions come from the laid out nodes through `hud::rect`. Layout runs in `PostUpdate`, so input sees the layout of the frame before.

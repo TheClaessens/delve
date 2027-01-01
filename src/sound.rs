@@ -194,7 +194,7 @@ mod tests {
             .init_asset_loader::<AudioLoader>()
             .init_resource::<GlobalVolume>()
             .init_resource::<ButtonInput<Key>>()
-            .insert_resource(Session(game))
+            .insert_resource(Session(game, None))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 100,
             )))

@@ -59,7 +59,7 @@ pub fn restart(world: &mut World, game: Game) {
             entity.despawn();
         }
     }
-    world.insert_resource(Session(game));
+    world.insert_resource(Session(game, None));
     world.insert_resource(hud::ItemDrag::default());
     world.insert_resource(placement::Drag::default());
     world.insert_resource(gamepad::Pad::default());
