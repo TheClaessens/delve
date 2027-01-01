@@ -1,5 +1,14 @@
 # Brain
 
+## Codebase
+- [[codebase/index]]
+- [[codebase/project-direction]]
+- [[codebase/simulation-and-rendering]]
+
+## Plans
+- [[plans/conveyor-playtest]]
+- [[plans/index]]
+
 ## Principles
 - [[principles]]
 - [[principles/boundary-discipline]]
@@ -14,10 +23,7 @@
 - [[principles/migrate-callers-then-delete-legacy-apis]]
 - [[principles/never-block-on-the-human]]
 - [[principles/outcome-oriented-execution]]
+- [[principles/prove-it-works]]
 - [[principles/redesign-from-first-principles]]
 - [[principles/serialize-shared-state-mutations]]
 - [[principles/subtract-before-you-add]]
-- [[principles/prove-it-works]]
-
-## Plans
-- [[plans/index]]

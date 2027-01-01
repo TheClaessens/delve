@@ -456,6 +456,54 @@ mod tests {
     use simulation::{BELT_LEN, FEEDER, test_line};
 
     #[test]
+    fn scrolling_treads_only_sample_the_two_arrow_colors() {
+        use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+        let atlas = Image::from_buffer(
+            include_bytes!("../assets/factory.png"),
+            ImageType::Extension("png"),
+            CompressedImageFormats::NONE,
+            true,
+            ImageSampler::nearest(),
+            default(),
+        )
+        .unwrap();
+        // Sample a known tread and chevron from the middle horizontal tile.
+        let colors = [
+            atlas.get_color_at(32, 67).unwrap(),
+            atlas.get_color_at(33, 67).unwrap(),
+        ];
+        assert_ne!(colors[0], colors[1]);
+        for (x, y) in [
+            (0, 4),
+            (1, 4),
+            (2, 4),
+            (3, 4),
+            (2, 1),
+            (4, 3),
+            (4, 4),
+            (4, 5),
+        ] {
+            let base = tile(&Handle::default(), x, y, 1, TILE);
+            let (strip, _, _) = arrow_strip(&base, Transform::default()).unwrap();
+            // The arrows repeat every eight source pixels. Check the full
+            // swept area so a rail cannot flash between animation frames.
+            for shift in 0..=8 {
+                let start = (strip.source.min + strip.direction * shift as f32).as_uvec2();
+                let end = start + strip.source.size().as_uvec2();
+                for row in start.y..end.y {
+                    for col in start.x..end.x {
+                        let color = atlas.get_color_at(col, row).unwrap();
+                        assert!(
+                            colors.contains(&color),
+                            "unexpected pixel at ({col}, {row})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn arrows_track_log_distance_on_both_axes() {
         let mut game = Game {
             player: Point(FEEDER.0, -1.),
