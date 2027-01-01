@@ -90,9 +90,10 @@ pub fn keys(
     }
 }
 
-// The engine's buttons also answer the right button, which cancels here.
-fn right(mouse: &ButtonInput<MouseButton>) -> bool {
-    mouse.just_released(MouseButton::Right)
+// The engine's buttons answer every mouse button. Here the right one cancels, and the middle one
+// must not spend anything.
+fn clicked(mouse: &ButtonInput<MouseButton>) -> bool {
+    mouse.just_released(MouseButton::Left)
 }
 
 fn worker(assets: &AssetServer) -> ImageNode {
@@ -143,7 +144,7 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             BorderColor::all(rgb(FRAME))
             BackgroundColor(rgb(FACE))
             on(|_: On<Activate>, mouse: Res<ButtonInput<MouseButton>>, mut crafting: ResMut<Crafting>| {
-                if !right(&mouse) {
+                if clicked(&mouse) {
                     crafting.toggle(Workplace::Hands);
                 }
             })
@@ -188,7 +189,7 @@ fn row(workplace: Workplace, recipe: &Recipe, assets: &AssetServer) -> impl Scen
             BorderColor::all(rgb(FRAME))
             BackgroundColor(rgb(FACE))
             on(move |_: On<Activate>, mouse: Res<ButtonInput<MouseButton>>, mut session: ResMut<Session>| {
-                if !right(&mouse) {
+                if clicked(&mouse) {
                     session.0.craft(workplace, output);
                 }
             })

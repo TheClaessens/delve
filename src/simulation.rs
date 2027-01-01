@@ -730,6 +730,10 @@ impl Game {
         }
         let (item, count) = recipe.output;
         self.throw(item, count, from, self.player, TOSS);
+        // It follows a player who walks on, who would be out of its pull by the time it lands.
+        if let Some(loot) = self.drops.last_mut() {
+            loot.speed = PULL_SPEED;
+        }
         self.events.push(Event::Crafted(from));
         true
     }
@@ -2383,6 +2387,16 @@ mod tests {
         g.update(TOSS, Point::default());
         g.update(0.1, Point::default());
         assert_eq!((g.drops.len(), g.hotbar.count(Item::Axe)), (0, 1));
+    }
+
+    #[test]
+    fn a_product_follows_a_player_who_walks_on() {
+        let mut g = with(&[(Item::Wood, 8)]);
+        assert!(g.craft(Workplace::Hands, Item::Bench));
+        for _ in 0..90 {
+            g.update(1. / 30., Point(1., 0.));
+        }
+        assert_eq!(g.hotbar.count(Item::Bench), 1);
     }
 
     #[test]
