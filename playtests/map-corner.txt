@@ -1,0 +1,5 @@
+# The player stands in the south-east corner of the map.
+# Walk along both edges and resize the window. The hotbar stays centered and never covers the player.
+clear 20,-26 26,-20
+player 25,-25
+give axe
