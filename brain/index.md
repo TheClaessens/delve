@@ -8,16 +8,6 @@
 
 ## Plans
 - [[plans/01-hotbar/overview]]
-- [[plans/01-hotbar/phase-1-hotbar-model]]
-- [[plans/01-hotbar/phase-10-drag-items]]
-- [[plans/01-hotbar/phase-2-resources-as-stacks]]
-- [[plans/01-hotbar/phase-3-hotbar-display]]
-- [[plans/01-hotbar/phase-4-equip-input]]
-- [[plans/01-hotbar/phase-5-machines-as-items]]
-- [[plans/01-hotbar/phase-6-axe-pickup]]
-- [[plans/01-hotbar/phase-7-swing-rules]]
-- [[plans/01-hotbar/phase-8-swing-input]]
-- [[plans/01-hotbar/phase-9-swing-animation]]
 - [[plans/01-hotbar/testing]]
 - [[plans/conveyor-playtest]]
 - [[plans/index]]

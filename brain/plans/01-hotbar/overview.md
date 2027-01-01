@@ -43,20 +43,11 @@ The player has no inventory. Wood and planks are bare counters, machines are pic
 ## Applicable skills
 - `review` after implementation, `reflect` at wrap-up. No Bevy or game UI skill is installed.
 
-## Phases
-1. [[plans/01-hotbar/phase-1-hotbar-model]]
-2. [[plans/01-hotbar/phase-2-resources-as-stacks]]
-3. [[plans/01-hotbar/phase-3-hotbar-display]]
-4. [[plans/01-hotbar/phase-4-equip-input]]
-5. [[plans/01-hotbar/phase-5-machines-as-items]]
-6. [[plans/01-hotbar/phase-6-axe-pickup]]
-7. [[plans/01-hotbar/phase-7-swing-rules]]
-8. [[plans/01-hotbar/phase-8-swing-input]]
-9. [[plans/01-hotbar/phase-9-swing-animation]]
-10. [[plans/01-hotbar/phase-10-drag-items]]
+## Status
+Implemented and confirmed in play. The phase files were removed after completion and remain in git history.
 
 ## Verification
 - Every phase: `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test`.
-- Baseline before this plan: 20 tests pass and clippy reports 2 warnings. Add no new ones, apart from the unused code noted in phase 1.
+- Baseline before this plan: 20 tests pass and clippy reports 2 warnings. Add no new ones.
 - If `cargo` is not on PATH, use the toolchain paths in `run.command`.
 - At the end: [[plans/01-hotbar/testing]].
