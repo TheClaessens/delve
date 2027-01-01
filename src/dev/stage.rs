@@ -7,7 +7,9 @@ use bevy::asset::RenderAssetUsages;
 use bevy::audio::{AudioLoader, AudioPlugin, AudioSource};
 use bevy::camera::{RenderTarget, visibility::VisibilitySystems};
 use bevy::input::InputSystems;
+use bevy::input_focus::pointer_focus::PointerFocusPlugin;
 use bevy::log::{Level, LogPlugin};
+use bevy::picking::PickingSystems;
 use bevy::render::{
     RenderPlugin,
     pipelined_rendering::PipelinedRenderingPlugin,
@@ -16,8 +18,9 @@ use bevy::render::{
     view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use bevy::time::TimeUpdateStrategy;
-use bevy::transform::TransformSystems;
+use bevy::ui::{IsDefaultUiCamera, UiSystems};
 use bevy::winit::WinitPlugin;
+use pause::{Control, THUMB_WIDTH};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -34,30 +37,24 @@ pub struct Stage {
     pictures: HashMap<u64, Image>,
 }
 
+const CURSOR: f32 = 14.;
+
 #[derive(Component)]
 struct Cursor;
 
-// Runs after the camera has moved and before sprites are placed.
 fn draw_cursor(
     windows: Query<&Window>,
     mouse: Res<ButtonInput<MouseButton>>,
-    cameras: Query<(&Camera, &Transform), Without<Cursor>>,
-    mut cursors: Query<(&mut Transform, &mut Visibility), With<Cursor>>,
+    mut cursors: Query<(&mut UiTransform, &mut Visibility), With<Cursor>>,
 ) {
     let at = windows.single().ok().and_then(Window::cursor_position);
-    let at = at.and_then(|at| {
-        let (camera, t) = cameras.single().ok()?;
-        camera.viewport_to_world_2d(&(*t).into(), at).ok()
-    });
     let pressed = mouse.get_pressed().next().is_some();
     for (mut t, mut visible) in &mut cursors {
         *visible = Visibility::Hidden;
         if let Some(at) = at {
-            *t = Transform::from_translation(at.extend(900.)).with_scale(Vec3::splat(if pressed {
-                1.5
-            } else {
-                1.
-            }));
+            let corner = at - CURSOR / 2.;
+            t.translation = Val2::px(corner.x, corner.y);
+            t.scale = Vec2::splat(if pressed { 1.5 } else { 1. });
             *visible = Visibility::Visible;
         }
     }
@@ -99,7 +96,9 @@ impl Stage {
             // Draws each frame before `update` returns.
             .disable::<PipelinedRenderingPlugin>()
             // It would wait for a run loop that does not exist here.
-            .disable::<TerminalCtrlCHandlerPlugin>();
+            .disable::<TerminalCtrlCHandlerPlugin>()
+            // As in the windowed game.
+            .disable::<PointerFocusPlugin>();
         // Only pictures can hit asset and shader problems worth reading about.
         app.add_plugins(if draws {
             plugins.set(LogPlugin {
@@ -120,11 +119,16 @@ impl Stage {
             .set_max_delta(Duration::from_secs(3600));
         app.init_resource::<Pending>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
-            .add_systems(PreUpdate, apply.after(InputSystems))
+            .add_systems(
+                PreUpdate,
+                apply
+                    .after(InputSystems)
+                    .before(PickingSystems::ProcessInput),
+            )
             .add_systems(
                 PostUpdate,
                 draw_cursor
-                    .before(TransformSystems::Propagate)
+                    .before(UiSystems::Prepare)
                     .before(VisibilitySystems::VisibilityPropagate),
             );
         while app.plugins_state() == PluginsState::Adding {
@@ -160,19 +164,31 @@ impl Stage {
         );
         image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
         let picture = world.resource_mut::<Assets<Image>>().add(image);
-        let mut targets = world.query::<&mut RenderTarget>();
-        *targets.single_mut(world).map_err(|e| e.to_string())? =
-            RenderTarget::Image(picture.clone().into());
+        let mut cameras = world.query_filtered::<Entity, With<RenderTarget>>();
+        let camera = cameras.single(world).map_err(|e| e.to_string())?;
+        // By default the hotbar would only go to a camera that draws to a window.
+        world.entity_mut(camera).insert((
+            RenderTarget::Image(picture.clone().into()),
+            IsDefaultUiCamera,
+        ));
         self.picture = Some(picture);
         // The system cursor is not part of a picture, so draw one.
-        world
-            .spawn((
-                Cursor,
-                block(14., 14., 0x302432),
-                Transform::default(),
-                Visibility::Hidden,
-            ))
-            .with_child((block(8., 8., 0xffffff), Transform::from_xyz(0., 0., 1.)));
+        world.spawn((
+            Cursor,
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(CURSOR),
+                height: px(CURSOR),
+                border: px(3.).all(),
+                ..default()
+            },
+            BorderColor::all(rgb(0x302432)),
+            BackgroundColor(Color::WHITE),
+            GlobalZIndex(2),
+            // Or it would take every click for itself.
+            Pickable::IGNORE,
+            Visibility::Hidden,
+        ));
         let sheets = ["town.png", "factory.png"]
             .map(|name| world.resource::<AssetServer>().load::<Image>(name));
         let start = Instant::now();
@@ -199,6 +215,28 @@ impl Stage {
 
     pub fn game(&self) -> &Game {
         &self.app.world().resource::<Session>().0
+    }
+
+    pub fn world(&self) -> &World {
+        self.app.world()
+    }
+
+    // The cursor position that points at a control of the pause panel. `along` is a value on
+    // the slider, from 0 to 1.
+    pub fn control(&mut self, control: Control, along: f32) -> Result<Vec2, String> {
+        let world = self.app.world_mut();
+        let mut controls = world.query::<(&Control, &ComputedNode, &UiGlobalTransform)>();
+        let (_, node, at) = controls
+            .iter(world)
+            .find(|c| *c.0 == control)
+            .ok_or("the game is not paused")?;
+        let scale = node.inverse_scale_factor();
+        let mut point = at.translation * scale;
+        if control == Control::Volume {
+            let travel = node.size().x * scale - THUMB_WIDTH;
+            point.x += (along - 0.5) * travel;
+        }
+        Ok(point)
     }
 
     fn window(&mut self) -> &Window {

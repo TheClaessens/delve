@@ -2,7 +2,11 @@
 use super::scenario::{number, point};
 use super::*;
 use KeyCode::*;
+use bevy::camera::RenderTarget;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::picking::pointer::{
+    Location, PointerAction, PointerButton, PointerId, PointerInput, PointerLocation,
+};
 use bevy::window::WindowResized;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +80,7 @@ const KEYS: &[(&str, KeyCode)] = &[
     ("Space", Space),
     ("Enter", Enter),
     ("Tab", Tab),
+    ("F11", F11),
     ("Shift", ShiftLeft),
     ("RightShift", ShiftRight),
     ("Control", ControlLeft),
@@ -150,11 +155,48 @@ pub fn apply(
     mut wheel: ResMut<AccumulatedMouseScroll>,
     mut windows: Query<(Entity, &mut Window)>,
     mut resized: MessageWriter<WindowResized>,
+    cameras: Query<&RenderTarget>,
+    pointers: Query<(&PointerId, &PointerLocation)>,
+    mut pointer: MessageWriter<PointerInput>,
 ) {
     let Ok((id, mut window)) = windows.single_mut() else {
         return;
     };
+    // The UI is clicked through picking, which keeps a pointer of its own. winit drives that one
+    // in a window. Here it is told directly, at whatever the camera draws to.
+    let target = cameras.single().ok().and_then(|t| t.normalize(Some(id)));
+    let mut last = pointers
+        .iter()
+        .find(|p| *p.0 == PointerId::Mouse)
+        .and_then(|p| p.1.location())
+        .map(|l| l.position);
+    let mut tell = |position, action| {
+        if let Some(target) = target.clone() {
+            let location = Location { target, position };
+            pointer.write(PointerInput::new(PointerId::Mouse, location, action));
+        }
+    };
     for input in pending.0.drain(..) {
+        if let Input::Button(button, down) = input
+            && let Some(position) = window.cursor_position().or(last)
+        {
+            let button = match button {
+                MouseButton::Right => PointerButton::Secondary,
+                MouseButton::Middle => PointerButton::Middle,
+                _ => PointerButton::Primary,
+            };
+            let action = if down {
+                PointerAction::Press(button)
+            } else {
+                PointerAction::Release(button)
+            };
+            tell(position, action);
+        }
+        if let Input::Cursor(Some(at)) = input {
+            let delta = at - last.unwrap_or(at);
+            tell(at, PointerAction::Move { delta });
+            last = Some(at);
+        }
         match input {
             Input::Key(key, true) => keys.press(key),
             Input::Key(key, false) => keys.release(key),

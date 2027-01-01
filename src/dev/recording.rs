@@ -171,6 +171,8 @@ mod tests {
     use super::super::stage::Stage;
     use super::*;
     use crate::hotbar::SLOTS;
+    use pause::Control;
+    use sound::Volume;
 
     fn exact(g: &Game) -> String {
         let trees: f32 = g.trees.iter().map(|t| t.cooldown).sum();
@@ -232,10 +234,74 @@ mod tests {
         assert!(script::describe(stage.game()).contains("1 wood"));
         stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
 
+        replays(&folder, &stage);
+    }
+
+    // Saves a report of the session so far, plays it back and compares where both ended.
+    fn replays(folder: &Path, stage: &Stage) -> Run {
         let recording = Scenario::read(&folder.join("report-1.txt")).unwrap();
         let mut run = Run::new(&recording, None).unwrap();
         run.play(&recording).unwrap();
         assert_eq!(exact(run.stage.game()), exact(stage.game()));
         fs::remove_dir_all(folder).unwrap();
+        run
+    }
+
+    // Pauses twice, works the panel with the mouse and plays on after each pause.
+    #[test]
+    fn a_recording_with_pauses_plays_back_to_exactly_the_same_game() {
+        let folder = std::env::temp_dir().join(format!("delve-pause-{}", std::process::id()));
+        let setup = Scenario::load("production-line").unwrap();
+        let mut stage = Stage::new(setup.build().unwrap(), false).unwrap();
+        live::install(
+            stage.app(),
+            Some(Scenario::path("production-line")),
+            &folder,
+        );
+        let mut n = 0;
+        let mut frames = |stage: &mut Stage, count: usize, mut inputs: Vec<Input>| {
+            for _ in 0..count {
+                n += 1;
+                let time = Duration::from_nanos(7_000_003 + n * n * 1_234_577 % 30_000_000);
+                stage.frame(time, std::mem::take(&mut inputs));
+            }
+        };
+        let (escape, load, walk) = (KeyCode::Escape, KeyCode::KeyE, KeyCode::KeyD);
+        let left = MouseButton::Left;
+        let tap = vec![Input::Button(left, true), Input::Button(left, false)];
+
+        frames(&mut stage, 3, vec![]);
+        frames(&mut stage, 3, vec![Input::Key(load, true)]);
+        frames(&mut stage, 90, vec![Input::Key(load, false)]);
+        frames(&mut stage, 1, vec![Input::Key(escape, true)]);
+        frames(&mut stage, 20, vec![Input::Key(escape, false)]);
+        let from = stage.control(Control::Volume, 1.).unwrap();
+        let to = stage.control(Control::Volume, 0.3).unwrap();
+        frames(&mut stage, 2, vec![Input::Cursor(Some(from))]);
+        frames(&mut stage, 2, vec![Input::Button(left, true)]);
+        frames(&mut stage, 2, vec![Input::Cursor(Some(to))]);
+        frames(&mut stage, 2, vec![Input::Button(left, false)]);
+        let mute = stage.control(Control::Mute, 0.).unwrap();
+        frames(&mut stage, 2, vec![Input::Cursor(Some(mute))]);
+        frames(&mut stage, 2, tap.clone());
+        let play = stage.control(Control::Play, 0.).unwrap();
+        frames(&mut stage, 2, vec![Input::Cursor(Some(play))]);
+        frames(&mut stage, 2, tap);
+        frames(&mut stage, 20, vec![Input::Key(walk, true)]);
+        frames(&mut stage, 1, vec![Input::Key(escape, true)]);
+        // Still walking, which the menu does not let through.
+        frames(&mut stage, 20, vec![Input::Key(escape, false)]);
+        frames(&mut stage, 1, vec![Input::Key(escape, true)]);
+        frames(&mut stage, 20, vec![Input::Key(escape, false)]);
+        frames(&mut stage, 5, vec![Input::Key(walk, false)]);
+        stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
+
+        let sound = |stage: &Stage| {
+            let volume = stage.world().resource::<Volume>();
+            (volume.level, volume.muted)
+        };
+        assert_eq!(sound(&stage), (0.3, true));
+        let run = replays(&folder, &stage);
+        assert_eq!(sound(&run.stage), sound(&stage));
     }
 }

@@ -2,9 +2,12 @@
 mod dev;
 mod hotbar;
 mod hud;
+mod pause;
 mod placement;
 mod simulation;
 mod sound;
+use bevy::input_focus::pointer_focus::PointerFocusPlugin;
+use bevy::settings::SettingsPlugin;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
@@ -89,8 +92,12 @@ fn windowed(game: Game) -> App {
             .set(WindowPlugin {
                 primary_window: Some(window()),
                 ..default()
-            }),
-    );
+            })
+            // A clicked button would take Enter and Space, which a recording cannot replay.
+            .disable::<PointerFocusPlugin>(),
+    )
+    // Reads and writes the player's settings, so runs without a window leave it out.
+    .add_plugins(SettingsPlugin::new(pause::APP_NAME));
     install(&mut app, game);
     app
 }
@@ -101,19 +108,19 @@ fn install(app: &mut App, game: Game) {
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
         .add_message::<Happened>()
-        .add_plugins(sound::plugin)
+        .add_plugins((sound::plugin, pause::plugin))
         .add_systems(Startup, (setup, hud::spawn, placement::restore))
         .add_systems(
             Update,
             (
-                play,
+                play.run_if(pause::playing),
                 follow,
-                hud::equip,
-                placement::pointer,
+                hud::equip.run_if(pause::playing),
+                placement::pointer.run_if(pause::playing),
                 announce,
-                draw,
-                highlight,
-                bob_drops,
+                draw.run_if(pause::playing),
+                highlight.run_if(pause::playing),
+                bob_drops.run_if(pause::playing),
                 move_logs,
                 animate_belt,
                 counts,
@@ -141,11 +148,12 @@ fn tile(sheet: &Handle<Image>, x: u32, y: u32, h: u32, size: f32) -> Sprite {
     }
 }
 
-fn block(w: f32, h: f32, rgb: u32) -> Sprite {
-    Sprite::from_color(
-        Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
-        Vec2::new(w, h),
-    )
+fn rgb(hex: u32) -> Color {
+    Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+fn block(w: f32, h: f32, color: u32) -> Sprite {
+    Sprite::from_color(rgb(color), Vec2::new(w, h))
 }
 
 fn planks(c: &mut ChildSpawnerCommands, x: f32) {
