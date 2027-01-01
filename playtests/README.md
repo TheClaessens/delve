@@ -39,6 +39,10 @@ The window title shows the scenario, the speed, the pause and, with the overlay 
 
 While such a game runs, saving `assets/town.png` or `assets/factory.png` shows the new art at once.
 
+## Reading a running game
+
+`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the seven hotbar slots, where the machines stand, the counters of the line and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
+
 ## Recordings
 
 Every game started with `./dev` or `./dev play` is recorded to `captures/latest.txt`, which the next start replaces. After a crash, that file shows how it happened. `B` keeps a copy as `captures/report-1.txt`, with a picture next to it.
