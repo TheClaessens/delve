@@ -1,4 +1,5 @@
-// How a felled tree tips over and how it grows back. Only looks: `Game` decides what stands.
+// How a tree shakes when it is hit, tips over when it is felled and grows back. Only looks:
+// `Game` decides what stands.
 use super::*;
 use crate::simulation::noise;
 use bevy::animation::{AnimatedBy, AnimationTargetId, animated_field};
@@ -12,13 +13,30 @@ const FOOT: f32 = 2. / 32.;
 pub struct TreeSprite {
     index: usize,
     standing: bool,
+    hits: u32,
 }
 
-// Shared by every tree. A tree only has a player while it falls or grows.
+// The eastern woods have turned, and a few trees elsewhere.
+pub fn gold(index: usize, at: Point) -> bool {
+    at.0 + at.1 > 10. || index % 7 == 2
+}
+
+// The two colors of its crown.
+pub fn leaves(index: usize, at: Point) -> [u32; 2] {
+    if gold(index, at) {
+        [0xfdbe53, 0xe38628]
+    } else {
+        [0x84c669, 0x479f4a]
+    }
+}
+
+// Shared by every tree. A tree only has a player while it shakes, falls or grows.
 #[derive(Resource)]
 struct Animations {
     graph: Handle<AnimationGraph>,
     target: AnimationTargetId,
+    shake_left: AnimationNodeIndex,
+    shake_right: AnimationNodeIndex,
     fall_left: AnimationNodeIndex,
     fall_right: AnimationNodeIndex,
     grow: AnimationNodeIndex,
@@ -34,7 +52,11 @@ pub fn bundle(index: usize, tree: &simulation::Tree, sprite: Sprite) -> impl Bun
     let standing = tree.cooldown == 0.;
     let foot = pos(tree.at) + Vec2::Y * (TREE_RISE - (1. - 2. * FOOT)) * TILE;
     (
-        TreeSprite { index, standing },
+        TreeSprite {
+            index,
+            standing,
+            hits: tree.hits,
+        },
         sprite,
         Anchor(Vec2::new(0., FOOT - 0.5)),
         Transform::from_translation(foot.extend(50. - tree.at.1)),
@@ -53,6 +75,23 @@ fn ease<T: Ease + Clone>(from: T, to: T, seconds: f32, function: EaseFunction) -
     EasingCurve::new(from, to, function)
         .reparametrize_linear(interval(0., seconds).expect("a stretch takes time"))
         .expect("easing curves are bounded")
+}
+
+// Jolts away from the hit, swings back past upright and settles.
+fn shake(target: AnimationTargetId, side: f32) -> AnimationClip {
+    use EaseFunction::*;
+    let lean = |degrees: f32| Quat::from_rotation_z(-side * degrees.to_radians());
+    let jolt = ease(lean(0.), lean(7.), 0.04, QuadraticOut)
+        .chain(ease(lean(7.), lean(-4.), 0.08, QuadraticInOut))
+        .and_then(|c| c.chain(ease(lean(-4.), lean(2.), 0.07, QuadraticInOut)))
+        .and_then(|c| c.chain(ease(lean(2.), lean(0.), 0.06, QuadraticInOut)))
+        .expect("the stretches are bounded");
+    let mut clip = AnimationClip::default();
+    clip.add_curve_to_target(
+        target,
+        AnimatableCurve::new(animated_field!(Transform::rotation), jolt),
+    );
+    clip
 }
 
 // Speeds up to the ground, bounces once, then shrinks into its foot.
@@ -97,14 +136,23 @@ fn load(
 ) {
     let target = AnimationTargetId::from_name(&Name::new("tree"));
     let (graph, nodes) = AnimationGraph::from_clips(
-        [fall(target, -1.), fall(target, 1.), grow(target)].map(|c| clips.add(c)),
+        [
+            shake(target, -1.),
+            shake(target, 1.),
+            fall(target, -1.),
+            fall(target, 1.),
+            grow(target),
+        ]
+        .map(|c| clips.add(c)),
     );
     commands.insert_resource(Animations {
         graph: graphs.add(graph),
         target,
-        fall_left: nodes[0],
-        fall_right: nodes[1],
-        grow: nodes[2],
+        shake_left: nodes[0],
+        shake_right: nodes[1],
+        fall_left: nodes[2],
+        fall_right: nodes[3],
+        grow: nodes[4],
     });
 }
 
@@ -133,17 +181,20 @@ fn animate(
     for (entity, mut sprite, mut t, mut visible, player) in &mut trees {
         let tree = &session.0.trees[sprite.index];
         let standing = tree.cooldown == 0.;
-        if sprite.standing != standing {
+        let hit = standing && tree.hits > sprite.hits;
+        sprite.hits = tree.hits;
+        if sprite.standing != standing || hit {
             sprite.standing = standing;
             (t.rotation, t.scale) = (Quat::IDENTITY, Vec3::ONE);
             *visible = Visibility::Visible;
             let mut player = AnimationPlayer::default();
-            player.play(if standing {
-                animations.grow
-            } else if falls_right(tree.at, session.0.player) {
-                animations.fall_right
-            } else {
-                animations.fall_left
+            let right = falls_right(tree.at, session.0.player);
+            player.play(match (hit, standing, right) {
+                (true, _, false) => animations.shake_left,
+                (true, _, true) => animations.shake_right,
+                (_, true, _) => animations.grow,
+                (_, false, false) => animations.fall_left,
+                (_, false, true) => animations.fall_right,
             });
             commands.entity(entity).insert((
                 player,
@@ -229,6 +280,23 @@ mod tests {
         assert!(grow.iter().any(|&(size, _)| size > 1.05));
         assert_eq!(*app.world().get::<Transform>(tree).unwrap(), resting);
         assert!(app.world().get::<AnimationPlayer>(tree).is_none());
+    }
+
+    #[test]
+    fn a_hit_shakes_the_tree_and_leaves_it_standing() {
+        let (mut app, tree) = app();
+        let resting = *app.world().get::<Transform>(tree).unwrap();
+        for hits in 1..simulation::CHOPS {
+            app.world_mut().resource_mut::<Session>().0.trees[0].hits = hits;
+            let shake = watch(&mut app, tree, 0.);
+            assert_eq!(shake.len(), 20);
+            // Away from the player first, then back past upright.
+            assert!(shake[..3].iter().any(|&(_, lean)| lean < -0.02));
+            assert!(shake.iter().any(|&(_, lean)| lean > 0.02));
+            assert!(shake.iter().all(|&(size, _)| size == 1.));
+            assert_eq!(*app.world().get::<Transform>(tree).unwrap(), resting);
+            assert!(app.world().get::<AnimationPlayer>(tree).is_none());
+        }
     }
 
     #[test]

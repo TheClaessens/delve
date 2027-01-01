@@ -11,9 +11,16 @@ walk 4,-2
 point 5,-2
 snap aiming
 click 5,-2
-wait 0.5
-expect wood 1
+wait 0.4
+click
+wait 0.4
+click
+wait 1
 expect tree 5,-2 felled
+expect loot 4
+walk 4.5,-2
+wait 0.5
+expect wood 3
 press 1
 point -3,0
 snap placing
@@ -28,10 +35,10 @@ expect belt 7
 walk 0,-2 -3,-1
 press E
 expect wood 0
-until ready 2
+until ready 6
 walk 3,-1
 snap delivered
 walk 4.2,-1 4.2,1.2
 press E
-expect planks 2
+expect planks 6
 expect ready 0

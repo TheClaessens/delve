@@ -10,8 +10,9 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 | Audio | Sounds for chopping, picking up, placing and the running mill |
 | Camera projection, pinch gestures | Zoom |
 | Gamepads | Playing without a mouse and keyboard |
-| Animation, easing curves | Trees that fall and grow back |
+| Animation, easing curves | Trees that shake, fall and grow back |
 | Sprite materials | Wind in the trees |
+| 2D materials | The trail of the axe |
 | System cursors | A cursor that shows what a click will do |
 | States, widgets, settings | Pausing, with volume and fullscreen kept between sessions |
 | Reflection | Saving the factory |
@@ -24,6 +25,8 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 - **Picking for the hotbar.** See [[codebase/simulation-and-rendering]].
 - **Picking for the world.** `placement::swing_aim` has rules that picking cannot express, such as a tree in front of a machine.
 - **Bevy's screenshot and video recording.** `src/dev/film.rs` films without a window and gives the same frames every time.
+- **Particles and trails.** Bevy 0.20 has neither. Splinters and leaves are small sprites whose path follows from their age, and the trail is a shader on a square, both in `src/swing.rs`.
+- **`mesh2d` arcs for the trail.** Their edges are smooth, and the art is made of whole pixels.
 - **3D, PBR, glTF, Solari, atmosphere, meshlets, DLSS.** The game is flat pixel art.
 - **Web and mobile support.** The target is PC and Mac.
 - **A widget for the hunger meter.** `bevy_ui_widgets` has sliders and buttons, which take input, and no meter. The meter is a row of plain image nodes.

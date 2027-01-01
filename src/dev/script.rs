@@ -114,7 +114,7 @@ fn belongings(g: &Game) -> String {
         .map(|s| format!("{} {:?}", s.count, s.item).to_lowercase())
         .collect();
     format!(
-        "hotbar {}; holding {}; feeder at {}, stored {}; mill at {}, ready {}; belt {}, logs {}; stove at {}, wood {}, mushrooms {}, cooking {}, cooked {}",
+        "hotbar {}; holding {}; feeder at {}, stored {}; mill at {}, ready {}; belt {}, logs {}; stove at {}, wood {}, mushrooms {}, cooking {}, cooked {}; loot {}",
         bar.join(", "),
         g.hotbar
             .held()
@@ -130,6 +130,7 @@ fn belongings(g: &Game) -> String {
         g.stove.mushrooms,
         g.stove.cooking,
         g.stove.ready,
+        g.drops.len(),
     )
 }
 
@@ -161,6 +162,7 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
         ["stove", "wood", n] => g.stove.wood == number::<u32>(n)?,
         ["stove", "mushroom", n] => g.stove.mushrooms == number::<u32>(n)?,
         ["cooked", n] => g.stove.ready == number::<u32>(n)?,
+        ["loot", n] => g.drops.len() == number::<usize>(n)?,
         ["belt", n] => g.line.route.len() == number::<usize>(n)?,
         ["logs", n] => g.line.logs.len() == number::<usize>(n)?,
         ["player", at] => {
@@ -534,12 +536,31 @@ mod tests {
         );
         run.play(&scenario).unwrap();
         let (feeder, mill) = (Point(-3., 0.), Point(3., 2.));
+        // Where a pulled piece is picked up depends on the walk, and an aim comes from pixels.
+        let heard = run.stage.app().world().resource::<Heard>().0.iter();
+        let heard: Vec<Event> = heard
+            .map(|&e| match e {
+                PickedUp(_) => PickedUp(Point::default()),
+                Swung(_) => Swung(Point::default()),
+                e => e,
+            })
+            .collect();
+        let (tree, anywhere) = (Point(5., -2.), Point::default());
         assert_eq!(
-            run.stage.app().world().resource::<Heard>().0,
+            heard,
             [
-                PickedUp(Point(2., -2.)),
+                PickedUp(anywhere),
                 Equipped,
-                Chopped(Point(5., -2.)),
+                Swung(anywhere),
+                Chopped(tree),
+                Swung(anywhere),
+                Chopped(tree),
+                Swung(anywhere),
+                Chopped(tree),
+                Felled(tree),
+                PickedUp(anywhere),
+                PickedUp(anywhere),
+                PickedUp(anywhere),
                 Equipped,
                 Placed(feeder),
                 Equipped,

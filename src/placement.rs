@@ -732,14 +732,14 @@ mod tests {
         tap(app, window, Point(0., 0.), KeyCode::Digit3);
     }
 
-    // Click, then run the swing out, returning the trees down.
+    // Click, then run the swing out, returning the trees hit so far.
     fn click(app: &mut App, window: Entity, p: Point) -> Vec<usize> {
         step(app, window, p, true);
         step(app, window, p, false);
         let g = &mut app.world_mut().resource_mut::<Session>().0;
         g.update(simulation::SWING, Point::default());
         (0..g.trees.len())
-            .filter(|&i| g.trees[i].cooldown > 0.)
+            .filter(|&i| g.trees[i].hits > 0 || g.trees[i].cooldown > 0.)
             .collect()
     }
 
@@ -754,11 +754,17 @@ mod tests {
         assert!(click(&mut app, window, Point(-2., -2.6)).is_empty());
         // The crown counts, and no machine has to be placed.
         assert_eq!(click(&mut app, window, Point(-2., -0.8)), [0]);
-        assert_eq!(game(&app).hotbar.count(Item::Wood), 1);
+        assert_eq!(game(&app).trees[0].hits, 1);
+        for _ in 1..simulation::CHOPS {
+            click(&mut app, window, Point(-2., -0.8));
+        }
+        assert!(game(&app).trees[0].cooldown > 0.);
+        let wood = game(&app).drops.iter().filter(|l| l.item == Item::Wood);
+        assert_eq!(wood.count(), simulation::LOGS as usize);
     }
 
     #[test]
-    fn the_highlighted_tree_is_the_one_felled() {
+    fn the_highlighted_tree_is_the_one_hit() {
         let (mut app, window) = app();
         app.add_systems(Update, highlight.after(pointer));
         let highlight = app
@@ -771,7 +777,7 @@ mod tests {
             for y in -14..=2 {
                 let p = Point(x as f32 * 0.25, y as f32 * 0.25);
                 for tree in &mut app.world_mut().resource_mut::<Session>().0.trees {
-                    tree.cooldown = 0.;
+                    (tree.cooldown, tree.hits) = (0., 0);
                 }
                 step(&mut app, window, p, false);
                 let w = app.world();
@@ -782,12 +788,12 @@ mod tests {
                             .translation
                             .truncate()
                     });
-                let felled = click(&mut app, window, p);
-                let expected = felled
+                let hit = click(&mut app, window, p);
+                let expected = hit
                     .first()
                     .map(|&i| pos(game(&app).trees[i].at) + Vec2::Y * 23.);
                 assert_eq!(shown, expected, "{p:?}");
-                hits += felled.len();
+                hits += hit.len();
             }
         }
         assert!(hits > 0);

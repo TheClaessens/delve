@@ -211,7 +211,7 @@ fn replace(folder: &Path, text: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::hotbar::{Item, MOST};
-    use crate::simulation::{FEEDER, Point, SWING, TREE_RISE, test_game, test_line};
+    use crate::simulation::{CHOPS, FEEDER, Point, SWING, TREE_RISE, test_game, test_line};
 
     // An empty temporary folder, never the player's.
     fn folder(name: &str) -> PathBuf {
@@ -220,7 +220,8 @@ mod tests {
         path
     }
 
-    // Logs on the belt, the mill running, one tree half grown and a swing at another.
+    // Logs on the belt, the mill running, one tree half grown, a swing at another and a log
+    // on its way to the player.
     fn busy() -> Game {
         let mut game = Game {
             player: Point(FEEDER.0, -1.),
@@ -232,7 +233,12 @@ mod tests {
         let chop = |game: &mut Game, x, y| {
             game.swing_at(Point(x, y + TREE_RISE));
         };
-        chop(&mut game, -2., -2.);
+        for _ in 0..CHOPS {
+            chop(&mut game, -2., -2.);
+            game.update(SWING, Point::default());
+        }
+        // Its logs would keep the tree down.
+        game.drops.retain(|loot| loot.item != Item::Wood);
         for _ in 0..20 * 60 {
             game.update(1. / 60., Point::default());
         }
@@ -243,6 +249,7 @@ mod tests {
         }
         game.plant(-4, -1);
         chop(&mut game, -4., -1.);
+        game.drop(Item::Wood, Point(game.player.0 + 1.2, game.player.1));
         game.update(SWING / 4., Point::default());
 
         assert!(!game.line.logs.is_empty() && game.line.elapsed > 0.);
@@ -252,6 +259,7 @@ mod tests {
                 .any(|t| t.cooldown > 0. && t.cooldown < 30.)
         );
         assert!(game.swing.is_some());
+        assert!(game.drops.iter().any(|loot| loot.speed > 0.));
         game
     }
 
@@ -343,6 +351,11 @@ mod tests {
             broken(|g| g.hotbar.slots[4] = g.hotbar.slots[0]),
             broken(|g| g.hotbar.slots[0].as_mut().unwrap().count = MOST + 1),
             broken(|g| g.player = Point(f32::NAN, 0.)),
+            broken(|g| g.trees[0].hits = CHOPS),
+            broken(|g| g.drops[0].at = Point(100., 0.)),
+            broken(|g| g.drops[0].from = Point(f32::NAN, 0.)),
+            broken(|g| g.drops[0].wait = -1.),
+            broken(|g| g.drops[0].speed = f32::INFINITY),
             broken(|g| g.machines[0] = Some(Point(-3.5, 0.))),
             broken(|g| g.machines[1] = None),
             broken(|g| {

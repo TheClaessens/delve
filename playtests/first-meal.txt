@@ -12,8 +12,15 @@ expect mushroom 2
 press 3
 walk 0,-5 0,-2 -1,-2
 click -2,-2
+wait 0.4
+click
+wait 0.4
+click
+wait 1
+expect tree -2,-2 felled
+walk -1.5,-2
 wait 0.5
-expect wood 1
+expect wood 3
 press 4
 expect holding stove
 point 1,-1
@@ -27,6 +34,7 @@ expect cooking
 expect wood 0
 expect mushroom 0
 expect stove mushroom 1
+expect stove wood 2
 until cooked 1
 snap ready
 press E

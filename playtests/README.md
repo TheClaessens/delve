@@ -101,6 +101,7 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 - `stove wood 2` and `stove mushroom 3`: what waits in the two slots of the stove
 - `cooking`, `cold`: whether a stew is on
 - `cooked 2`: the stews ready at the stove
+- `loot 3`: the number of pieces on the ground
 - `belt 7` and `logs 3`: the length of the belt and the logs on it
 - `player 3,-1`
 - `zoom 3`: the screen pixels for each pixel of the art. Scripts have no Retina screen, so the levels are 1 to 5, and a game starts at 3

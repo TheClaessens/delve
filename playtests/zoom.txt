@@ -27,7 +27,11 @@ drag -3,0 0,0 0,2 3,2
 expect belt 7
 press 3
 click -4,-2
-wait 2.5
+wait 0.4
+click
+wait 0.4
+click
+wait 1.8
 expect tree -4,-2 felled
 snap worked
 scroll -1 Command
