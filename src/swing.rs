@@ -190,6 +190,9 @@ fn cut(
     }
 }
 
+// The metal and the wood of a machine.
+const MACHINE_SPLINTERS: [u32; 3] = [0xc0cbdc, 0xbd6c4a, 0x5a6988];
+
 // Splinters fly back at the player and leaves fall from a crown. What breaks loses more.
 fn splinter(
     mut commands: Commands,
@@ -198,18 +201,27 @@ fn splinter(
     time: Res<Time>,
 ) {
     for &Happened(event) in happened.read() {
+        // A machine has no kind of source, and no crown.
         let (kind, at, splinters, leaves) = match event {
-            Event::Struck(kind, at) => (kind, at, 6, 3),
-            Event::Broke(kind, at) => (kind, at, 4, 9),
+            Event::Struck(kind, at) => (Some(kind), at, 6, 3),
+            Event::Broke(kind, at) => (Some(kind), at, 4, 9),
+            Event::Knocked(at) => (None, at, 6, 3),
+            Event::Dismantled(at) => (None, at, 4, 9),
             _ => continue,
         };
-        let sources = &session.0.sources;
-        let Some(index) = sources.iter().position(|s| s.at == at) else {
-            continue;
+        let (colors, crown) = match kind {
+            Some(kind) => {
+                let sources = &session.0.sources;
+                let Some(index) = sources.iter().position(|s| s.at == at) else {
+                    continue;
+                };
+                let look = sources::look(kind, index, at);
+                (look.splinters, look.leaves)
+            }
+            None => (MACHINE_SPLINTERS, None),
         };
-        let look = sources::look(kind, index, at);
         // Without a crown, all of them are splinters.
-        let (splinters, leaves) = match look.leaves {
+        let (splinters, leaves) = match crown {
             Some(_) => (splinters, leaves),
             None => (splinters + leaves / 2, 0),
         };
@@ -222,7 +234,7 @@ fn splinter(
             // Three numbers from -1 to 1.
             let n = noise(now, i + 100 * splinters);
             let [a, b, c] = [0, 8, 16].map(|s| ((n >> s) & 255) as f32 / 127.5 - 1.);
-            let leaf = look.leaves.filter(|_| i >= splinters);
+            let leaf = crown.filter(|_| i >= splinters);
             let (chip, color, size) = if let Some(colors) = leaf {
                 let chip = Chip {
                     from: foot + Vec2::new(a * 20., 45. + b * 18.),
@@ -245,7 +257,7 @@ fn splinter(
                 };
                 (
                     chip,
-                    look.splinters[i as usize % 3],
+                    colors[i as usize % 3],
                     if i % 2 == 0 { 6. } else { 3. },
                 )
             };

@@ -1,20 +1,55 @@
-# The mill is busy and logs are on the way. Move the mill and connect it again.
-# No log may disappear: twelve logs must become twenty-four planks.
-clear -6,-3 6,4
-player 0,-2
+# The mill is busy and logs are on the way. Take it with the pickaxe, which takes three hits,
+# put it down elsewhere and connect it again. What was in it falls out and what was on the belt
+# goes back into the feeder. No log may disappear: twelve logs must become twenty-four planks.
+empty
+player 3,0.36
 feeder -3,0
 mill 3,2
 belt mill 0,0 0,2
 load wood 12
 run 7
+give pickaxe
 ---
+press 1
+expect holding pickaxe
+point 3,2
+expect cursor crosshair
+click
+wait 0.22
+snap hit
+wait 0.3
+click
+wait 0.5
+expect mill at 3,2
+click
+wait 1
+expect mill at nowhere
+# The cursor out of the way of the picture.
+point 5,3
+wait 0.1
+snap loot
+# The last step to the pieces.
+walk 3,0.8
+wait 1
+expect loot 0
+expect mill 1
+snap collected
 press 2
+expect holding mill
 click 4,-1
 expect mill at 4,-1
 expect mill belt 0
+expect mill 0
 snap disconnected
 drag 4,-1 1,-1 1,1 -3,1 -3,0
 expect mill belt 9
-snap reconnected
-until mill ready 24
+snap new-place
+# The log that was being sawn goes back on the way.
+walk 3,2 -4,2 -4,0
+press E
+expect wood 0
+until mill ready 20
 expect feeder wood 0
+walk -4,2 5,2 5,0
+press E
+expect planks 24

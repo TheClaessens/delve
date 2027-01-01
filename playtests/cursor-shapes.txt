@@ -2,10 +2,12 @@
 # Move over the bar, a tree, the machines and the ground, and drag an item and a belt.
 # Open hand: something to grab. Closed hand: dragging. Cross: the axe will hit.
 # Forbidden sign: the machine you hold cannot go there.
+# With the pickaxe a machine in reach is something to hit, not the start of a belt.
 clear -5,-4 5,4
 player 0,-1
 tree 1,-1 5,3
 give axe
+give pickaxe
 ---
 point 3,2
 expect cursor default
@@ -81,3 +83,14 @@ expect cursor default
 press Escape
 wait 0.1
 expect cursor crosshair
+
+# The pickaxe: a machine out of reach, then one in reach. No belt starts from it.
+press 4
+point 3,0
+expect cursor default
+walk 0,0 1.6,0
+point 3,0
+expect cursor crosshair
+snap pickaxe
+press 3
+expect cursor grab

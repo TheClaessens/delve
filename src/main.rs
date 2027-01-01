@@ -27,7 +27,7 @@ use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use catalog::Item;
 use factory::{Belt, Route};
-use simulation::{EDGE, Event, Game, IMPACT, Point, SWING};
+use simulation::{EDGE, Event, Game, IMPACT, Point, SWING, Target};
 
 const TILE: f32 = 48.;
 // The lower rail shifts the horizontal tread two source pixels above center.
@@ -35,7 +35,9 @@ const TREAD_RISE: f32 = 2. * TILE / 16.;
 // What is on a belt is up to 12 pixels high and the tread is 8 pixels high.
 const CARGO_SIZE: f32 = TILE * 8. / 12.;
 // Leave room for centered cargo on the tile adjacent to either machine.
-const MACHINE_SIZE: f32 = 2. * TILE - CARGO_SIZE;
+const MACHINE_SIZE: f32 = simulation::MACHINE_SPAN * TILE;
+// The middle of a machine's sprite, from the middle of its tile.
+const MACHINE_LIFT: Vec2 = Vec2::new(0., simulation::MACHINE_RISE * TILE);
 const TOOL_SIZE: f32 = 42.;
 
 // The second field is there only in the game a player keeps.
@@ -386,17 +388,20 @@ fn highlight(
         .filter(|_| drag.source().is_none() && !drag.over_bar)
         .and_then(|(window, (camera, t))| placement::cursor_world(window, camera, t))
         .and_then(|world| placement::swing_aim(g, world))
-        .and_then(|aim| g.source_at(aim));
+        .and_then(|aim| g.target_at(aim));
     for (selector, mut t, mut visible) in &mut selectors {
         let p = match selector {
-            Selector::Swing => swing_target.map(|i| {
-                let source = &g.sources[i];
-                pos(source.at) + Vec2::Y * source.kind.spec().rise * TILE
+            Selector::Swing => swing_target.and_then(|target| match target {
+                Target::Source(i) => {
+                    let source = &g.sources[i];
+                    Some(pos(source.at) + Vec2::Y * source.kind.spec().rise * TILE)
+                }
+                Target::Machine(id) => g.factory.get(id).map(|m| pos(m.at) + MACHINE_LIFT),
             }),
             Selector::Interact => g
                 .target()
                 .and_then(|id| g.factory.get(id))
-                .map(|m| pos(m.at) + Vec2::Y * 9.),
+                .map(|m| pos(m.at) + MACHINE_LIFT),
         };
         let Some(p) = p else {
             *visible = Visibility::Hidden;
@@ -781,7 +786,7 @@ mod tests {
         let mut game = simulation::test_line();
         game.factory.machines[0].stock.add(Item::Wood, 6);
         game.factory.feed();
-        assert!(game.place(MachineKind::Stove, Point(0., -6.)));
+        assert!(game.set_up(MachineKind::Stove, Point(0., -6.)));
         let stove = &mut game.factory.machines[2];
         stove.stock.add(Item::Wood, 1);
         stove.stock.add(Item::Mushroom, 1);
@@ -814,7 +819,7 @@ mod tests {
         use bevy::text::TextLayoutInfo;
         use dev::stage::{FRAME, Stage};
         let mut game = simulation::test_game();
-        assert!(game.place(MachineKind::Stove, Point(0., 3.)));
+        assert!(game.set_up(MachineKind::Stove, Point(0., 3.)));
         let mut stage = Stage::new(game, false).unwrap();
         let drawn = |stage: &mut Stage, count: u32| {
             let g = &mut stage.app().world_mut().resource_mut::<Session>().0;

@@ -40,7 +40,8 @@ until stove ready 1
 snap ready
 press E
 expect stew 1
-press 5
+# The stew takes the slot that the stove left.
+press 4
 expect holding stew
 snap holding-stew
 click -2,-3

@@ -1,7 +1,8 @@
-// How trees and rocks look: how they shake when hit, break and come back. Only looks: `Game`
-// decides what stands.
+// How trees and rocks look: how they shake when hit, break and come back. A machine that is hit
+// jolts like a rock. Only looks: `Game` decides what stands.
 use super::*;
 use crate::catalog::SourceKind;
+use crate::factory::Machine;
 use crate::simulation::{Source, noise};
 use bevy::animation::{AnimatedBy, AnimationTargetId, animated_field};
 use bevy::curve::adaptors::LinearReparamCurve;
@@ -15,6 +16,22 @@ pub struct SourceSprite {
     index: usize,
     standing: bool,
     hits: u32,
+}
+
+// On the sprite of a machine, with the hits that it has shown.
+#[derive(Component)]
+pub struct Jolts {
+    machine: u32,
+    hits: u32,
+}
+
+impl Jolts {
+    pub fn new(machine: &Machine) -> Self {
+        Self {
+            machine: machine.id,
+            hits: machine.hits,
+        }
+    }
 }
 
 // Its art moves in the wind. See src/wind.rs.
@@ -93,7 +110,7 @@ impl Animations {
 
 pub fn plugin(app: &mut App) {
     app.add_systems(PreStartup, load)
-        .add_systems(Update, animate.after(play));
+        .add_systems(Update, (animate.after(play), jolt.after(placement::redraw)));
 }
 
 pub fn spawn(commands: &mut Commands, index: usize, source: &Source, assets: &AssetServer) {
@@ -276,23 +293,61 @@ fn animate(
             } else {
                 animations.broken(source.kind).0[side]
             });
-            commands.entity(entity).insert((
-                player,
-                AnimationGraphHandle(animations.graph.clone()),
-                animations.target,
-                AnimatedBy(entity),
-            ));
+            start(&mut commands, entity, &animations, player);
         } else if player.is_some_and(AnimationPlayer::all_finished) {
             (t.rotation, t.scale) = (Quat::IDENTITY, Vec3::ONE);
             if !standing {
                 *visible = Visibility::Hidden;
             }
-            commands.entity(entity).remove::<(
-                AnimationPlayer,
-                AnimationGraphHandle,
-                AnimationTargetId,
-                AnimatedBy,
-            )>();
+            stop(&mut commands, entity);
+        }
+    }
+}
+
+fn start(
+    commands: &mut Commands,
+    entity: Entity,
+    animations: &Animations,
+    player: AnimationPlayer,
+) {
+    commands.entity(entity).insert((
+        player,
+        AnimationGraphHandle(animations.graph.clone()),
+        animations.target,
+        AnimatedBy(entity),
+    ));
+}
+
+fn stop(commands: &mut Commands, entity: Entity) {
+    commands.entity(entity).remove::<(
+        AnimationPlayer,
+        AnimationGraphHandle,
+        AnimationTargetId,
+        AnimatedBy,
+    )>();
+}
+
+fn jolt(
+    mut commands: Commands,
+    session: Res<Session>,
+    animations: Res<Animations>,
+    mut machines: Query<(Entity, &mut Jolts, &mut Transform, Option<&AnimationPlayer>)>,
+) {
+    for (entity, mut shown, mut t, player) in &mut machines {
+        let Some(machine) = session.0.factory.get(shown.machine) else {
+            continue;
+        };
+        let hit = machine.hits > shown.hits;
+        shown.hits = machine.hits;
+        if hit {
+            t.rotation = Quat::IDENTITY;
+            let mut player = AnimationPlayer::default();
+            let side = usize::from(falls_right(machine.at, session.0.player));
+            player.play(animations.jolt.0[side]);
+            start(&mut commands, entity, &animations, player);
+        } else if player.is_some_and(AnimationPlayer::all_finished) {
+            t.rotation = Quat::IDENTITY;
+            stop(&mut commands, entity);
         }
     }
 }
@@ -392,6 +447,28 @@ mod tests {
         assert!(crumble.iter().all(|t| t.1 == 0.));
         watch(&mut app, rock, 0.);
         assert_eq!(*app.world().get::<Transform>(rock).unwrap(), resting);
+    }
+
+    #[test]
+    fn a_hit_machine_jolts_and_settles() {
+        let (mut app, _) = app(SourceKind::Rock);
+        let machine = &app.world().resource::<Session>().0.factory.machines[0];
+        let (id, jolts) = (machine.id, Jolts::new(machine));
+        let resting = Transform::from_xyz(1., 2., 3.);
+        let body = app.world_mut().spawn((jolts, resting)).id();
+        app.update();
+        assert!(app.world().get::<AnimationPlayer>(body).is_none());
+        let mut session = app.world_mut().resource_mut::<Session>();
+        session.0.factory.get_mut(id).unwrap().hits = 1;
+        let mut most: f32 = 0.;
+        for _ in 0..20 {
+            app.update();
+            let t = app.world().get::<Transform>(body).unwrap();
+            most = most.max(t.rotation.to_euler(EulerRot::ZYX).0.abs());
+        }
+        assert!(most > 0.01 && most < 0.06, "{most}");
+        assert_eq!(*app.world().get::<Transform>(body).unwrap(), resting);
+        assert!(app.world().get::<AnimationPlayer>(body).is_none());
     }
 
     #[test]

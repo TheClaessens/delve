@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(slots(&game.factory, 1), [Item::Wood]);
         game.factory.connect(0, 1, simulation::test_route());
         assert_eq!(slots(&game.factory, 1), []);
-        game.factory.relocate(1, Point(3., 4.));
+        game.factory.belts.clear();
         assert_eq!(slots(&game.factory, 1), [Item::Wood]);
     }
 

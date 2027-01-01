@@ -334,15 +334,12 @@ pub fn show(
             continue;
         };
         text.set_if_neq(Text(match hotbar.slots[slot.0] {
-            Some(stack) if stack.item.is_resource() => stack.count.to_string(),
-            // Of several machines, how many are left to put down.
-            Some(stack) if stack.count > 1 => {
-                let left = stack.item.machine().map_or(0, |k| session.0.unplaced(k));
-                if left > 0 {
-                    left.to_string()
-                } else {
-                    String::new()
-                }
+            // One machine needs no number, and neither does a tool.
+            Some(stack)
+                if stack.item.is_resource()
+                    || stack.item.machine().is_some() && stack.count > 1 =>
+            {
+                stack.count.to_string()
             }
             _ => String::new(),
         }));
@@ -714,9 +711,11 @@ pub mod tests {
         };
         let (feeder, count, equipped) = slot(&app, 0);
         assert!(feeder.len() == 1 && !equipped);
-        // Two feeders to put down, and one mill, which needs no number.
+        // Two feeders, and one mill, which needs no number.
         assert_eq!((count.as_str(), slot(&app, 1).1.as_str()), ("2", ""));
-        for (x, left) in [(-3., "1"), (0., "")] {
+        let hotbar = &mut app.world_mut().resource_mut::<Session>().0.hotbar;
+        hotbar.add(Item::Feeder, 1);
+        for (x, left) in [(-3., "2"), (0., "")] {
             let game = &mut app.world_mut().resource_mut::<Session>().0;
             assert!(game.place(catalog::MachineKind::Feeder, Point(x, 0.)));
             app.update();

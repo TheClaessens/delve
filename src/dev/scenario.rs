@@ -300,7 +300,7 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
         }
         [name, at] if let Some(kind) = machine(name) => {
             let (x, y) = grid(at)?;
-            if !game.place(kind, Point(x as f32, y as f32)) {
+            if !game.set_up(kind, Point(x as f32, y as f32)) {
                 return Err("something is in the way here".into());
             }
         }

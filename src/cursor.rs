@@ -32,7 +32,7 @@ fn shape(
     match placement::swing_aim(game, world) {
         // Only a machine that can start a belt takes the click from a tool.
         None => SystemCursorIcon::Grab,
-        Some(aim) if game.source_at(aim).is_some() => SystemCursorIcon::Crosshair,
+        Some(aim) if game.target_at(aim).is_some() => SystemCursorIcon::Crosshair,
         Some(_) => SystemCursorIcon::Default,
     }
 }

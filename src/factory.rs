@@ -2,7 +2,7 @@
 // its recipe in the catalog needs, works on it and keeps what it made until somebody collects.
 use crate::catalog::{Item, MachineKind, Recipe, Stack};
 use crate::hotbar::{Hotbar, MOST};
-use crate::simulation::Point;
+use crate::simulation::{MACHINE_HITS, MACHINE_RISE, MACHINE_SPAN, Point};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 use std::collections::VecDeque;
 
@@ -118,6 +118,8 @@ pub struct Machine {
     pub elapsed: f32,
     // Finished products.
     pub ready: Stock,
+    // Hits taken from the tool that takes it apart.
+    pub hits: u32,
 }
 
 impl Machine {
@@ -129,6 +131,26 @@ impl Machine {
     // From 0 to 1 while it works.
     pub fn progress(&self) -> f32 {
         self.recipe().map_or(0., |r| self.elapsed / r.seconds)
+    }
+
+    // Everything that goes with it when it is taken apart: itself, what waits in it, what it
+    // made and what went into the round it works on.
+    pub fn contents(&self) -> Stock {
+        let mut all = Stock::default();
+        all.add(self.kind.spec().item, 1);
+        let held = self.stock.stacks().iter().chain(self.ready.stacks());
+        let inputs = self.recipe().into_iter().flat_map(|r| r.inputs);
+        let held = held.map(|s| (s.item, s.count)).chain(inputs.copied());
+        for (item, count) in held {
+            all.add(item, count);
+        }
+        all
+    }
+
+    // Whether its sprite covers this point.
+    pub fn drawn_over(&self, p: Point) -> bool {
+        let half = MACHINE_SPAN / 2.;
+        (p.0 - self.at.0).abs() <= half && (p.1 - self.at.1 - MACHINE_RISE).abs() <= half
     }
 
     // Starts on the next round if everything for one is there.
@@ -335,22 +357,10 @@ impl Factory {
     }
 
     // Cuts its belt as well, and hands over the machine with all that it holds.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "nothing in play removes one yet")
-    )]
     pub fn remove(&mut self, machine: u32) -> Option<Machine> {
         self.cut(|belt| belt.from == machine || belt.to == machine);
         let i = index_of(&self.machines, machine)?;
         Some(self.machines.remove(i))
-    }
-
-    // Cuts its belt as well.
-    pub fn relocate(&mut self, machine: u32, at: Point) {
-        if let Some(moved) = self.get_mut(machine) {
-            moved.at = at;
-        }
-        self.cut(|belt| belt.from == machine || belt.to == machine);
     }
 
     // Removes belts. What was on them goes back where it came from.
@@ -407,6 +417,11 @@ impl Factory {
         refused
     }
 
+    // Whether some machine has had this id, even if it is gone.
+    pub fn has_given(&self, id: u32) -> bool {
+        id < self.next_id
+    }
+
     // Whether a player could have built this. See `Game::is_sound`.
     pub fn is_sound(&self) -> bool {
         // `advance` would take very long to work off a large remainder.
@@ -424,7 +439,8 @@ impl Factory {
                 let seconds = running.map_or(STEP, |r| r.seconds);
                 let mut before = self.machines[..i].iter();
                 m.at.is_tile()
-                    && m.id < self.next_id
+                    && self.has_given(m.id)
+                    && m.hits < MACHINE_HITS
                     && before.all(|o| o.id != m.id && o.at.distance(m.at) >= 2.)
                     && holds(&m.stock, &|item| m.kind.accepts(item))
                     && holds(&m.ready, &|item| m.kind.recipe_for(item).is_some())

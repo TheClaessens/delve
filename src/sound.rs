@@ -112,8 +112,11 @@ fn play(
         let (name, loudness) = match event {
             // Stone has no sound of its own yet: a sharp click, then a knock.
             Event::Struck(SourceKind::Tree, _) => ("chop", 0.3),
-            Event::Struck(SourceKind::Rock | SourceKind::BronzeRock, _) => ("connect", 0.3),
-            Event::Broke(..) => ("place", 0.4),
+            // A machine that is taken apart sounds like a rock.
+            Event::Struck(SourceKind::Rock | SourceKind::BronzeRock, _) | Event::Knocked(_) => {
+                ("connect", 0.3)
+            }
+            Event::Broke(..) | Event::Dismantled(_) => ("place", 0.4),
             // The miss sound is a whoosh, so it fits every swing.
             Event::Swung(_) => ("miss", 0.4),
             Event::PickedUp(_) => ("pickup", 0.7),
@@ -322,12 +325,16 @@ mod tests {
         assert_eq!(run(&mut app, 2.), 0);
         assert_eq!(run(&mut app, 3.), 1);
         assert_eq!(hums(&mut app), [(1., pos(MACHINE).extend(0.))]);
-        // Moving the mill moves the sound with it, while it finishes its log.
-        assert!(game(&mut app).place(MachineKind::Mill, Point(4., 2.)));
-        run(&mut app, 0.1);
-        assert_eq!(hums(&mut app), [(1., pos(Point(4., 2.)).extend(0.))]);
+        // It stops with the log that it saws.
         run(&mut app, 10.);
         assert!(game(&mut app).mill().working.is_none());
+        assert!(hums(&mut app).is_empty());
+        // A mill that is taken away takes its sound with it.
+        game(&mut app).factory.machines[1].stock.add(Item::Wood, 1);
+        game(&mut app).factory.machines[1].start();
+        assert_eq!(run(&mut app, 0.2), 1);
+        assert!(game(&mut app).factory.remove(1).is_some());
+        app.update();
         assert!(hums(&mut app).is_empty());
     }
 
