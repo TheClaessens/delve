@@ -1,5 +1,6 @@
 # Build and verify
 
+- There is no CI. Run `./dev check` before every pull request.
 - `cargo` may be missing from an agent shell's PATH. `./run.command` finds it and passes its arguments on: `./run.command test --locked`, `./run.command clippy --all-targets --locked`, `./run.command fmt --check`. Without arguments it starts the game.
 - Conflicting Bevy queries compile, and tests that register only some systems can miss them, but the full schedule panics at launch. The scripted playtests in `cargo test` run the full schedule.
 - When running the built binary directly, set `BEVY_ASSET_ROOT` to the repository root so assets load.

@@ -26,7 +26,7 @@ const USAGE: &str = "\
 
 A recording from captures/ works in place of a scenario everywhere.
 
-./dev check              run every check that a pull request must pass";
+./dev check              run the format, lint and test checks";
 
 type Outcome = Result<(), String>;
 
