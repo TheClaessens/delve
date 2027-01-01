@@ -27,9 +27,13 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 
 `M` mutes and unmutes the game, also without `./dev`. Runs without a window are silent and open no audio device.
 
+## Crafting
+
+`C`, or the button above the left end of the bar, opens and closes the recipes of your hands, also without `./dev`. A click on a product crafts it. `Escape` and a right click close the panel before they do anything else.
+
 ## Pause menu
 
-`Escape` pauses when it has no drag or held machine to cancel, also without `./dev`. The panel continues the game, sets the volume and toggles fullscreen, and `F11` does that too. A windowed game keeps these three settings between runs. Runs without a window always start with the defaults.
+`Escape` pauses when it has no drag, held machine or crafting panel to cancel, also without `./dev`. The panel continues the game, sets the volume and toggles fullscreen, and `F11` does that too. A windowed game keeps these three settings between runs. Runs without a window always start with the defaults.
 
 ## Live controls
 
@@ -75,8 +79,9 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | Step | Effect |
 | --- | --- |
 | `walk 3,-1 3,1` | Holds the movement keys until the player arrives at each stop. It does not walk around obstacles |
-| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `9`, `Up Down Left Right`, `Escape`, `F11`, and the zoom keys `-`, `=` and `+`, which type that character |
+| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E C`, `1` to `9`, `Up Down Left Right`, `Escape`, `F11`, and the zoom keys `-`, `=` and `+`, which type that character |
 | `point 5,-2`, `point slot:3` | Moves the cursor to a tile or a hotbar slot |
+| `click recipe:axe`, `click craft` | Works the crafting panel: the product of a recipe, and the button beside the bar |
 | `click play`, `drag volume:1 volume:0.3` | Works the pause menu: `play`, `mute`, `fullscreen` and a volume from 0 to 1 |
 | `click`, `click 5,-2` | Clicks where the cursor is, or points first. `right-click` works only where the cursor is |
 | `drag -3,0 0,0 0,2 3,2` | Presses at the first spot and releases at the last |
@@ -105,4 +110,5 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 - `zoom 3`: the screen pixels for each pixel of the art. Scripts have no Retina screen, so the levels are 1 to 5, and a game starts at 3
 - `tree 5,2 standing`, `rock 2,0 felled`
 - `mushrooms 1,-2 grown`, `mushrooms 1,-2 picked`
+- `crafting open`, `crafting closed`
 - `paused`, `running`, `volume 0.3`, `muted`, `unmuted`, `fullscreen`, `windowed`

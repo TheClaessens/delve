@@ -134,10 +134,10 @@ pub struct Patch {
 
 // Where the player crafts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub enum Workplace {
     Hands,
     // The id of a station.
+    #[cfg_attr(not(test), allow(dead_code))]
     Machine(u32),
 }
 
@@ -696,14 +696,12 @@ impl Game {
         recipe.inputs.iter().all(has).then_some((recipe, from))
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn can_craft(&self, workplace: Workplace, output: Item) -> bool {
         self.craftable(workplace, output).is_some()
     }
 
     // Spends the ingredients and throws the product to the player, who picks it up as loot. It
     // stays on the ground while the bar has no room, so nothing is lost.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn craft(&mut self, workplace: Workplace, output: Item) -> bool {
         let Some((recipe, from)) = self.craftable(workplace, output) else {
             return false;

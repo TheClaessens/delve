@@ -1,4 +1,5 @@
 mod catalog;
+mod crafting;
 mod cursor;
 #[cfg(debug_assertions)]
 mod dev;
@@ -140,13 +141,15 @@ fn install(app: &mut App, game: Game) {
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
+        .init_resource::<crafting::Crafting>()
         .add_message::<Happened>()
         .add_plugins((sound::plugin, gamepad::plugin, pause::plugin, zoom::plugin))
         .init_resource::<placement::Drawn>()
-        .add_systems(Startup, (setup, hud::spawn))
+        .add_systems(Startup, (setup, hud::spawn, crafting::spawn))
         .add_systems(
             Update,
             (
+                crafting::keys.run_if(pause::playing),
                 play.run_if(pause::playing),
                 follow,
                 hud::equip.run_if(pause::playing),
@@ -160,8 +163,8 @@ fn install(app: &mut App, game: Game) {
                 animate_belt,
                 machines::panels,
                 machines::counts,
-                hud::show,
-                hud::hunger,
+                (hud::show, hud::hunger),
+                (crafting::show, crafting::refresh).chain(),
             )
                 .chain(),
         );
@@ -376,6 +379,7 @@ fn draw(
 fn highlight(
     session: Res<Session>,
     drag: Res<hud::ItemDrag>,
+    crafting: Res<crafting::Crafting>,
     windows: Query<&Window>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
     mut selectors: Query<(&Selector, &mut Transform, &mut Visibility)>,
@@ -385,7 +389,7 @@ fn highlight(
         .single()
         .ok()
         .zip(cameras.single().ok())
-        .filter(|_| drag.source().is_none() && !drag.over_bar)
+        .filter(|_| drag.source().is_none() && !drag.over_bar && !crafting.covers)
         .and_then(|(window, (camera, t))| placement::cursor_world(window, camera, t))
         .and_then(|world| placement::swing_aim(g, world))
         .and_then(|aim| g.target_at(aim));

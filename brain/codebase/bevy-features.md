@@ -15,6 +15,7 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 | 2D materials | The trail of a swung tool |
 | System cursors | A cursor that shows what a click will do |
 | States, widgets, settings | Pausing, with volume and fullscreen kept between sessions |
+| Button widget, `InteractionDisabled`, BSN scenes | The crafting panel and its button beside the bar |
 | Reflection | Saving the factory |
 | Asset hot reloading | Editing a sprite sheet while the game runs. The ground is built in and needs a restart. Development only |
 | FPS overlay, remote protocol | Frame times and live inspection. Development only |
@@ -31,9 +32,13 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 - **Web and mobile support.** The target is PC and Mac.
 - **A widget for the hunger meter.** `bevy_ui_widgets` has sliders and buttons, which take input, and no meter. The meter is a row of plain image nodes.
 - **Feathers.** Its look is made for editors.
+- **`Popover`, `ListBox`, `Menu` and dialogs for the crafting panel.** It is docked and holds no selection, and menus and dialogs depend on focus, which is off.
+- **`ScrollArea`.** No list of recipes outgrows the smallest window yet. Add it when one does.
 - **Accessibility labels, fonts and text input.** They need copy or type choices from the creator.
 
 ## Worked around
+
+- **Buttons answer every mouse button.** `Activate` does not say which one. The right button cancels here, so the crafting buttons ignore an `Activate` on the frame the right button is released. The pause menu does not.
 
 - **`Text2d` layout.** Bevy 0.20 drops a text change while no text is in view, so `install` in `src/main.rs` turns culling off for all of them. After an upgrade, remove that line and see whether `counters_that_change_out_of_view_are_drawn_anew` still passes.
 

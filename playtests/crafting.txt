@@ -1,0 +1,47 @@
+# Crafting by hand. C, or the button above the left end of the bar, opens the recipes of your
+# hands, and a click on a product crafts it. What you lack is dimmed, with its number in red.
+# Escape, a right click, C or the button closes the panel. Walking stays possible.
+empty
+player 0,-2
+tree 1,-2
+give wood 12
+give stone 4
+give axe
+hold axe
+---
+expect crafting closed
+press C
+expect crafting open
+wait 0.2
+snap open
+# The bench costs 8 wood, and the axe 2 wood and 2 stone.
+point recipe:axe
+wait 0.1
+snap hover
+click
+expect wood 10
+expect stone 2
+until axe 2
+snap crafted
+expect tree 1,-2 standing
+# Too little stone for the pickaxe now.
+click recipe:pickaxe
+wait 1
+expect pickaxe 0
+expect wood 10
+click recipe:bench
+until bench 1
+expect wood 2
+snap short
+press C
+expect crafting closed
+click craft
+expect crafting open
+walk -2,-2
+right-click
+expect crafting closed
+expect holding axe
+press C
+press Escape
+expect crafting closed
+expect running

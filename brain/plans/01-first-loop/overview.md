@@ -74,7 +74,7 @@ Upgrades later: give `Recipe` and `Machine` a `level`, and let `Game::recipes_at
 5. [[plans/01-first-loop/phase-05-pickaxe-takes-back]] (done)
 6. [[plans/01-first-loop/phase-06-bench-anvil-sword]] (done)
 7. [[plans/01-first-loop/phase-07-craft-rule]] (done)
-8. [[plans/01-first-loop/phase-08-hand-panel]]
+8. [[plans/01-first-loop/phase-08-hand-panel]] (done)
 9. [[plans/01-first-loop/phase-09-station-panel]]
 10. [[plans/01-first-loop/phase-10-harvest-by-hand]]
 11. [[plans/01-first-loop/phase-11-branches-and-stones]]

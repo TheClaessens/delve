@@ -186,6 +186,7 @@ pub fn pointer(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     item_drag: Res<hud::ItemDrag>,
+    crafting: Res<crafting::Crafting>,
     windows: Query<&Window>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
     assets: Res<AssetServer>,
@@ -202,6 +203,12 @@ pub fn pointer(
         drag.path.clear();
         return;
     }
+    // The press that closes the crafting panel does nothing else, so a held machine stays.
+    if crafting.cancelled {
+        drag.clear(&mut commands);
+        drag.path.clear();
+        return;
+    }
     if !window.focused
         || keys.just_pressed(KeyCode::Escape)
         || mouse.just_pressed(MouseButton::Right)
@@ -213,8 +220,9 @@ pub fn pointer(
         }
         return;
     }
-    let over_bar = item_drag.over_bar;
-    let pressed = mouse.just_pressed(left) && !over_bar;
+    // The world is hidden behind the bar and the crafting panel.
+    let covered = item_drag.over_bar || crafting.covers;
+    let pressed = mouse.just_pressed(left) && !covered;
     // Equipping a machine ends a belt drag, and putting it away removes its ghost.
     if (machine.is_some() && !drag.path.is_empty()) || (machine.is_none() && drag.ghost.is_some()) {
         drag.clear(&mut commands);
@@ -226,7 +234,7 @@ pub fn pointer(
     let world = cursor_world(window, camera, transform);
     let factory = assets.load("factory.png");
     if let Some(kind) = machine {
-        let Some(p) = world.filter(|_| !over_bar) else {
+        let Some(p) = world.filter(|_| !covered) else {
             drag.clear(&mut commands);
             return;
         };
@@ -298,8 +306,8 @@ pub fn pointer(
         return;
     }
     drag.clear(&mut commands);
-    // Released over the machine that the path has reached.
-    let over = hit.map(|m| m.at);
+    // Released over the machine that the path has reached, and not over what covers it.
+    let over = hit.map(|m| m.at).filter(|_| !covered);
     let complete = over.is_some() && over == drag.reached();
     let route = drag.route();
     drag.path.clear();
@@ -391,6 +399,7 @@ mod tests {
     fn app() -> (App, Entity) {
         let (mut app, window) = hud::tests::app();
         app.init_resource::<Drag>()
+            .init_resource::<crafting::Crafting>()
             .init_resource::<Drawn>()
             .add_systems(
                 Update,

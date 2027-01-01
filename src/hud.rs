@@ -6,11 +6,11 @@ use simulation::STARVING;
 
 const SLOT: f32 = 60.;
 const GAP: f32 = 8.;
-const MARGIN: f32 = 12.;
+pub const MARGIN: f32 = 12.;
 // An equipped slot grows past its click rectangle by this much on every side.
 const GROW: f32 = 3.;
 const ROWS: f32 = (SLOTS / ROW) as f32;
-const BAR_WIDTH: f32 = ROW as f32 * (SLOT + GAP) - GAP + 2. * GROW;
+pub const BAR_WIDTH: f32 = ROW as f32 * (SLOT + GAP) - GAP + 2. * GROW;
 const BAR_HEIGHT: f32 = MARGIN + ROWS * (SLOT + GAP) - GAP + GROW;
 // The hunger meter above the bar: a row of mushrooms, each worth one eaten mushroom.
 const PIPS: usize = 10;
@@ -24,8 +24,11 @@ const METER_LIFT: f32 = 4.;
 const METER_PADDING: f32 = 4.;
 // With this many left, they jump to warn.
 const FEW: f32 = 2.;
+// Where the meter above the bar starts, and how high it is.
+pub const METER_BOTTOM: f32 = BAR_HEIGHT + METER_LIFT;
+pub const METER_HEIGHT: f32 = 11. * PIP_SCALE + 2. * (METER_PADDING + GROW);
 // The strip along the bottom that the bar and the meter cover.
-pub const HEIGHT: f32 = BAR_HEIGHT + METER_LIFT + 11. * PIP_SCALE + 2. * (METER_PADDING + GROW);
+pub const HEIGHT: f32 = METER_BOTTOM + METER_HEIGHT;
 // Narrower windows would push the outer slots off screen, and in lower ones the bar would
 // cover the player.
 pub const MIN_WINDOW: Vec2 = Vec2::new(BAR_WIDTH + 2. * (MARGIN - GROW), 480.);
@@ -139,7 +142,7 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             Node {
                 justify_self: JustifySelf::Center,
                 align_self: AlignSelf::End,
-                margin: UiRect::bottom(px(BAR_HEIGHT + METER_LIFT)),
+                margin: UiRect::bottom(px(METER_BOTTOM)),
                 padding: px(METER_PADDING).all(),
                 border: px(GROW).all(),
                 column_gap: px(2.),
@@ -254,16 +257,21 @@ pub fn icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
     c.spawn((sprite, Transform::from_xyz(0., 0., 2.)));
 }
 
-// The same picture in the bar.
-fn slot_icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
-    let size = tile_of(item).3;
+// The same picture for the interface, and its size there.
+pub fn picture(item: Item, assets: &AssetServer) -> (ImageNode, f32) {
     let Sprite { image, rect, .. } = icon_tile(item, assets);
+    let picture = ImageNode {
+        image,
+        rect,
+        ..default()
+    };
+    (picture, tile_of(item).3)
+}
+
+fn slot_icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
+    let (picture, size) = picture(item, assets);
     c.spawn((
-        ImageNode {
-            image,
-            rect,
-            ..default()
-        },
+        picture,
         Node {
             width: px(size),
             height: px(size),

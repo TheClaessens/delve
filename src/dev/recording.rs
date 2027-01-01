@@ -353,6 +353,38 @@ mod tests {
     }
 
     #[test]
+    fn a_game_with_crafting_replays_exactly() {
+        let folder = std::env::temp_dir().join(format!("delve-crafting-{}", std::process::id()));
+        let setup = Scenario::load("crafting").unwrap();
+        let mut stage = Stage::new(setup.build().unwrap(), false).unwrap();
+        live::install(stage.app(), Some(Scenario::path("crafting")), &folder);
+        let frames = |stage: &mut Stage, count: usize, mut inputs: Vec<Input>| {
+            for i in 0..count {
+                let time = Duration::from_nanos(7_000_003 + i as u64 * 1_234_577);
+                stage.frame(time, std::mem::take(&mut inputs));
+            }
+        };
+        let left = MouseButton::Left;
+        frames(&mut stage, 3, vec![]);
+        frames(&mut stage, 3, vec![Input::Key(KeyCode::KeyC, true)]);
+        frames(&mut stage, 3, vec![Input::Key(KeyCode::KeyC, false)]);
+        let axe = stage.recipe(Item::Axe).unwrap();
+        frames(&mut stage, 3, vec![Input::Cursor(Some(axe))]);
+        frames(&mut stage, 3, vec![Input::Button(left, true)]);
+        frames(&mut stage, 60, vec![Input::Button(left, false)]);
+        assert_eq!(stage.game().hotbar.count(Item::Axe), 2);
+        let button = stage.craft_button();
+        frames(&mut stage, 3, vec![Input::Cursor(Some(button))]);
+        frames(&mut stage, 3, vec![Input::Button(left, true)]);
+        frames(&mut stage, 3, vec![Input::Button(left, false)]);
+        stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
+
+        let run = replays(&folder, &stage);
+        let open = |stage: &Stage| stage.world().resource::<crafting::Crafting>().open;
+        assert_eq!((open(&run.stage), open(&stage)), (None, None));
+    }
+
+    #[test]
     fn a_game_played_with_a_pad_replays_exactly() {
         let folder = std::env::temp_dir().join(format!("delve-pad-{}", std::process::id()));
         let setup = Scenario::load("chop-in-the-woods").unwrap();

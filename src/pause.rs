@@ -148,7 +148,7 @@ pub fn plugin(app: &mut App) {
             Update,
             (
                 // Before anything cancels what Escape would cancel.
-                escape.before(play),
+                escape.before(crafting::keys).before(play),
                 (
                     f11,
                     fullscreen.run_if(resource_changed::<ScreenSettings>),
@@ -174,6 +174,7 @@ fn escape(
     item_drag: Res<hud::ItemDrag>,
     drag: Res<placement::Drag>,
     session: Res<Session>,
+    crafting: Res<crafting::Crafting>,
 ) {
     if !keys.just_pressed(KeyCode::Escape) || !windows.single().is_ok_and(|w| w.focused) {
         return;
@@ -181,7 +182,9 @@ fn escape(
     match state.get() {
         GameState::Paused => next.set(GameState::Playing),
         GameState::Playing
-            if item_drag.source().is_none() && !drag.can_cancel(session.0.hotbar.held()) =>
+            if item_drag.source().is_none()
+                && !drag.can_cancel(session.0.hotbar.held())
+                && crafting.open.is_none() =>
         {
             next.set(GameState::Paused)
         }
@@ -409,11 +412,13 @@ type Looks = (
     &'static mut BorderColor,
     &'static mut BackgroundColor,
 );
+// Only those of this panel. Other buttons have their own looks.
+type MenuButton = (With<Button>, With<Control>);
 type SliderBox = (With<SliderFrame>, Without<Button>);
 
 // Hover lights the frame, and a press darkens the face and pushes the icon down.
 fn style(
-    mut buttons: Query<(Looks, Has<Pressed>, &Children), With<Button>>,
+    mut buttons: Query<(Looks, Has<Pressed>, &Children), MenuButton>,
     mut icons: Query<&mut UiTransform, With<Icon>>,
     mut slider_frame: Query<(&Hovered, &mut BorderColor), SliderBox>,
     sliders: Query<&SliderDragState>,

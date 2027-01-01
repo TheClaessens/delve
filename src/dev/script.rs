@@ -48,6 +48,9 @@ enum Spot {
     Slot(usize),
     // A control of the pause panel, and a value on its slider.
     Panel(Control, f32),
+    // The product button of a recipe in the crafting panel, and the button beside the bar.
+    Recipe(Item),
+    CraftButton,
 }
 
 fn spot(text: &str) -> Result<Spot, String> {
@@ -60,9 +63,11 @@ fn spot(text: &str) -> Result<Spot, String> {
             "play" => Spot::Panel(Control::Play, 0.),
             "mute" => Spot::Panel(Control::Mute, 0.),
             "fullscreen" => Spot::Panel(Control::Fullscreen, 0.),
-            _ => match text.strip_prefix("volume:") {
-                Some(level) => Spot::Panel(Control::Volume, number(level)?),
-                None => Spot::Tile(point(text)?),
+            "craft" => Spot::CraftButton,
+            _ => match text.split_once(':') {
+                Some(("volume", level)) => Spot::Panel(Control::Volume, number(level)?),
+                Some(("recipe", output)) => Spot::Recipe(item(output)?),
+                _ => Spot::Tile(point(text)?),
             },
         }),
     }
@@ -175,6 +180,14 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
     let volume = world.resource::<Volume>();
     let full = world.resource::<ScreenSettings>().fullscreen;
     Ok(match *words {
+        ["crafting", state] => {
+            let open = world.resource::<crafting::Crafting>().open;
+            match state {
+                "open" => open.is_some(),
+                "closed" => open.is_none(),
+                _ => return Err("the panel is `open` or `closed`".into()),
+            }
+        }
         ["paused"] => paused,
         ["running"] => !paused,
         ["volume", level] => (volume.level - number::<f32>(level)?).abs() < 0.02,
@@ -343,6 +356,8 @@ impl Run {
             Spot::Tile(at) => self.stage.screen(at),
             Spot::Slot(i) => Ok(self.stage.slot(i)),
             Spot::Panel(control, along) => self.stage.control(control, along),
+            Spot::Recipe(output) => self.stage.recipe(output),
+            Spot::CraftButton => Ok(self.stage.craft_button()),
         }
     }
 
