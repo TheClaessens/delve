@@ -4,6 +4,7 @@ mod hotbar;
 mod hud;
 mod placement;
 mod simulation;
+mod zoom;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
@@ -95,6 +96,7 @@ fn install(app: &mut App, game: Game) {
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
+        .add_plugins(zoom::plugin)
         .add_systems(Startup, (setup, hud::spawn, placement::restore))
         .add_systems(
             Update,
@@ -179,7 +181,8 @@ fn stock_panel(commands: &mut Commands, town: &Handle<Image>, at: Vec3, item: Co
 fn setup(mut commands: Commands, assets: Res<AssetServer>, session: Res<Session>) {
     let town = assets.load("town.png");
     let factory = assets.load("factory.png");
-    commands.spawn(Camera2d);
+    // Multisampling samples past the edge of a tile, which shows as seams between zoom levels.
+    commands.spawn((Camera2d, Msaa::Off));
     for y in -EDGE..=EDGE {
         for x in -EDGE..=EDGE {
             let hash = noise(x, y);
@@ -284,16 +287,19 @@ fn play(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut session: ResMut<Se
 
 fn follow(
     session: Res<Session>,
+    zoom: Res<zoom::Zoom>,
     windows: Query<&Window>,
     mut camera: Query<&mut Transform, With<Camera2d>>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let half = window.size() * 0.5;
+    let half = window.size() * 0.5 * zoom.scale();
     let edge = Vec2::splat((EDGE as f32 + 0.5) * TILE);
     let limit = (edge - half).max(Vec2::ZERO);
     // The camera may pass the southern edge, so the bar never covers the player.
-    let south = (edge + Vec2::Y * hud::BAR_HEIGHT - half).max(Vec2::ZERO);
-    let center = pos(session.0.player).clamp(-south, limit).round();
+    let south = (edge + Vec2::Y * hud::BAR_HEIGHT * zoom.scale() - half).max(Vec2::ZERO);
+    let center = pos(session.0.player).clamp(-south, limit);
+    // The corner of the view goes on the pixel grid, also when the window has an odd size.
+    let center = zoom.snap(center - half) + half;
     for mut t in &mut camera {
         t.translation = center.extend(t.translation.z);
     }
@@ -335,6 +341,7 @@ fn draw(
     session: Res<Session>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    zoom: Res<zoom::Zoom>,
     mut worker: Query<(&mut Transform, &mut Sprite), With<Worker>>,
     mut axe: Query<(&mut Transform, &mut Sprite, &mut Visibility), AxeOnly>,
     mut trees: Query<(&TreeSprite, &mut Visibility), Without<HeldAxe>>,
@@ -365,7 +372,8 @@ fn draw(
             sprite.flip_x = aim.x < 0.;
         }
         left = sprite.flip_x;
-        t.translation = p.round().extend(50.5 - g.player.1);
+        // On the camera's grid, so the worker stays still in the middle of the view.
+        t.translation = zoom.snap(p).extend(50.5 - g.player.1);
     }
     let swung = swing.map_or(0., |s| s.elapsed / SWING);
     let (angle, offset) = axe_pose(swung, aim, left);
@@ -765,6 +773,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<zoom::Zoom>()
             .insert_resource(Session(game))
             .add_systems(Update, draw);
         let world = app.world_mut();

@@ -57,11 +57,13 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | Step | Effect |
 | --- | --- |
 | `walk 3,-1 3,1` | Holds the movement keys until the player arrives at each stop. It does not walk around obstacles |
-| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `7`, `Up Down Left Right`, `Escape` |
+| `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E`, `1` to `7`, `Up Down Left Right`, `Escape`, and the zoom keys `-`, `=` and `+`, which type that character |
 | `point 5,-2`, `point slot:3` | Moves the cursor to a tile or a hotbar slot |
 | `click`, `click 5,-2` | Clicks where the cursor is, or points first. `right-click` works only where the cursor is |
 | `drag -3,0 0,0 0,2 3,2` | Presses at the first spot and releases at the last |
 | `scroll 2` | Scrolls forward through the hotbar. A negative number scrolls back |
+| `scroll -1 Control` | The same with `Control` or `Command` held, which zooms. A negative number zooms in |
+| `pinch 0.5` | Pinches the trackpad over a few frames. A positive number zooms in |
 | `size 800,500` | Resizes the window |
 | `wait 2` | Lets time pass |
 | `until ready 4` | Waits up to two minutes for something to be true |
@@ -77,5 +79,6 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 - `stored 4` and `ready 2`: the counters of the feeder and the mill
 - `belt 7` and `logs 3`: the length of the belt and the logs on it
 - `player 3,-1`
+- `zoom 3`: the screen pixels for each pixel of the art. Scripts have no Retina screen, so the levels are 1 to 5, and a game starts at 3
 - `mill at 3,2`, `feeder at nowhere`
 - `tree 5,2 standing`, `tree 5,2 felled`

@@ -1,4 +1,5 @@
 use super::*;
+use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use hotbar::{SLOTS, Stack};
 
@@ -251,6 +252,7 @@ pub fn equip(
     mut scroll: Local<f32>,
     mut session: ResMut<Session>,
     keys: Res<ButtonInput<KeyCode>>,
+    characters: Res<ButtonInput<Key>>,
     mouse: Res<ButtonInput<MouseButton>>,
     wheel: Res<AccumulatedMouseScroll>,
     windows: Query<&Window>,
@@ -282,7 +284,9 @@ pub fn equip(
         ],
     ];
     for row in rows {
-        if let Some(i) = row.iter().position(|&k| keys.just_pressed(k)) {
+        if let Some(i) = row.iter().position(|&k| keys.just_pressed(k))
+            && !zoom::typed(&characters)
+        {
             session.0.hotbar.equip(i);
         }
     }
@@ -323,6 +327,10 @@ pub fn equip(
     if y == 0. || mouse.pressed(MouseButton::Left) {
         return;
     }
+    if zoom::modifier(&keys) {
+        *scroll = 0.;
+        return;
+    }
     let y = slots_scrolled(wheel.unit, y, cfg!(target_os = "macos"));
     if y * *scroll < 0. {
         *scroll = 0.;
@@ -336,7 +344,7 @@ pub fn equip(
 
 // macOS reports trackpads in pixels and scales wheel notches by speed, so there any line delta
 // is a full notch. Elsewhere touchpads and fine wheels send fractions of a line.
-fn slots_scrolled(unit: MouseScrollUnit, y: f32, macos: bool) -> f32 {
+pub fn slots_scrolled(unit: MouseScrollUnit, y: f32, macos: bool) -> f32 {
     match unit {
         MouseScrollUnit::Pixel => y / SCROLL_STEP,
         MouseScrollUnit::Line if macos => y.signum(),
@@ -383,6 +391,7 @@ pub mod tests {
         .add_systems(PostUpdate, camera_system.in_set(CameraUpdateSystems))
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<Key>>()
         .init_resource::<AccumulatedMouseScroll>()
         .init_resource::<ItemDrag>()
         .insert_resource(Session(Game::new()))
