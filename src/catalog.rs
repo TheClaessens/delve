@@ -175,7 +175,6 @@ impl SourceKind {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub enum MachineKind {
-    // Sends whatever it holds over its belt.
     #[default]
     Feeder,
     Mill,
@@ -183,11 +182,13 @@ pub enum MachineKind {
     Furnace,
 }
 
-// How a machine gets what it works on.
+// What a machine does.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Supply {
-    Hand,
-    Belt,
+pub enum Work {
+    // Sends whatever it holds over its belt.
+    Passes,
+    // Works through its recipes over time. Belts connect to it if `belt` says so.
+    Processes { belt: bool },
 }
 
 pub struct Recipe {
@@ -198,9 +199,8 @@ pub struct Recipe {
 
 pub struct MachineSpec {
     pub item: Item,
-    pub supply: Supply,
-    // Without one it makes nothing, and feeds the belts instead.
-    pub recipe: Option<Recipe>,
+    pub work: Work,
+    pub recipes: &'static [Recipe],
 }
 
 impl MachineKind {
@@ -216,63 +216,78 @@ impl MachineKind {
         match self {
             MachineKind::Feeder => &MachineSpec {
                 item: Item::Feeder,
-                supply: Supply::Hand,
-                recipe: None,
+                work: Work::Passes,
+                recipes: &[],
             },
             MachineKind::Mill => &MachineSpec {
                 item: Item::Mill,
-                supply: Supply::Belt,
-                recipe: Some(Recipe {
+                work: Work::Processes { belt: true },
+                recipes: &[Recipe {
                     inputs: &[(Item::Wood, 1)],
                     output: (Item::Planks, 2),
                     seconds: 2.,
-                }),
+                }],
             },
             MachineKind::Stove => &MachineSpec {
                 item: Item::Stove,
-                supply: Supply::Hand,
-                recipe: Some(Recipe {
+                work: Work::Processes { belt: false },
+                recipes: &[Recipe {
                     inputs: &[(Item::Wood, 1), (Item::Mushroom, 1)],
                     output: (Item::Stew, 1),
                     seconds: 5.,
-                }),
+                }],
             },
             MachineKind::Furnace => &MachineSpec {
                 item: Item::Furnace,
-                supply: Supply::Belt,
-                recipe: Some(Recipe {
+                work: Work::Processes { belt: true },
+                recipes: &[Recipe {
                     inputs: &[(Item::BronzeOre, 1)],
                     output: (Item::BronzeBar, 1),
                     seconds: 3.,
-                }),
+                }],
             },
         }
     }
 
+    // The first of its list, until a machine can choose.
     pub const fn recipe(self) -> Option<&'static Recipe> {
-        self.spec().recipe.as_ref()
+        self.spec().recipes.first()
     }
 
     pub fn feeds_belts(self) -> bool {
-        self.recipe().is_none()
+        match self.spec().work {
+            Work::Passes => true,
+            Work::Processes { .. } => false,
+        }
     }
 
     pub fn takes_belts(self) -> bool {
-        self.spec().supply == Supply::Belt
+        match self.spec().work {
+            Work::Passes => false,
+            Work::Processes { belt } => belt,
+        }
     }
 
-    // What its recipe needs.
+    // What its recipes need, each item once.
     pub fn inputs(self) -> impl Iterator<Item = Item> {
-        let inputs = self.recipe().map_or(&[][..], |r| r.inputs);
-        inputs.iter().map(|i| i.0)
+        let all = move || {
+            self.spec()
+                .recipes
+                .iter()
+                .flat_map(|r| r.inputs)
+                .map(|i| i.0)
+        };
+        all()
+            .enumerate()
+            .filter(move |&(n, item)| all().take(n).all(|earlier| earlier != item))
+            .map(|(_, item)| item)
     }
 
     // What can go in. A feeder passes on any resource.
     pub fn accepts(self, item: Item) -> bool {
-        if self.feeds_belts() {
-            item.is_resource()
-        } else {
-            self.inputs().any(|i| i == item)
+        match self.spec().work {
+            Work::Passes => item.is_resource(),
+            Work::Processes { .. } => self.inputs().any(|i| i == item),
         }
     }
 }
@@ -309,9 +324,15 @@ mod tests {
         assert_eq!(names.len(), Item::ALL.len());
         for kind in MachineKind::ALL {
             assert_eq!(kind.spec().item.machine(), Some(kind));
-            // A machine that makes nothing could not use what a belt brings.
-            assert!(!(kind.takes_belts() && kind.feeds_belts()), "{kind:?}");
-            if let Some(recipe) = kind.recipe() {
+            let recipes = kind.spec().recipes;
+            match kind.spec().work {
+                Work::Passes => assert!(recipes.is_empty(), "{kind:?}"),
+                // A machine cannot choose between recipes yet.
+                Work::Processes { .. } => assert_eq!(recipes.len(), 1, "{kind:?}"),
+            }
+            let outputs: HashSet<_> = recipes.iter().map(|r| r.output.0.name()).collect();
+            assert_eq!(outputs.len(), recipes.len(), "{kind:?}");
+            for recipe in recipes {
                 assert!(recipe.seconds > 0. && recipe.output.1 > 0);
                 assert!(recipe.inputs.iter().all(|i| i.1 > 0 && i.0.is_resource()));
             }

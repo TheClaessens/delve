@@ -1,4 +1,4 @@
-use crate::catalog::{Item, MachineKind, SourceKind, Supply};
+use crate::catalog::{Item, MachineKind, SourceKind};
 use crate::factory::{Factory, Route};
 use crate::hotbar::Hotbar;
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
@@ -561,15 +561,14 @@ impl Game {
     pub fn interact(&mut self) {
         let Some(i) = self.target() else { return };
         let machine = &mut self.factory.machines[i];
-        let spec = machine.kind.spec();
-        if let Some(recipe) = &spec.recipe
+        if let Some(recipe) = machine.kind.recipe()
             && machine.ready > 0
             && self.hotbar.add(recipe.output.0, machine.ready)
         {
             machine.ready = 0;
             self.events.push(Event::Collected(machine.at));
         }
-        if spec.supply != Supply::Hand {
+        if machine.kind.takes_belts() {
             return;
         }
         // What is held goes in alone. Otherwise everything that is of use does: for a feeder
