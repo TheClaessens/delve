@@ -4,6 +4,7 @@ use super::input::{Input, Pending, apply};
 use super::*;
 use bevy::app::{PluginsState, TerminalCtrlCHandlerPlugin};
 use bevy::asset::RenderAssetUsages;
+use bevy::audio::{AudioLoader, AudioPlugin, AudioSource};
 use bevy::camera::{RenderTarget, visibility::VisibilitySystems};
 use bevy::input::InputSystems;
 use bevy::log::{Level, LogPlugin};
@@ -92,6 +93,8 @@ impl Stage {
                 ..default()
             })
             .set(render)
+            // Silent, without an audio device. Many runs share the computer.
+            .disable::<AudioPlugin>()
             .disable::<WinitPlugin>()
             // Draws each frame before `update` returns.
             .disable::<PipelinedRenderingPlugin>()
@@ -106,6 +109,10 @@ impl Stage {
         } else {
             plugins.disable::<LogPlugin>()
         });
+        // The game still asks for its sounds, so that tests can see which.
+        app.init_asset::<AudioSource>()
+            .init_asset_loader::<AudioLoader>()
+            .init_resource::<GlobalVolume>();
         install(&mut app, game);
         // Recorded frames may be longer than the limit that protects a live game.
         app.world_mut()

@@ -1,6 +1,7 @@
 # Simulation and rendering
 
 - `src/simulation.rs` owns the game state and runs without Bevy. `Game::update` advances the production line in fixed steps and moves the player with collision substeps.
+- The rules report what happened in `Game.events`, and `announce` turns it into `Happened` messages. Sound reads those, and other reactions such as animation should too. Equip through `Game::equip` or `Game::scroll`, which report it.
 - `src/hotbar.rs` holds the inventory rules without Bevy. `Game.hotbar` is the only record of wood and planks. Seven slots cannot fill up with five item kinds, and `add` panics if that stops being true.
 - `src/hud.rs` owns the bar: slot geometry, equip input, item dragging and display. `ItemDrag::blocks_world` keeps a dragged item or its cancel button from acting on the world.
 - `placement::pointer` is the only system that turns a left click into a world action. Order: bar, place a held machine, start a belt, swing the axe. Add new tools there, because a second click system would see the same press.
@@ -14,4 +15,4 @@
 - `src/main.rs` projects simulation state into Bevy sprites. Cargo positions, junction visibility and arrow motion come from the line. The horizontal tread is above the tile center because the lower rail occupies part of the sprite.
 - Headless tests exercise input, simulation and sprite transforms. A rendered playtest is still needed to judge apparent movement, occlusion and readability. See [[codebase/build-and-verify]].
 - The game is deterministic: the same start, frame times and input give the same result. Recordings and scripts in `src/dev/` rely on that, so take time from Bevy's `Time` and randomness from `noise`.
-- A restart during a playtest (`live::restart`) despawns everything with a `Transform` and runs the three spawn systems again. New spawn systems and new resources that hold entities or input must be added there. Avoid `Local` for such state, because a restart cannot reset it.
+- A restart during a playtest (`live::restart`) despawns everything with a `Transform` or an `AudioPlayer` and runs the three spawn systems again. New spawn systems and new resources that hold entities or input must be added there. Avoid `Local` for such state, because a restart cannot reset it.

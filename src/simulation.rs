@@ -110,7 +110,8 @@ pub struct Line {
     pub logs: std::collections::VecDeque<usize>,
     pub ready: u32,
     pub elapsed: f32,
-    running: bool,
+    // Whether the mill is working on a log.
+    pub running: bool,
     remainder: f32,
     phase_ticks: usize,
 }
@@ -193,6 +194,21 @@ pub enum Target {
     Mill,
 }
 
+// Something that happened, for sound and animation to react to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    // The axe bites into the tree on this tile.
+    Chopped(Point),
+    Missed(Point),
+    PickedUp(Point),
+    Placed(Point),
+    // A belt was connected to the mill here.
+    Connected(Point),
+    Loaded(Point),
+    Collected(Point),
+    Equipped,
+}
+
 #[derive(Default)]
 pub struct Game {
     pub machines: [Option<Point>; 2],
@@ -202,6 +218,8 @@ pub struct Game {
     pub hotbar: Hotbar,
     pub swing: Option<Swing>,
     pub line: Line,
+    // What happened since somebody last took this list.
+    pub events: Vec<Event>,
 }
 
 pub fn noise(x: i32, y: i32) -> u32 {
@@ -249,6 +267,7 @@ impl Game {
         }
         self.machines[slot] = Some(p);
         self.replace_route(Route::default());
+        self.events.push(Event::Placed(p));
         true
     }
 
@@ -292,6 +311,9 @@ impl Game {
         {
             return false;
         }
+        if route != self.line.route {
+            self.events.push(Event::Connected(mill));
+        }
         self.replace_route(route);
         true
     }
@@ -332,6 +354,19 @@ impl Game {
             .filter(|&i| self.player.distance(self.trees[i].at) <= REACH)
     }
 
+    pub fn equip(&mut self, slot: usize) {
+        if self.hotbar.equipped != Some(slot) {
+            self.hotbar.equip(slot);
+            self.events.push(Event::Equipped);
+        }
+    }
+
+    // Equips the next slot, or the previous one.
+    pub fn scroll(&mut self, forward: bool) {
+        self.hotbar.step(forward);
+        self.events.push(Event::Equipped);
+    }
+
     pub fn swing_at(&mut self, aim: Point) {
         if self.swing.is_none() && self.hotbar.held() == Some(Item::Axe) {
             self.swing = Some(Swing {
@@ -352,12 +387,14 @@ impl Game {
         }
         let before = swing.elapsed;
         swing.elapsed += dt;
-        if before < IMPACT
-            && swing.elapsed >= IMPACT
-            && let Some(i) = swing.target
-        {
-            self.trees[i].cooldown = REGROW;
-            self.hotbar.add(Item::Wood, 1);
+        if before < IMPACT && swing.elapsed >= IMPACT {
+            if let Some(i) = swing.target {
+                self.trees[i].cooldown = REGROW;
+                self.hotbar.add(Item::Wood, 1);
+                self.events.push(Event::Chopped(self.trees[i].at));
+            } else {
+                self.events.push(Event::Missed(swing.aim));
+            }
         }
         if swing.elapsed < SWING {
             self.swing = Some(swing);
@@ -365,16 +402,24 @@ impl Game {
     }
 
     pub fn interact(&mut self) {
-        match self.target() {
-            Some(Target::Feeder) => {
-                self.line.stored += self.hotbar.take(Item::Wood);
+        let Some(target) = self.target() else { return };
+        let at = self.machines[target as usize].unwrap();
+        match target {
+            Target::Feeder => {
+                let wood = self.hotbar.take(Item::Wood);
+                self.line.stored += wood;
                 self.line.feed();
+                if wood > 0 {
+                    self.events.push(Event::Loaded(at));
+                }
             }
-            Some(Target::Mill) => {
-                self.hotbar
-                    .add(Item::Planks, std::mem::take(&mut self.line.ready));
+            Target::Mill => {
+                let planks = std::mem::take(&mut self.line.ready);
+                self.hotbar.add(Item::Planks, planks);
+                if planks > 0 {
+                    self.events.push(Event::Collected(at));
+                }
             }
-            None => {}
         }
     }
 
@@ -407,6 +452,7 @@ impl Game {
             let reached = self.player.distance(at) <= PICKUP;
             if reached {
                 self.hotbar.add(item, 1);
+                self.events.push(Event::PickedUp(at));
             }
             !reached
         });
@@ -482,6 +528,52 @@ mod tests {
             ),
             (0, 2, 1)
         );
+    }
+
+    #[test]
+    fn every_action_is_reported_once_and_idle_ones_are_not() {
+        use Event::*;
+        let mut g = Game::new();
+        let happened = |g: &mut Game| std::mem::take(&mut g.events);
+        g.update(0.5, Point(1., 0.));
+        assert_eq!(happened(&mut g), [PickedUp(Point(2., -2.))]);
+        g.equip(2);
+        g.equip(2);
+        assert_eq!(happened(&mut g), [Equipped]);
+        g.scroll(true);
+        g.scroll(false);
+        assert_eq!(happened(&mut g), [Equipped, Equipped]);
+
+        // A swing at the air, and one at a tree, reported when the axe arrives.
+        g.player = Point(4., -2.);
+        g.swing_at(Point(4., -1.));
+        g.update(IMPACT * 0.9, Point::default());
+        assert_eq!(happened(&mut g), []);
+        g.update(SWING, Point::default());
+        assert_eq!(happened(&mut g), [Missed(Point(4., -1.))]);
+        g.swing_at(Point(5., -2.));
+        g.update(SWING, Point::default());
+        assert_eq!(happened(&mut g), [Chopped(Point(5., -2.))]);
+
+        assert!(g.place(0, FEEDER));
+        assert!(g.place(1, MACHINE));
+        assert!(!g.place(1, FEEDER));
+        assert_eq!(happened(&mut g), [Placed(FEEDER), Placed(MACHINE)]);
+        assert!(g.connect(test_line().route));
+        assert!(g.connect(test_line().route));
+        assert_eq!(happened(&mut g), [Connected(MACHINE)]);
+
+        g.player = Point(FEEDER.0, FEEDER.1 - 1.);
+        g.interact();
+        g.interact();
+        assert_eq!(happened(&mut g), [Loaded(FEEDER)]);
+        g.player = Point(MACHINE.0, MACHINE.1 - 1.);
+        g.interact();
+        assert_eq!(happened(&mut g), []);
+        g.update(10., Point::default());
+        g.interact();
+        g.interact();
+        assert_eq!(happened(&mut g), [Collected(MACHINE)]);
     }
 
     #[test]

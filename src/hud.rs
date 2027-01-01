@@ -241,7 +241,7 @@ pub fn equip(
     ];
     for row in rows {
         if let Some(i) = row.iter().position(|&k| keys.just_pressed(k)) {
-            session.0.hotbar.equip(i);
+            session.0.equip(i);
         }
     }
     let cursor = window.cursor_position();
@@ -275,7 +275,7 @@ pub fn equip(
                 session.0.hotbar.swap(press.slot, to);
             }
         } else if hit == Some(press.slot) || !press.moved {
-            session.0.hotbar.equip(press.slot);
+            session.0.equip(press.slot);
         }
     }
     // Scrolling must not interrupt a belt drag.
@@ -289,7 +289,7 @@ pub fn equip(
     }
     *scroll += y;
     if scroll.abs() >= 1. {
-        session.0.hotbar.step(*scroll < 0.);
+        session.0.scroll(*scroll < 0.);
         *scroll %= 1.;
     }
 }

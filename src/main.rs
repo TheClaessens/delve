@@ -4,10 +4,11 @@ mod hotbar;
 mod hud;
 mod placement;
 mod simulation;
+mod sound;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hotbar::Item;
-use simulation::{CYCLE, EDGE, Game, IMPACT, Point, Route, SWING, TREE_RISE, Target, noise};
+use simulation::{CYCLE, EDGE, Event, Game, IMPACT, Point, Route, SWING, TREE_RISE, Target, noise};
 
 const TILE: f32 = 48.;
 // The lower rail shifts the horizontal tread two source pixels above center.
@@ -20,6 +21,10 @@ const AXE_SIZE: f32 = 42.;
 
 #[derive(Resource)]
 struct Session(Game);
+
+// One message for everything that happened in the rules, read by whatever reacts to it.
+#[derive(Message)]
+struct Happened(Event);
 
 #[derive(Component)]
 struct Worker;
@@ -95,6 +100,8 @@ fn install(app: &mut App, game: Game) {
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
         .init_resource::<placement::Drag>()
+        .add_message::<Happened>()
+        .add_plugins(sound::plugin)
         .add_systems(Startup, (setup, hud::spawn, placement::restore))
         .add_systems(
             Update,
@@ -103,6 +110,7 @@ fn install(app: &mut App, game: Game) {
                 follow,
                 hud::equip,
                 placement::pointer,
+                announce,
                 draw,
                 highlight,
                 bob_drops,
@@ -280,6 +288,11 @@ fn play(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut session: ResMut<Se
     if keys.just_pressed(KeyE) {
         session.0.interact();
     }
+}
+
+// Runs after everything that changes the game, so a message leaves in the same frame.
+fn announce(mut session: ResMut<Session>, mut happened: MessageWriter<Happened>) {
+    happened.write_batch(session.0.events.drain(..).map(Happened));
 }
 
 fn follow(

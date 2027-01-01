@@ -1,0 +1,33 @@
+
+
+	Sounds in assets/sounds
+
+	Created/distributed by Kenney (www.kenney.nl)
+
+			------------------------------
+
+	License: (Creative Commons Zero, CC0)
+	http://creativecommons.org/publicdomain/zero/1.0/
+
+	This content is free to use in personal, educational and commercial projects.
+	Support us by crediting Kenney or www.kenney.nl (this is not mandatory)
+
+			------------------------------
+
+	From Impact Sounds (1.0):
+	  place.ogg     impactWood_heavy_000.ogg
+	  load.ogg      impactPlank_medium_000.ogg
+
+	From Interface Sounds (1.0):
+	  equip.ogg     click_001.ogg
+
+	From RPG Audio:
+	  chop.ogg      chop.ogg
+	  miss.ogg      cloth_2.ogg
+	  pickup.ogg    handle_small_leather.ogg
+	  connect.ogg   metal_latch.ogg
+	  collect.ogg   book_place_1.ogg
+
+	mill.ogg was made for this game from cloth_1.ogg (RPG Audio) and
+	impactWood_light_000.ogg (Impact Sounds): a filtered grind and four knocks
+	in a loop of two seconds. It is CC0 like its sources.

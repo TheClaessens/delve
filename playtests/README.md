@@ -21,6 +21,10 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 | `load 12` | Puts logs in the feeder |
 | `run 7.5` | Lets the factory run for some seconds before play starts |
 
+## Sound
+
+`M` mutes and unmutes the game, also without `./dev`. Runs without a window are silent and open no audio device.
+
 ## Live controls
 
 `./dev` and `./dev play` add these keys to the game. `./run.command` does not have them. They work while the window has focus, and are the same keys on QWERTY and AZERTY.

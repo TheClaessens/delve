@@ -1,0 +1,350 @@
+// Plays what the game reports, and the hum of the working mill.
+use super::*;
+use bevy::audio::{SpatialScale, Volume as Gain};
+use bevy::input::keyboard::Key;
+use std::collections::HashMap;
+
+const FILES: [&str; 9] = [
+    "chop", "miss", "pickup", "place", "connect", "load", "collect", "equip", "mill",
+];
+// The mill is at full volume within this many pixels of the worker, then falls off.
+const HEARING: f32 = 3. * TILE;
+const HUM: f32 = 0.35;
+// Seconds to fade the hum, because cutting a loop off mid-wave clicks.
+const FADE: f32 = 0.15;
+
+// How loud the game is.
+#[derive(Resource)]
+pub struct Volume {
+    // From 0 to 1.
+    pub level: f32,
+    pub muted: bool,
+}
+
+impl Default for Volume {
+    fn default() -> Self {
+        Self {
+            level: 1.,
+            muted: false,
+        }
+    }
+}
+
+impl Volume {
+    fn gain(&self) -> Gain {
+        Gain::Linear(if self.muted {
+            0.
+        } else {
+            self.level.clamp(0., 1.)
+        })
+    }
+}
+
+// Keeps every sound loaded, so none is read from disk again for each play.
+#[derive(Resource)]
+struct Library(HashMap<&'static str, Handle<AudioSource>>);
+
+#[derive(Component, Default)]
+struct Hum {
+    // From 0 to 1 while it fades in or out.
+    fade: f32,
+}
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Volume>()
+        .add_systems(Startup, load)
+        .add_systems(
+            Update,
+            (
+                mute,
+                set_volume.run_if(resource_changed::<Volume>),
+                play,
+                hum,
+            )
+                .chain()
+                .after(announce),
+        )
+        .add_observer(|add: On<Add<Worker>>, mut commands: Commands| {
+            commands
+                .entity(add.entity)
+                .insert(SpatialListener::new(2. * TILE));
+        });
+}
+
+fn load(mut commands: Commands, assets: Res<AssetServer>) {
+    let sounds = FILES.map(|name| (name, assets.load(format!("sounds/{name}.ogg"))));
+    commands.insert_resource(Library(sounds.into()));
+}
+
+// The letter and not the position, because M is elsewhere on AZERTY keyboards.
+fn mute(keys: Res<ButtonInput<Key>>, mut volume: ResMut<Volume>) {
+    if keys.any_just_pressed(["m", "M"].map(|m| Key::Character(m.into()))) {
+        volume.muted = !volume.muted;
+    }
+}
+
+// The engine applies the global volume only to sounds that have yet to start.
+fn set_volume(
+    volume: Res<Volume>,
+    mut global: ResMut<GlobalVolume>,
+    mut playing: Query<(&PlaybackSettings, &mut AudioSink)>,
+) {
+    global.volume = volume.gain();
+    for (settings, mut sink) in &mut playing {
+        sink.set_volume(settings.volume * volume.gain());
+    }
+}
+
+fn play(
+    mut commands: Commands,
+    mut happened: MessageReader<Happened>,
+    library: Res<Library>,
+    time: Res<Time>,
+) {
+    for (i, &Happened(event)) in happened.read().enumerate() {
+        let (name, loudness) = match event {
+            Event::Chopped(_) => ("chop", 0.3),
+            Event::Missed(_) => ("miss", 0.4),
+            Event::PickedUp(_) => ("pickup", 0.7),
+            Event::Placed(_) => ("place", 0.35),
+            Event::Connected(_) => ("connect", 0.2),
+            Event::Loaded(_) => ("load", 0.3),
+            Event::Collected(_) => ("collect", 0.3),
+            Event::Equipped => ("equip", 0.15),
+        };
+        // A slightly different pitch each time, so chopping does not sound mechanical.
+        let wobble = noise(time.elapsed().as_millis() as i32, i as i32) % 13;
+        commands.spawn((
+            AudioPlayer::new(library.0[name].clone()),
+            PlaybackSettings::DESPAWN
+                .with_volume(Gain::Linear(loudness))
+                .with_speed(0.94 + wobble as f32 * 0.01),
+        ));
+    }
+}
+
+// A loop at the mill while it works on a log. Nearer to the worker is louder.
+fn hum(
+    mut commands: Commands,
+    session: Res<Session>,
+    library: Res<Library>,
+    volume: Res<Volume>,
+    time: Res<Time>,
+    clock: Res<Time<Virtual>>,
+    mut hums: Query<(
+        Entity,
+        &mut Hum,
+        &mut Transform,
+        Option<&mut SpatialAudioSink>,
+    )>,
+) {
+    let g = &session.0;
+    let mill = g.machines[1].filter(|_| g.line.running);
+    if hums.is_empty()
+        && let Some(at) = mill
+    {
+        let mut settings = PlaybackSettings::LOOP
+            .with_volume(Gain::SILENT)
+            .with_spatial(true)
+            .with_spatial_scale(SpatialScale::new_2d(1. / HEARING));
+        settings.paused = clock.is_paused();
+        commands.spawn((
+            Hum::default(),
+            AudioPlayer::new(library.0["mill"].clone()),
+            settings,
+            Transform::from_translation(pos(at).extend(0.)),
+        ));
+    }
+    let step = time.delta_secs() / FADE;
+    for (entity, mut hum, mut t, sink) in &mut hums {
+        if let Some(at) = mill {
+            t.translation = pos(at).extend(0.);
+            hum.fade = (hum.fade + step).min(1.);
+        } else {
+            hum.fade -= step;
+            if hum.fade <= 0. {
+                commands.entity(entity).despawn();
+                continue;
+            }
+        }
+        let Some(mut sink) = sink else { continue };
+        sink.set_volume(Gain::Linear(HUM * hum.fade) * volume.gain());
+        if clock.is_paused() {
+            sink.pause();
+        } else {
+            sink.play();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::audio::{AudioLoader, Decodable, Source};
+    use bevy::time::TimeUpdateStrategy;
+    use simulation::{FEEDER, MACHINE, test_line};
+    use std::time::Duration;
+
+    // The sound systems without an audio device, at ten frames a second.
+    fn app(game: Game) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<AudioSource>()
+            .init_asset_loader::<AudioLoader>()
+            .init_resource::<GlobalVolume>()
+            .init_resource::<ButtonInput<Key>>()
+            .insert_resource(Session(game))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                100,
+            )))
+            .add_message::<Happened>()
+            .add_plugins(plugin)
+            .add_systems(Update, announce);
+        app.update();
+        app
+    }
+
+    fn game(app: &mut App) -> Mut<'_, Game> {
+        app.world_mut()
+            .resource_mut::<Session>()
+            .map_unchanged(|s| &mut s.0)
+    }
+
+    // The files of the sounds that exist, with their playback settings.
+    fn sounds(app: &mut App) -> Vec<(String, PlaybackSettings)> {
+        let world = app.world_mut();
+        let mut query = world.query::<(Entity, &AudioPlayer, &PlaybackSettings)>();
+        let mut found: Vec<_> = query.iter(world).collect();
+        found.sort_by_key(|s| s.0);
+        found
+            .into_iter()
+            .map(|(_, player, settings)| {
+                let path = player.0.path().unwrap().path();
+                let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+                (name, *settings)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_event_makes_one_sound_of_its_own() {
+        let mut app = app(Game::new());
+        let at = Point::default();
+        for (event, name) in [
+            (Event::Chopped(at), "chop"),
+            (Event::Missed(at), "miss"),
+            (Event::PickedUp(at), "pickup"),
+            (Event::Placed(at), "place"),
+            (Event::Connected(at), "connect"),
+            (Event::Loaded(at), "load"),
+            (Event::Collected(at), "collect"),
+            (Event::Equipped, "equip"),
+        ] {
+            let before = sounds(&mut app).len();
+            game(&mut app).events.push(event);
+            app.update();
+            app.update();
+            let after = sounds(&mut app);
+            assert_eq!(after.len(), before + 1, "{event:?}");
+            assert!(after.iter().any(|s| s.0 == name), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_sound_varies_its_pitch_a_little() {
+        let mut app = app(Game::new());
+        for _ in 0..20 {
+            game(&mut app).events.push(Event::Equipped);
+            app.update();
+        }
+        let speeds: Vec<f32> = sounds(&mut app).iter().map(|s| s.1.speed).collect();
+        assert_eq!(speeds.len(), 20);
+        assert!(speeds.iter().all(|s| (0.939..=1.061).contains(s)));
+        assert!(speeds.iter().any(|&s| s != speeds[0]));
+    }
+
+    fn hums(app: &mut App) -> Vec<(f32, Vec3)> {
+        let world = app.world_mut();
+        let mut query = world.query::<(&Hum, &Transform)>();
+        query
+            .iter(world)
+            .map(|(hum, t)| (hum.fade, t.translation))
+            .collect()
+    }
+
+    #[test]
+    fn the_mill_hums_only_while_it_works() {
+        let mut g = Game {
+            player: Point(FEEDER.0, FEEDER.1 - 1.),
+            line: test_line(),
+            ..simulation::test_game()
+        };
+        g.hotbar.add(Item::Wood, 2);
+        g.interact();
+        let mut app = app(g);
+        assert!(hums(&mut app).is_empty());
+        let run = |app: &mut App, seconds: f32| {
+            let mut most = 0;
+            for _ in 0..(seconds * 10.) as u32 {
+                game(app).update(0.1, Point::default());
+                app.update();
+                most = most.max(hums(app).len());
+            }
+            most
+        };
+        // The first log is still on the belt.
+        assert_eq!(run(&mut app, 2.), 0);
+        assert_eq!(run(&mut app, 3.), 1);
+        assert_eq!(hums(&mut app), [(1., pos(MACHINE).extend(0.))]);
+        // Moving the mill moves the sound with it, while it finishes its log.
+        assert!(game(&mut app).place(1, Point(4., 2.)));
+        run(&mut app, 0.1);
+        assert_eq!(hums(&mut app), [(1., pos(Point(4., 2.)).extend(0.))]);
+        run(&mut app, 10.);
+        assert!(!game(&mut app).line.running);
+        assert!(hums(&mut app).is_empty());
+    }
+
+    #[test]
+    fn m_mutes_and_unmutes() {
+        let mut app = app(Game::new());
+        app.world_mut().resource_mut::<Volume>().level = 0.5;
+        let mut tap = |key: &str| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<Key>>();
+            keys.reset_all();
+            keys.press(Key::Character(key.into()));
+            app.update();
+            app.world().resource::<GlobalVolume>().volume
+        };
+        assert_eq!(tap("m"), Gain::Linear(0.));
+        assert_eq!(tap("m"), Gain::Linear(0.5));
+        // With caps lock.
+        assert_eq!(tap("M"), Gain::Linear(0.));
+        assert_eq!(tap("e"), Gain::Linear(0.));
+    }
+
+    // Decodes a file with the decoder that the game uses.
+    fn samples(name: &str) -> (Vec<f32>, u32) {
+        let path = format!("{}/assets/sounds/{name}.ogg", env!("CARGO_MANIFEST_DIR"));
+        let bytes = std::fs::read(&path).unwrap().into();
+        let decoder = AudioSource { bytes }.decoder();
+        let rate = decoder.sample_rate().get() * u32::from(decoder.channels().get());
+        (decoder.collect(), rate)
+    }
+
+    #[test]
+    fn every_sound_is_short_and_the_mill_loops_without_a_click() {
+        for name in FILES {
+            let (samples, rate) = samples(name);
+            let seconds = samples.len() as f32 / rate as f32;
+            assert!(seconds > 0. && seconds <= 2.01, "{name}: {seconds} s");
+        }
+        let (mill, rate) = samples("mill");
+        // No padding, which would leave a gap in every round.
+        assert_eq!(mill.len(), 2 * rate as usize);
+        let seam = (mill[0] - mill[mill.len() - 1]).abs();
+        let mut steps: Vec<f32> = mill.windows(2).map(|w| (w[0] - w[1]).abs()).collect();
+        steps.sort_by(f32::total_cmp);
+        assert!(seam <= steps[steps.len() * 99 / 100], "{seam}");
+    }
+}

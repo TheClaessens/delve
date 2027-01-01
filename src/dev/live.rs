@@ -49,7 +49,8 @@ fn record_from(world: &mut World, scenario: Option<&Path>) {
 
 // Replaces the game in the same window. Call it between frames or before the game's systems.
 pub fn restart(world: &mut World, game: Game) {
-    let mut placed = world.query_filtered::<Entity, With<Transform>>();
+    // Sounds that play from nowhere have no transform.
+    let mut placed = world.query_filtered::<Entity, Or<(With<Transform>, With<AudioPlayer>)>>();
     let placed: Vec<Entity> = placed.iter(world).collect();
     for entity in placed {
         // A child is already gone with its parent.
@@ -327,6 +328,22 @@ mod tests {
         tap(&mut stage, KeyCode::Backspace);
         stage.frame(FRAME, vec![Input::Button(MouseButton::Left, false)]);
         assert_eq!(sprites(&mut stage), before);
+    }
+
+    #[test]
+    fn a_run_without_a_window_is_silent_and_a_restart_removes_its_sounds() {
+        let mut stage = stage(None);
+        let sounds = |stage: &mut Stage| {
+            let world = stage.app().world_mut();
+            let mut query = world.query::<(&AudioPlayer, Has<AudioSink>)>();
+            let playing = query.iter(world).map(|(_, playing)| playing);
+            playing.collect::<Vec<bool>>()
+        };
+        tap(&mut stage, KeyCode::Digit1);
+        // Asked for, but never played.
+        assert_eq!(sounds(&mut stage), [false]);
+        tap(&mut stage, KeyCode::Backspace);
+        assert!(sounds(&mut stage).is_empty());
     }
 
     #[test]

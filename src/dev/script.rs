@@ -388,6 +388,39 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    #[derive(Resource, Default)]
+    struct Heard(Vec<Event>);
+
+    #[test]
+    fn a_session_reports_what_happened_in_order() {
+        use Event::*;
+        let scenario = Scenario::load("first-session").unwrap();
+        let mut run = Run::new(&scenario, None).unwrap();
+        run.stage.app().init_resource::<Heard>().add_systems(
+            Last,
+            |mut happened: MessageReader<Happened>, mut heard: ResMut<Heard>| {
+                heard.0.extend(happened.read().map(|h| h.0));
+            },
+        );
+        run.play(&scenario).unwrap();
+        let (feeder, mill) = (Point(-3., 0.), Point(3., 2.));
+        assert_eq!(
+            run.stage.app().world().resource::<Heard>().0,
+            [
+                PickedUp(Point(2., -2.)),
+                Equipped,
+                Chopped(Point(5., -2.)),
+                Equipped,
+                Placed(feeder),
+                Equipped,
+                Placed(mill),
+                Connected(mill),
+                Loaded(feeder),
+                Collected(mill),
+            ]
+        );
+    }
+
     #[test]
     fn failures_name_the_step_and_the_state() {
         for (script, expected) in [
