@@ -1,0 +1,21 @@
+# Tiny art
+
+## Choose a neighbor first
+- Open `assets/town.png` and `assets/factory.png` at integer zoom. Count columns and rows from zero. Keep the chosen neighbor visible while drawing.
+- For tools, compare Town pickaxe (7,9) and axe (7,10). Grip at bottom center, blade upright. Check both swing directions against the trail.
+- For finds, food and materials, compare Town mushroom (5,2) and log (10,8). Give a find a recognizable profile against grass. Anchor the foot. A rock stands, a pebble lies flat, a piece of stone fits in a hand.
+- For machines, compare Factory stove (4,6), mill (3,7) and feeder (3,8). Fill most of the square. Round off top corners in single steps. Show the top, then the darker front. Keep the bench leg gap and anvil waist open. Leave moving parts such as the furnace flame to the game.
+
+## Draw on the grid
+- Use one transparent 16×16 cell. Each pixel is fully opaque or clear. No smoothing, cast shadow, glow, gradient or backdrop.
+- Wrap the silhouette in dark plum `#3F2631`, often two pixels deep. Thin the edge where it would swallow a small detail. Look at the gaps between objects as well as their outlines.
+- Start with a flat mass, add a connected shadow below and a short highlight above. Aim for four to six colors. Reserve single bright pixels for something meaningful, like spots on a mushroom cap.
+- Sample the matching sheet. Useful light to dark ramps are steel `#C0CBDC #8B9BB4 #5A6988`, wood `#EAA56C #BD6C4A #763B36`, bronze `#FFD896 #FDBE53 #E38628` and leaf `#84C669 #479F4A`.
+- Test pairs by shape. Ore is jagged and the bar has a long bevel. Planks have square ends and a log has a round cut. A small version should keep the same distinction.
+
+## Brief for a new sprite
+> Draw [subject] beside [sheet and cell] for [world, hand or UI]. It must read differently from [closest lookalike] because [action]. Use [distinctive silhouette], [sampled ramp] and [anchor]. Work front-on in 16×16 hard pixels with heavy plum edges, a lit top and a darker face. Keep [overlay area] clear. Transparent background. Check at [smallest display size] against [neighbors].
+
+## Ship
+- Treat enlarged generations as studies. Resolve each pixel on the final grid. Append new cells to the right of `assets/delve.png`, preserving existing slots. Stew lives in `assets/stew.png`. Update the matching license inventory.
+- Compare at 1× and integer zoom, then use `./dev snap tiny-art` and `./dev video tiny-art`. Check grass, dark bar, counters, held poses and recipes where applicable. Add a shot for new art. See [[codebase/adding-content]].
