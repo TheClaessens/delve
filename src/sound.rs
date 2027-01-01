@@ -1,5 +1,6 @@
 // Plays what the game reports, and the hum of the working mill.
 use super::*;
+use crate::simulation::noise;
 use bevy::audio::{SpatialScale, Volume as Gain};
 use bevy::input::keyboard::Key;
 use std::collections::HashMap;

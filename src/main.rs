@@ -1,5 +1,6 @@
 #[cfg(debug_assertions)]
 mod dev;
+mod gamepad;
 mod ground;
 mod hotbar;
 mod hud;
@@ -103,6 +104,7 @@ fn install(app: &mut App, game: Game) {
         .init_resource::<placement::Drag>()
         .add_message::<Happened>()
         .add_plugins(sound::plugin)
+        .add_plugins(gamepad::plugin)
         .add_systems(Startup, (setup, hud::spawn, placement::restore))
         .add_systems(
             Update,
@@ -252,7 +254,8 @@ fn setup(
     }
 }
 
-fn play(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut session: ResMut<Session>) {
+// The direction of the walking keys and the pad. A short one walks slowly.
+fn walking(keys: &ButtonInput<KeyCode>, stick: &gamepad::Stick) -> Vec2 {
     use KeyCode::*;
     let down = |a, b| {
         if keys.pressed(a) || keys.pressed(b) {
@@ -261,12 +264,20 @@ fn play(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut session: ResMut<Se
             0.
         }
     };
-    let axis = Point(
-        down(KeyD, ArrowRight) - down(KeyA, ArrowLeft),
-        down(KeyW, ArrowUp) - down(KeyS, ArrowDown),
-    );
-    session.0.update(time.delta_secs(), axis);
-    if keys.just_pressed(KeyE) {
+    let x = down(KeyD, ArrowRight) - down(KeyA, ArrowLeft);
+    let y = down(KeyW, ArrowUp) - down(KeyS, ArrowDown);
+    Vec2::new(x, y) + stick.0
+}
+
+fn play(
+    keys: Res<ButtonInput<KeyCode>>,
+    stick: Res<gamepad::Stick>,
+    time: Res<Time>,
+    mut session: ResMut<Session>,
+) {
+    let walk = walking(&keys, &stick);
+    session.0.update(time.delta_secs(), Point(walk.x, walk.y));
+    if keys.just_pressed(KeyCode::KeyE) {
         session.0.interact();
     }
 }
@@ -329,31 +340,29 @@ fn draw(
     session: Res<Session>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    stick: Res<gamepad::Stick>,
     mut worker: Query<(&mut Transform, &mut Sprite), With<Worker>>,
     mut axe: Query<(&mut Transform, &mut Sprite, &mut Visibility), AxeOnly>,
     mut trees: Query<(&TreeSprite, &mut Visibility), Without<HeldAxe>>,
     mut progress: Query<(&mut Transform, &mut Visibility), ProgressBar>,
 ) {
-    use KeyCode::*;
     let g = &session.0;
+    let walk = walking(&keys, &stick);
+    // Walking almost straight up or down keeps the facing.
+    let sideways = walk.x.abs() > walk.length() / 4.;
     let held = g.hotbar.held() == Some(Item::Axe);
     let swing = g.swing.as_ref().filter(|_| held);
     let aim = swing.map_or(Vec2::ZERO, |s| pos(s.aim) - pos(s.from));
     let mut left = false;
     for (mut t, mut sprite) in &mut worker {
         let mut p = pos(g.player);
-        if keys.any_pressed([
-            KeyA, KeyD, KeyW, KeyS, ArrowLeft, ArrowRight, ArrowUp, ArrowDown,
-        ]) {
+        if walk != Vec2::ZERO {
             p.y += (time.elapsed_secs() * 14.).sin().abs() * 4.;
         }
         // A swing holds the worker toward its aim until it ends.
         if swing.is_none() {
-            if keys.any_pressed([KeyA, ArrowLeft]) {
-                sprite.flip_x = true;
-            }
-            if keys.any_pressed([KeyD, ArrowRight]) {
-                sprite.flip_x = false;
+            if sideways {
+                sprite.flip_x = walk.x < 0.;
             }
         } else if aim.x != 0. {
             sprite.flip_x = aim.x < 0.;
@@ -759,6 +768,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<gamepad::Stick>()
             .insert_resource(Session(game))
             .add_systems(Update, draw);
         let world = app.world_mut();
