@@ -1,4 +1,5 @@
 // Plays the steps below the `---` line of a scenario. playtests/README.md documents them.
+use super::film::Film;
 use super::input::{Input, key};
 use super::scenario::{item, number, point};
 use super::stage::{FRAME, Stage};
@@ -8,7 +9,10 @@ use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 // Logical pixels per frame, slow enough to follow and to cross every tile on the way.
 const CURSOR_SPEED: f32 = 24.;
@@ -22,6 +26,7 @@ pub struct Run {
     // Where snapshots go. Without it, `snap` does nothing.
     folder: Option<PathBuf>,
     pub saved: Vec<PathBuf>,
+    film: Option<Film>,
 }
 
 #[derive(Clone, Copy)]
@@ -123,6 +128,7 @@ impl Run {
             stage: Stage::new(scenario.build()?, folder.is_some())?,
             folder,
             saved: vec![],
+            film: None,
         })
     }
 
@@ -137,7 +143,34 @@ impl Run {
     }
 
     fn frame(&mut self, input: Vec<Input>) {
+        if let Some(film) = &mut self.film {
+            film.roll(&mut self.stage);
+        }
         self.stage.frame(FRAME, input);
+        if let Some(film) = &mut self.film
+            && let Err(problem) = film.develop(&mut self.stage, 8)
+        {
+            // Let the script finish. Its outcome matters more than the video.
+            eprintln!("{problem}");
+            self.film = None;
+        }
+    }
+
+    // Films the whole script, and also what happened up to a failure.
+    pub fn film(&mut self, scenario: &Scenario, video: &Path) -> Outcome {
+        self.film = Some(Film::new(video, self.stage.size())?);
+        self.wait(0.5);
+        let outcome = self.play(scenario);
+        self.wait(0.5);
+        let film = self.film.take().ok_or("The video is incomplete.")?;
+        let overview = video.with_extension("png");
+        let seconds = film.finish(&mut self.stage, &overview)?;
+        println!("{}", video.display());
+        println!(
+            "{} (one picture every {seconds:.2} s of video)",
+            overview.display()
+        );
+        outcome
     }
 
     fn wait(&mut self, seconds: f32) {
@@ -279,6 +312,15 @@ impl Run {
                     }
                     self.frame(vec![]);
                     frames += 1;
+                }
+            }
+            ["speed", factor] => {
+                let speed = number(factor)?;
+                if !(1..=100).contains(&speed) {
+                    return Err("choose between 1 and 100".into());
+                }
+                if let Some(film) = &mut self.film {
+                    film.speed = speed;
                 }
             }
             ["log"] => println!("{}", describe(self.stage.game())),

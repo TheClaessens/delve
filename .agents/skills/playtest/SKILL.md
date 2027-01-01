@@ -15,7 +15,8 @@ description: >-
 1. Add or extend a scenario with a script that goes through the change, including `expect` steps for the rules and `snap` steps for the looks.
 2. Run `./dev test <name>` while working. It needs no window or screen access and takes about a second.
 3. Run `./dev snap <name>` and look at the pictures it lists. Tests cannot judge overlap, alignment or readability.
-4. Show the creator the picture that matters.
+4. For movement and timing, run `./dev video <name>` and look at `video.png`, the overview of the video. Use `snap` steps for details, since the overview is small.
+5. Show the creator the picture or video that matters. For a pull request, `./dev video <name> gif` makes a file that GitHub plays in place.
 
 A script replaces the temporary input and screenshot systems that earlier work added to the game code.
 

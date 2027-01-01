@@ -23,7 +23,7 @@ A scenario begins as a normal new game, and its lines run from top to bottom. Po
 
 ## Scripts
 
-Lines below `---` play the scenario. `./dev test` plays every script without a window and checks it, also as part of `cargo test`. `./dev snap <scenario>` plays one script and saves pictures in `captures/<scenario>/`, always including the start and the end. When you play by hand, the script is ignored.
+Lines below `---` play the scenario. `./dev test` plays every script without a window and checks it, also as part of `cargo test`. `./dev snap <scenario>` plays one script and saves pictures in `captures/<scenario>/`, always including the start and the end. `./dev video <scenario>` films it to `video.mp4` in the same folder, or to a looping `video.gif` with `gif` at the end. Next to it, `video.png` shows evenly spaced moments of the video in reading order. Videos need macOS. When you play by hand, the script is ignored.
 
 Scripts use the same keys, mouse and window as a player, at a fixed 60 frames per second. A run gives the same result every time. When a step fails, the message shows the line and the state of the game.
 
@@ -40,6 +40,7 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | `until ready 4` | Waits up to two minutes for something to be true |
 | `expect wood 3` | Fails unless this is true |
 | `snap running` | Saves a picture with this name |
+| `speed 10` | Speeds up the video from here, until `speed 1`. The game itself does not change |
 | `log` | Prints the state of the game |
 
 `until` and `expect` understand:

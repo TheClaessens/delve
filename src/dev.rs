@@ -1,4 +1,5 @@
 // Development tools. Debug builds only, so none of this ships.
+mod film;
 mod input;
 mod scenario;
 mod script;
@@ -8,6 +9,7 @@ use super::*;
 use scenario::Scenario;
 use script::Run;
 use std::io::{Write, stdin, stdout};
+use std::path::PathBuf;
 
 const USAGE: &str = "\
 ./dev                    choose a scenario from a list and play it
@@ -15,6 +17,8 @@ const USAGE: &str = "\
 ./dev list               list the scenarios
 ./dev test [scenario]    play the scripts without a window and check them
 ./dev snap <scenario>    play one script and save its pictures in captures/
+./dev video <scenario> [gif]
+                         film one script, with an overview picture next to the video
 ./dev check              run every check that a pull request must pass";
 
 type Outcome = Result<(), String>;
@@ -32,6 +36,8 @@ pub fn main() {
         ["test"] => Scenario::all().and_then(test),
         ["test", name] => Scenario::load(name).and_then(|s| test(vec![s])),
         ["snap", name] => Scenario::load(name).and_then(snap),
+        ["video", name] => Scenario::load(name).and_then(|s| video(s, "mp4")),
+        ["video", name, "gif"] => Scenario::load(name).and_then(|s| video(s, "gif")),
         ["menu"] => menu(),
         _ => Err(USAGE.into()),
     };
@@ -65,9 +71,19 @@ fn test(scenarios: Vec<Scenario>) -> Outcome {
     }
 }
 
+fn folder(scenario: &Scenario) -> PathBuf {
+    scenario::root().join("captures").join(&scenario.name)
+}
+
+fn video(scenario: Scenario, kind: &str) -> Outcome {
+    let folder = folder(&scenario);
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    Run::new(&scenario, Some(folder.clone()))?
+        .film(&scenario, &folder.join(format!("video.{kind}")))
+}
+
 fn snap(scenario: Scenario) -> Outcome {
-    let folder = scenario::root().join("captures").join(&scenario.name);
-    let mut run = Run::new(&scenario, Some(folder))?;
+    let mut run = Run::new(&scenario, Some(folder(&scenario)))?;
     run.snap("start")?;
     // The picture of a failure is often the most useful one.
     let outcome = run.play(&scenario);

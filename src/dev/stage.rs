@@ -11,10 +11,15 @@ use bevy::render::{
     render_asset::RenderAssetUsages,
     render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     settings::WgpuSettings,
-    view::screenshot::{Screenshot, ScreenshotCaptured},
+    view::{
+        VisibilitySystems,
+        screenshot::{Screenshot, ScreenshotCaptured},
+    },
 };
 use bevy::time::TimeUpdateStrategy;
+use bevy::transform::TransformSystem;
 use bevy::winit::WinitPlugin;
+use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -24,12 +29,40 @@ pub struct Stage {
     app: App,
     // The picture that replaces the window. Nothing is drawn without it.
     picture: Option<Handle<Image>>,
-    sender: Sender<Image>,
-    captured: Receiver<Image>,
+    requested: u64,
+    sender: Sender<(u64, Image)>,
+    captured: Receiver<(u64, Image)>,
+    pictures: HashMap<u64, Image>,
 }
 
 #[derive(Component)]
 struct Cursor;
+
+// Runs after the camera has moved and before sprites are placed.
+fn draw_cursor(
+    windows: Query<&Window>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    cameras: Query<(&Camera, &Transform), Without<Cursor>>,
+    mut cursors: Query<(&mut Transform, &mut Visibility), With<Cursor>>,
+) {
+    let at = windows.single().ok().and_then(Window::cursor_position);
+    let at = at.and_then(|at| {
+        let (camera, t) = cameras.single().ok()?;
+        camera.viewport_to_world_2d(&(*t).into(), at).ok()
+    });
+    let pressed = mouse.get_pressed().next().is_some();
+    for (mut t, mut visible) in &mut cursors {
+        *visible = Visibility::Hidden;
+        if let Some(at) = at {
+            *t = Transform::from_translation(at.extend(900.)).with_scale(Vec3::splat(if pressed {
+                1.5
+            } else {
+                1.
+            }));
+            *visible = Visibility::Visible;
+        }
+    }
+}
 
 fn extent(size: Vec2) -> Extent3d {
     Extent3d {
@@ -71,7 +104,13 @@ impl Stage {
         install(&mut app, game);
         app.init_resource::<Pending>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
-            .add_systems(PreUpdate, apply.after(InputSystem));
+            .add_systems(PreUpdate, apply.after(InputSystem))
+            .add_systems(
+                PostUpdate,
+                draw_cursor
+                    .before(TransformSystem::TransformPropagate)
+                    .before(VisibilitySystems::VisibilityPropagate),
+            );
         while app.plugins_state() == PluginsState::Adding {
             bevy::tasks::tick_global_task_pools_on_main_thread();
         }
@@ -81,8 +120,10 @@ impl Stage {
         let mut stage = Self {
             app,
             picture: None,
+            requested: 0,
             sender,
             captured,
+            pictures: default(),
         };
         stage.still();
         if draws {
@@ -179,51 +220,37 @@ impl Stage {
     }
 
     // Draws again without letting time pass.
-    fn still(&mut self) {
+    pub fn still(&mut self) {
         self.frame(Duration::ZERO, vec![]);
     }
 
-    fn move_cursor(&mut self) {
-        let at = self.cursor();
-        let world = self.app.world_mut();
-        let mut cameras = world.query::<(&Camera, &GlobalTransform)>();
-        let at = cameras
-            .single(world)
-            .ok()
-            .and_then(|(camera, t)| camera.viewport_to_world_2d(t, at?).ok());
-        let pressed = world
-            .resource::<ButtonInput<MouseButton>>()
-            .get_pressed()
-            .next()
-            .is_some();
-        let mut cursors = world.query_filtered::<(&mut Transform, &mut Visibility), With<Cursor>>();
-        for (mut t, mut visible) in cursors.iter_mut(world) {
-            *visible = match at {
-                Some(at) => {
-                    *t = Transform::from_translation(at.extend(900.))
-                        .with_scale(Vec3::splat(if pressed { 1.5 } else { 1. }));
-                    Visibility::Visible
-                }
-                None => Visibility::Hidden,
-            };
-        }
-    }
-
-    pub fn snapshot(&mut self) -> Result<Image, String> {
-        let picture = self.picture.clone().ok_or("this run draws no pictures")?;
-        self.move_cursor();
-        let sender = self.sender.clone();
+    // Asks for a picture of the next frame.
+    pub fn request(&mut self) -> u64 {
+        let picture = self.picture.clone().expect("this run draws pictures");
+        self.requested += 1;
+        let (id, sender) = (self.requested, self.sender.clone());
         self.app
             .world_mut()
             .spawn(Screenshot::image(picture))
             .observe(move |captured: Trigger<ScreenshotCaptured>| {
                 // The stage may already be gone.
-                let _ = sender.send(captured.event().0.clone());
+                let _ = sender.send((id, captured.event().0.clone()));
             });
+        id
+    }
+
+    // Pictures arrive a few frames after their request.
+    pub fn arrived(&mut self, id: u64) -> Option<Image> {
+        self.pictures.extend(self.captured.try_iter());
+        self.pictures.remove(&id)
+    }
+
+    pub fn snapshot(&mut self) -> Result<Image, String> {
+        let id = self.request();
         let start = Instant::now();
         loop {
             self.still();
-            if let Ok(image) = self.captured.try_recv() {
+            if let Some(image) = self.arrived(id) {
                 return Ok(image);
             }
             if start.elapsed() > Duration::from_secs(20) {

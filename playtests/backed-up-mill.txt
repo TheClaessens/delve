@@ -11,6 +11,8 @@ run 15
 ---
 expect logs 7
 snap waiting
+wait 3
+speed 10
 until stored 0
 until ready 80
 expect logs 0
