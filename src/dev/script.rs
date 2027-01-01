@@ -212,7 +212,7 @@ impl Run {
     fn aim(&mut self, spot: Spot) -> Result<Vec2, String> {
         match spot {
             Spot::Tile(at) => self.stage.screen(at),
-            Spot::Slot(i) => Ok(hud::slot_rect(self.stage.size(), i).center()),
+            Spot::Slot(i) => Ok(self.stage.slot(i)),
         }
     }
 

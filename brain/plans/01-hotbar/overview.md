@@ -44,7 +44,7 @@ The player has no inventory. Wood and planks are bare counters, machines are pic
 - `review` after implementation, `reflect` at wrap-up. No Bevy or game UI skill is installed.
 
 ## Status
-Implemented and confirmed in play. The phase files were removed after completion and remain in git history.
+Implemented and confirmed in play. The bar was later rebuilt on Bevy UI, so its layout no longer follows the camera. The phase files were removed after completion and remain in git history.
 
 ## Verification
 - Every phase: `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test`.

@@ -119,7 +119,6 @@ fn install(app: &mut App, game: Game) {
                 animate_belt,
                 counts,
                 hud::show,
-                hud::show_drag,
             )
                 .chain(),
         );
@@ -142,11 +141,12 @@ fn tile(sheet: &Handle<Image>, x: u32, y: u32, h: u32, size: f32) -> Sprite {
     }
 }
 
-fn block(w: f32, h: f32, rgb: u32) -> Sprite {
-    Sprite::from_color(
-        Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
-        Vec2::new(w, h),
-    )
+fn rgb(hex: u32) -> Color {
+    Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+fn block(w: f32, h: f32, color: u32) -> Sprite {
+    Sprite::from_color(rgb(color), Vec2::new(w, h))
 }
 
 fn planks(c: &mut ChildSpawnerCommands, x: f32) {
@@ -280,11 +280,9 @@ fn follow(
     session: Res<Session>,
     windows: Query<&Window>,
     mut camera: Query<&mut Transform, With<Camera2d>>,
-    mut slots: Query<(&hud::Slot, &mut Transform), Without<Camera2d>>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let size = window.size();
-    let half = size * 0.5;
+    let half = window.size() * 0.5;
     let edge = Vec2::splat((EDGE as f32 + 0.5) * TILE);
     let limit = (edge - half).max(Vec2::ZERO);
     // The camera may pass the southern edge, so the bar never covers the player.
@@ -292,10 +290,6 @@ fn follow(
     let center = pos(session.0.player).clamp(-south, limit).round();
     for mut t in &mut camera {
         t.translation = center.extend(t.translation.z);
-    }
-    for (slot, mut t) in &mut slots {
-        let p = hud::slot_rect(size, slot.index).center() - half;
-        t.translation = (center + Vec2::new(p.x, -p.y)).extend(200.);
     }
 }
 
@@ -411,13 +405,7 @@ fn highlight(
         .single()
         .ok()
         .zip(cameras.single().ok())
-        .filter(|(window, _)| {
-            g.hotbar.held() == Some(Item::Axe)
-                && drag.source().is_none()
-                && window
-                    .cursor_position()
-                    .is_some_and(|p| !hud::over_bar(window.size(), p))
-        })
+        .filter(|_| g.hotbar.held() == Some(Item::Axe) && drag.source().is_none() && !drag.over_bar)
         .and_then(|(window, (camera, t))| placement::cursor_world(window, camera, t))
         .and_then(|world| placement::swing_aim(g, world))
         .and_then(|aim| g.tree_at(aim));

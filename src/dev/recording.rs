@@ -193,7 +193,8 @@ mod tests {
         let tree = stage.screen(Point(1., -2.)).unwrap();
         let left = MouseButton::Left;
         let (w, a) = (KeyCode::KeyW, KeyCode::KeyA);
-        let slot = |i| Some(hud::slot_rect(Vec2::new(900., 600.), i).center());
+        // The first and the last slot in a window of 900 by 600.
+        let slots = [246., 654.].map(|x| Input::Cursor(Some(Vec2::new(x, 558.))));
         let script: Vec<(usize, Vec<Input>)> = vec![
             (3, vec![]),
             (1, vec![Input::Cursor(Some(tree))]),
@@ -205,9 +206,9 @@ mod tests {
             (1, vec![Input::Key(a, false), Input::Key(a, true)]),
             (9, vec![Input::Key(KeyCode::KeyO, true)]),
             (5, vec![Input::Size(Vec2::new(900., 600.))]),
-            (2, vec![Input::Cursor(slot(0))]),
+            (2, vec![slots[0]]),
             (2, vec![Input::Button(left, true)]),
-            (2, vec![Input::Cursor(slot(SLOTS - 1))]),
+            (2, vec![slots[1]]),
             (2, vec![Input::Button(left, false)]),
             (
                 2,

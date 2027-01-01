@@ -1,22 +1,23 @@
 use super::*;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
-use bevy::sprite::Anchor;
 use hotbar::{SLOTS, Stack};
 
 const SLOT: f32 = 60.;
-const SPACING: f32 = 68.;
+const GAP: f32 = 8.;
 const MARGIN: f32 = 12.;
 // An equipped slot grows past its click rectangle by this much on every side.
 const GROW: f32 = 3.;
 pub const BAR_HEIGHT: f32 = MARGIN + SLOT + GROW;
-const BAR_WIDTH: f32 = (SLOTS - 1) as f32 * SPACING + SLOT;
 // Narrower windows would push the outer slots off screen.
-pub const MIN_WINDOW_WIDTH: f32 = BAR_WIDTH + 2. * MARGIN;
+pub const MIN_WINDOW_WIDTH: f32 = SLOTS as f32 * (SLOT + GAP) - GAP + 2. * MARGIN;
 // Trackpad pixels per slot.
 const SCROLL_STEP: f32 = 40.;
 // Screen pixels a press may wobble and still count as a click.
 const DRAG_START: f32 = 8.;
+const FRAME: u32 = 0x302432;
 const FACE: u32 = 0x523e48;
+// Where an icon rests, relative to the middle of its slot.
+const LIFT: Vec2 = Vec2::new(0., -1.);
 
 // A left press on a slot, which becomes a drag once it moves.
 struct Press {
@@ -32,6 +33,10 @@ pub struct ItemDrag {
     press: Option<Press>,
     // Set for the frame in which Escape or right click ends a drag.
     cancelled: bool,
+    // The slot under the cursor.
+    hit: Option<usize>,
+    // Includes the gaps, so a near miss never acts on the world behind the bar.
+    pub over_bar: bool,
 }
 
 impl ItemDrag {
@@ -49,165 +54,195 @@ impl ItemDrag {
     }
 }
 
+#[derive(Component, Default, Clone)]
+pub struct Bar;
+#[derive(Component, Default, Clone)]
+pub struct Slot(pub usize);
+#[derive(Component, Default, Clone)]
+pub struct Icon(Option<Item>);
+#[derive(Component, Default, Clone)]
+pub struct Amount;
+
+pub type Area = (&'static ComputedNode, &'static UiGlobalTransform);
+
 // Logical screen pixels with a top-left origin, like the cursor position.
-pub fn slot_rect(window: Vec2, index: usize) -> Rect {
-    let left = ((window.x - BAR_WIDTH) / 2.).round() + index as f32 * SPACING;
-    let top = window.y - MARGIN - SLOT;
-    Rect::new(left, top, left + SLOT, top + SLOT)
+pub fn rect((node, at): (&ComputedNode, &UiGlobalTransform)) -> Rect {
+    let scale = node.inverse_scale_factor();
+    Rect::from_center_size(at.translation * scale, node.size() * scale)
 }
 
-pub fn slot_at(window: Vec2, cursor: Vec2) -> Option<usize> {
-    (0..SLOTS).find(|&i| slot_rect(window, i).contains(cursor))
-}
-
-// Includes the gaps, so a near miss never acts on the world behind the bar.
-pub fn over_bar(window: Vec2, cursor: Vec2) -> bool {
-    slot_rect(window, 0)
-        .union(slot_rect(window, SLOTS - 1))
-        .inflate(GROW)
-        .contains(cursor)
-}
-
-#[derive(Component)]
-pub struct Slot {
-    pub index: usize,
-    shown: Option<Stack>,
-    icon: Option<Entity>,
-    count: Entity,
-    face: Entity,
-}
-
-fn label(text: String, size: f32, x: f32, y: f32) -> impl Bundle {
-    (
-        Text2d::new(text),
-        TextFont {
-            font_size: FontSize::Px(size),
-            ..default()
-        },
-        Transform::from_xyz(x, y, 5.),
-    )
-}
-
-pub fn spawn(mut commands: Commands) {
-    for index in 0..SLOTS {
-        let count = commands
-            .spawn((label(String::new(), 18., 26., -27.), Anchor::BOTTOM_RIGHT))
-            .id();
-        let face = commands
-            .spawn((block(54., 54., FACE), Transform::from_xyz(0., 0., 1.)))
-            .id();
-        commands
-            .spawn((
-                Slot {
-                    index,
-                    shown: None,
-                    icon: None,
-                    count,
-                    face,
-                },
-                block(SLOT, SLOT, 0x302432),
-                Transform::default(),
-            ))
-            .with_children(|c| {
-                c.spawn(label((index + 1).to_string(), 14., -20., 18.));
-            })
-            .add_children(&[face, count]);
+fn slot(index: usize) -> impl Scene {
+    bsn! {
+        Slot(index)
+        Node {
+            width: px(SLOT),
+            height: px(SLOT),
+            border: px(GROW),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+        }
+        Outline { width: px(GROW), color: Color::NONE }
+        Children [
+            Icon
+            Node { flex_direction: FlexDirection::Column }
+            --
+            Text({(index + 1).to_string()})
+            TextFont { font_size: px(14.) }
+            Node { position_type: PositionType::Absolute, left: px(3.), top: px(1.) }
+            --
+            Amount
+            Text
+            TextFont { font_size: px(18.) }
+            Node { position_type: PositionType::Absolute, right: px(1.), bottom: px(-1.) }
+        ]
     }
 }
 
-pub fn icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
+pub fn spawn(mut commands: Commands) {
+    commands.spawn_scene(bsn! {
+        Bar
+        Node {
+            justify_self: JustifySelf::Center,
+            align_self: AlignSelf::End,
+            margin: UiRect::bottom(px(MARGIN - GROW)),
+            padding: px(GROW),
+            column_gap: px(GAP),
+        }
+        Children [ {(0..SLOTS).map(slot).collect::<Vec<_>>()} ]
+    });
+}
+
+// Planks have no tile. They are drawn from blocks.
+fn icon_tile(item: Item, assets: &AssetServer) -> Option<Sprite> {
     let (sheet, x, y, size) = match item {
         Item::Feeder => ("factory.png", 3, 8, 44.),
         Item::Mill => ("factory.png", 3, 7, 44.),
         Item::Axe => ("town.png", 7, 10, 44.),
         Item::Wood => ("town.png", 10, 8, 40.),
-        Item::Planks => return planks(c, 0.),
+        Item::Planks => return None,
     };
-    c.spawn((
-        tile(&assets.load(sheet), x, y, 1, size),
-        Transform::from_xyz(0., 0., 2.),
-    ));
+    Some(tile(&assets.load(sheet), x, y, 1, size))
+}
+
+// An item on the ground.
+pub fn icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
+    match icon_tile(item, assets) {
+        Some(sprite) => {
+            c.spawn((sprite, Transform::from_xyz(0., 0., 2.)));
+        }
+        None => planks(c, 0.),
+    }
+}
+
+// The same picture in the bar.
+fn slot_icon(c: &mut ChildSpawnerCommands, item: Item, assets: &AssetServer) {
+    if let Some(Sprite {
+        image,
+        rect,
+        custom_size: Some(size),
+        ..
+    }) = icon_tile(item, assets)
+    {
+        c.spawn((
+            ImageNode {
+                image,
+                rect,
+                ..default()
+            },
+            Node {
+                width: px(size.x),
+                height: px(size.y),
+                ..default()
+            },
+        ));
+        return;
+    }
+    for overlap in [0., -1., -1.] {
+        c.spawn((
+            Node {
+                width: px(32.),
+                height: px(10.),
+                border: UiRect::axes(px(3.), px(2.)),
+                margin: px(overlap).top(),
+                ..default()
+            },
+            BorderColor::all(rgb(FRAME)),
+            BackgroundColor(rgb(0xffbe70)),
+        ));
+    }
 }
 
 pub fn show(
     mut commands: Commands,
     session: Res<Session>,
+    drag: Res<ItemDrag>,
     assets: Res<AssetServer>,
-    mut slots: Query<(Entity, &mut Slot, &mut Sprite)>,
-    mut labels: Query<&mut Text2d>,
+    windows: Query<&Window>,
+    mut slots: Query<(
+        &Slot,
+        Area,
+        &mut BackgroundColor,
+        &mut BorderColor,
+        &mut Outline,
+    )>,
+    mut icons: Query<(
+        Entity,
+        &ChildOf,
+        &mut Icon,
+        &mut UiTransform,
+        Has<GlobalZIndex>,
+    )>,
+    mut amounts: Query<(&ChildOf, &mut Text), With<Amount>>,
 ) {
     let hotbar = &session.0.hotbar;
-    for (entity, mut slot, mut sprite) in &mut slots {
-        let equipped = hotbar.equipped == Some(slot.index);
-        let size = Vec2::splat(if equipped { SLOT + 2. * GROW } else { SLOT });
-        if sprite.custom_size != Some(size) {
-            sprite.custom_size = Some(size);
-            sprite.color = block(0., 0., if equipped { 0xfff6b6 } else { 0x302432 }).color;
-        }
-        let stack = hotbar.slots[slot.index];
-        if slot.shown == stack {
-            continue;
-        }
-        let item = stack.map(|s| s.item);
-        if slot.shown.map(|s| s.item) != item {
-            if let Some(old) = slot.icon.take() {
-                commands.entity(old).despawn();
-            }
-            slot.icon = item.map(|item| {
-                commands
-                    .spawn((
-                        Transform::from_xyz(0., 1., 1.),
-                        Visibility::default(),
-                        ChildOf(entity),
-                    ))
-                    .with_children(|c| icon(c, item, &assets))
-                    .id()
-            });
-        }
-        if let Ok(mut label) = labels.get_mut(slot.count) {
-            label.0 = match stack {
-                Some(Stack {
-                    item: Item::Wood | Item::Planks,
-                    count,
-                }) => count.to_string(),
-                _ => String::new(),
-            };
-        }
-        slot.shown = stack;
+    let cursor = windows.single().ok().and_then(Window::cursor_position);
+    let dragged = drag.source().zip(cursor);
+    for (slot, _, mut face, mut frame, mut outline) in &mut slots {
+        let color = match dragged {
+            Some((source, _)) if source == slot.0 => 0x2a1f2a,
+            Some(_) if drag.hit == Some(slot.0) => 0x8f7078,
+            _ => FACE,
+        };
+        face.set_if_neq(BackgroundColor(rgb(color)));
+        let equipped = hotbar.equipped == Some(slot.0);
+        let color = rgb(if equipped { 0xfff6b6 } else { FRAME });
+        frame.set_if_neq(BorderColor::all(color));
+        outline.color = if equipped { color } else { Color::NONE };
     }
-}
-
-// Puts the dragged icon on the cursor, dims its slot and lights the one under it.
-pub fn show_drag(
-    drag: Res<ItemDrag>,
-    windows: Query<&Window>,
-    slots: Query<&Slot>,
-    mut faces: Query<&mut Sprite>,
-    mut icons: Query<&mut Transform>,
-) {
-    let dragged = drag.source().and_then(|source| {
-        let window = windows.single().ok()?;
-        Some((source, window.size(), window.cursor_position()?))
-    });
-    for slot in &slots {
-        let mut face = FACE;
-        let mut icon_at = Vec3::new(0., 1., 1.);
-        if let Some((source, window, cursor)) = dragged {
-            if source == slot.index {
-                face = 0x2a1f2a;
-                let d = cursor - slot_rect(window, source).center();
-                // Far enough forward to pass over every slot and count.
-                icon_at = Vec3::new(d.x, -d.y, 20.);
-            } else if slot_at(window, cursor) == Some(slot.index) {
-                face = 0x8f7078;
+    for (entity, parent, mut icon, mut t, raised) in &mut icons {
+        let Ok((slot, area, ..)) = slots.get(parent.0) else {
+            continue;
+        };
+        let item = hotbar.slots[slot.0].map(|s| s.item);
+        if icon.0 != item {
+            icon.0 = item;
+            let mut entity = commands.entity(entity);
+            entity.despawn_children();
+            if let Some(item) = item {
+                entity.with_children(|c| slot_icon(c, item, &assets));
             }
         }
-        if let Ok(mut sprite) = faces.get_mut(slot.face) {
-            sprite.color = block(0., 0., face).color;
+        // A dragged icon is on the cursor and passes over every slot and count.
+        let held_at = dragged.filter(|d| d.0 == slot.0).map(|d| d.1);
+        let at = held_at.map_or(LIFT, |cursor| cursor - rect(area).center());
+        t.set_if_neq(UiTransform::from_translation(Val2::px(at.x, at.y)));
+        if held_at.is_some() && !raised {
+            commands.entity(entity).insert(GlobalZIndex(1));
+        } else if held_at.is_none() && raised {
+            commands.entity(entity).remove::<GlobalZIndex>();
         }
-        if let Some(mut t) = slot.icon.and_then(|id| icons.get_mut(id).ok()) {
-            t.translation = icon_at;
-        }
+    }
+    for (parent, mut text) in &mut amounts {
+        let Ok((slot, ..)) = slots.get(parent.0) else {
+            continue;
+        };
+        text.set_if_neq(Text(match hotbar.slots[slot.0] {
+            Some(Stack {
+                item: Item::Wood | Item::Planks,
+                count,
+            }) => count.to_string(),
+            _ => String::new(),
+        }));
     }
 }
 
@@ -219,9 +254,16 @@ pub fn equip(
     mouse: Res<ButtonInput<MouseButton>>,
     wheel: Res<AccumulatedMouseScroll>,
     windows: Query<&Window>,
+    bars: Query<Area, With<Bar>>,
+    slots: Query<(&Slot, Area)>,
 ) {
     use KeyCode::*;
     let Ok(window) = windows.single() else { return };
+    let cursor = window.cursor_position();
+    let under = |area| cursor.is_some_and(|p| rect(area).contains(p));
+    let hit = slots.iter().find(|s| under(s.1)).map(|s| s.0.0);
+    drag.hit = hit;
+    drag.over_bar = bars.iter().any(under);
     drag.cancelled = false;
     if !window.focused {
         drag.press = None;
@@ -244,8 +286,6 @@ pub fn equip(
             session.0.equip(i);
         }
     }
-    let cursor = window.cursor_position();
-    let hit = cursor.and_then(|p| slot_at(window.size(), p));
     let item_in = |session: &Session, i: usize| session.0.hotbar.slots[i].map(|s| s.item);
     if mouse.just_pressed(MouseButton::Left) {
         drag.press = hit.zip(cursor).map(|(slot, at)| Press {
@@ -305,40 +345,93 @@ fn slots_scrolled(unit: MouseScrollUnit, y: f32, macos: bool) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use bevy::camera::CameraUpdateSystems;
+    use bevy::input::touch::Touches;
+    use bevy::input_focus::InputFocusPlugin;
+    use bevy::picking::{InteractionPlugin, PickingPlugin};
+    use bevy::render::{camera::camera_system, texture::ManualTextureViews};
+    use bevy::scene::ScenePlugin;
+    use bevy::text::TextPlugin;
+    use bevy::ui::UiPlugin;
+
+    // The bar laid out in a window of 800 by 600, without its systems in Update.
+    pub fn app() -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            WindowPlugin {
+                primary_window: Some(Window {
+                    focused: true,
+                    resolution: (800, 600).into(),
+                    ..default()
+                }),
+                ..default()
+            },
+            ImagePlugin::default(),
+            TextPlugin,
+            UiPlugin,
+            ScenePlugin,
+            // The engine's interface does not run without these.
+            (InputFocusPlugin, PickingPlugin, InteractionPlugin),
+        ))
+        .init_asset::<TextureAtlasLayout>()
+        .init_resource::<Touches>()
+        .init_resource::<ManualTextureViews>()
+        .add_systems(PostUpdate, camera_system.in_set(CameraUpdateSystems))
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<AccumulatedMouseScroll>()
+        .init_resource::<ItemDrag>()
+        .insert_resource(Session(Game::new()))
+        .add_systems(Startup, spawn);
+        app.world_mut().spawn(Camera2d);
+        app.update();
+        let mut windows = app.world_mut().query_filtered::<Entity, With<Window>>();
+        let window = windows.single(app.world()).unwrap();
+        (app, window)
+    }
+
+    fn rects(app: &mut App) -> (Rect, Vec<Rect>) {
+        let world = app.world_mut();
+        let bar = world.query_filtered::<Area, With<Bar>>().single(world);
+        let bar = rect(bar.unwrap());
+        let mut slots = world.query::<(&Slot, Area)>();
+        let mut slots: Vec<_> = slots.iter(world).map(|(s, a)| (s.0, rect(a))).collect();
+        slots.sort_by_key(|s| s.0);
+        (bar, slots.into_iter().map(|s| s.1).collect())
+    }
 
     #[test]
-    fn slot_geometry_is_centered_and_the_bar_covers_the_gaps() {
-        let window = Vec2::new(800., 600.);
-        assert_eq!(slot_rect(window, 0), Rect::new(166., 528., 226., 588.));
-        assert_eq!(slot_rect(window, 6).max.x, 800. - 166.);
-        assert_eq!(slot_at(window, Vec2::new(196., 558.)), Some(0));
-        assert_eq!(slot_at(window, Vec2::new(604., 558.)), Some(6));
-        let gap = Vec2::new(230., 558.);
-        assert_eq!(slot_at(window, gap), None);
-        assert!(over_bar(window, gap));
-        assert!(!over_bar(window, Vec2::new(150., 558.)));
-        assert!(!over_bar(window, Vec2::new(400., 520.)));
+    fn the_bar_is_centered_and_covers_the_gaps() {
+        let (mut app, window) = app();
+        let (bar, slots) = rects(&mut app);
+        assert_eq!(bar, Rect::new(163., 525., 637., 591.));
+        assert_eq!(slots[0], Rect::new(166., 528., 226., 588.));
+        assert_eq!(slots[6], Rect::new(574., 528., 634., 588.));
+        app.add_systems(Update, equip);
+        for (x, y, hit, over_bar) in [
+            (196., 558., Some(0), true),
+            (604., 558., Some(6), true),
+            (230., 558., None, true),
+            (150., 558., None, false),
+            (400., 520., None, false),
+        ] {
+            let mut window = app.world_mut().get_mut::<Window>(window).unwrap();
+            window.set_cursor_position(Some(Vec2::new(x, y)));
+            app.update();
+            let drag = app.world().resource::<ItemDrag>();
+            assert_eq!((drag.hit, drag.over_bar), (hit, over_bar), "{x},{y}");
+        }
     }
 
     #[test]
     fn keys_clicks_and_scrolling_equip_slots() {
-        let mut app = App::new();
-        app.init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<AccumulatedMouseScroll>()
-            .init_resource::<ItemDrag>()
-            .insert_resource(Session(Game::new()))
-            .add_systems(Update, equip);
-        let window = app
-            .world_mut()
-            .spawn(Window {
-                focused: true,
-                resolution: (800, 600).into(),
-                ..default()
-            })
-            .id();
+        let (mut app, window) = app();
+        app.add_systems(Update, equip);
+        let (_, slots) = rects(&mut app);
         // Run one frame, then forget its edges and scrolling.
         let frame = |app: &mut App| {
             app.update();
@@ -356,7 +449,7 @@ mod tests {
         };
         let mouse = |app: &mut App, slot: usize, pressed: bool| {
             let world = app.world_mut();
-            let at = slot_rect(Vec2::new(800., 600.), slot).center();
+            let at = slots[slot].center();
             world
                 .get_mut::<Window>(window)
                 .unwrap()
@@ -435,39 +528,46 @@ mod tests {
 
     #[test]
     fn the_whole_bar_fits_the_smallest_window() {
-        let window = Vec2::new(MIN_WINDOW_WIDTH, 360.);
-        assert!(slot_rect(window, 0).min.x >= GROW);
-        assert!(slot_rect(window, SLOTS - 1).max.x <= window.x - GROW);
+        let (mut app, window) = app();
+        let mut small = app.world_mut().get_mut::<Window>(window).unwrap();
+        // Also on a display with two physical pixels for each logical one.
+        small.resolution.set_scale_factor_override(Some(2.));
+        small.resolution.set(MIN_WINDOW_WIDTH, 360.);
+        app.world_mut().write_message(bevy::window::WindowResized {
+            window,
+            width: MIN_WINDOW_WIDTH,
+            height: 360.,
+        });
+        app.update();
+        let bar = rects(&mut app).0;
+        assert_eq!(bar.min, Vec2::new(MARGIN - GROW, 360. - BAR_HEIGHT));
+        assert_eq!(bar.max.x, MIN_WINDOW_WIDTH - MARGIN + GROW);
     }
 
     #[test]
     fn display_follows_the_hotbar() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Image>()
-            .init_resource::<ItemDrag>()
-            .insert_resource(Session(Game::new()))
-            .add_systems(Startup, spawn)
-            .add_systems(Update, (show, show_drag).chain());
+        let (mut app, window) = app();
+        app.add_systems(Update, show);
         app.update();
-        // The icon entity, count text and highlight of one slot.
-        let slot = |app: &mut App, index: usize| {
-            let world = app.world_mut();
-            let (slot, sprite) = world
-                .query::<(&Slot, &Sprite)>()
-                .iter(world)
-                .find(|(slot, _)| slot.index == index)
+        // The parts of a picture, the count, the highlight and the face of one slot.
+        let slot = |app: &App, index: usize| {
+            let world = app.world();
+            let slot = world
+                .iter_entities()
+                .find(|e| e.get::<Slot>().is_some_and(|s| s.0 == index))
                 .unwrap();
-            let (icon, count, size) = (slot.icon, slot.count, sprite.custom_size.unwrap().x);
+            let parts = slot.get::<Children>().unwrap();
+            let (icon, amount) = (parts[0], parts[2]);
+            let pictures = world.get::<Children>(icon).map(|c| c.to_vec());
             (
-                icon,
-                world.get::<Text2d>(count).unwrap().0.clone(),
-                size > SLOT,
+                pictures.unwrap_or_default(),
+                world.get::<Text>(amount).unwrap().0.clone(),
+                slot.get::<Outline>().unwrap().color != Color::NONE,
             )
         };
-        let (feeder, count, equipped) = slot(&mut app, 0);
-        assert!(feeder.is_some() && count.is_empty() && !equipped);
-        assert_eq!(slot(&mut app, 2), (None, String::new(), false));
+        let (feeder, count, equipped) = slot(&app, 0);
+        assert!(feeder.len() == 1 && count.is_empty() && !equipped);
+        assert_eq!(slot(&app, 2), (vec![], String::new(), false));
 
         let hotbar = |app: &mut App, change: fn(&mut hotbar::Hotbar)| {
             change(&mut app.world_mut().resource_mut::<Session>().0.hotbar);
@@ -477,67 +577,62 @@ mod tests {
             h.add(Item::Wood, 3);
             h.equip(2);
         });
-        let (wood, count, equipped) = slot(&mut app, 2);
-        assert!(wood.is_some() && equipped);
+        let (wood, count, equipped) = slot(&app, 2);
+        assert!(wood.len() == 1 && equipped);
         assert_eq!(count, "3");
-        assert_eq!(slot(&mut app, 0).0, feeder);
+        assert_eq!(slot(&app, 0).0, feeder);
 
         hotbar(&mut app, |h| {
             h.add(Item::Wood, 2);
             h.equip(0);
         });
-        assert_eq!(slot(&mut app, 2), (wood, "5".into(), false));
-        assert!(slot(&mut app, 0).2);
+        assert_eq!(slot(&app, 2), (wood.clone(), "5".into(), false));
+        assert!(slot(&app, 0).2);
 
         hotbar(&mut app, |h| {
             h.take(Item::Wood);
         });
-        assert_eq!(slot(&mut app, 2), (None, String::new(), false));
-        assert!(app.world().get_entity(wood.unwrap()).is_err());
+        assert_eq!(slot(&app, 2), (vec![], String::new(), false));
+        assert!(app.world().get_entity(wood[0]).is_err());
 
-        // A dragged icon follows the cursor from its slot, which dims, over a lit target.
-        let window = Vec2::new(800., 600.);
-        let mut cursor = Window {
-            resolution: window.as_uvec2().into(),
-            ..default()
+        // A dragged icon is on the cursor and its slot dims, over a lit target.
+        let (_, slots) = rects(&mut app);
+        let middle = |app: &App| {
+            let node = app.world().entity(feeder[0]);
+            rect(node.components::<Area>()).center()
         };
-        cursor.set_cursor_position(Some(slot_rect(window, 4).center()));
-        app.world_mut().spawn(cursor);
-        app.world_mut().resource_mut::<ItemDrag>().press = Some(Press {
+        assert_eq!(middle(&app), slots[0].center() + LIFT);
+        let faces = |app: &mut App| {
+            let world = app.world_mut();
+            let mut faces = world.query::<(&Slot, &BackgroundColor)>();
+            let mut faces: Vec<_> = faces.iter(world).map(|(s, f)| (s.0, f.0)).collect();
+            faces.sort_by_key(|f| f.0);
+            faces
+        };
+        let plain = faces(&mut app);
+        let mut w = app.world_mut().get_mut::<Window>(window).unwrap();
+        w.set_cursor_position(Some(slots[4].center()));
+        let mut drag = app.world_mut().resource_mut::<ItemDrag>();
+        drag.hit = Some(4);
+        drag.press = Some(Press {
             slot: 0,
-            at: slot_rect(window, 0).center(),
+            at: slots[0].center(),
             item: Some(Item::Feeder),
             moved: true,
         });
         app.update();
-        let icon_at = |app: &App| {
-            app.world()
-                .get::<Transform>(feeder.unwrap())
-                .unwrap()
-                .translation
-        };
-        assert_eq!(icon_at(&app), Vec3::new(4. * SPACING, 0., 20.));
-        let mut faces = [0, 4].map(|index| {
-            let world = app.world_mut();
-            let face = world
-                .query::<&Slot>()
-                .iter(world)
-                .find(|s| s.index == index)
-                .unwrap()
-                .face;
-            world.get::<Sprite>(face).unwrap().color
-        });
-        assert!(faces.iter().all(|&c| c != block(0., 0., FACE).color));
-        faces.reverse();
-        assert_ne!(faces[0], faces[1]);
+        assert_eq!(middle(&app), slots[4].center());
+        let lit = faces(&mut app);
+        let changed: Vec<usize> = (0..SLOTS).filter(|&i| lit[i] != plain[i]).collect();
+        assert_eq!(changed, [0, 4]);
+        assert_ne!(lit[0], lit[4]);
         app.world_mut().resource_mut::<ItemDrag>().press = None;
         app.update();
-        assert_eq!(icon_at(&app), Vec3::new(0., 1., 1.));
+        assert_eq!(middle(&app), slots[0].center() + LIFT);
+        assert_eq!(faces(&mut app), plain);
 
         hotbar(&mut app, |h| h.add(Item::Planks, 1));
-        let (planks, count, _) = slot(&mut app, 2);
-        assert_eq!(count, "1");
-        let parts = app.world().get::<Children>(planks.unwrap()).unwrap();
-        assert_eq!(parts.len(), 6);
+        let (planks, count, _) = slot(&app, 2);
+        assert_eq!((planks.len(), count.as_str()), (3, "1"));
     }
 }
