@@ -1,0 +1,111 @@
+# Rocks, and the bronze ore on some of them. The pickaxe breaks a rock in four hits, the axe does not.
+# Put down the second feeder and the furnace, and drag a belt between them. E at a feeder loads what
+# the machine at the other end uses. Hold a resource to load that one instead: what the machine
+# cannot use falls on the ground beside it.
+clear -9,-6 9,6
+player 0,-2
+bronze-rock 1,-2
+rock -1,-4 3,-4 -7,2
+bronze-rock 5,-4 -7,-3
+tree 7,-2 -5,-4
+give axe
+give pickaxe
+give furnace
+give wood 3
+feeder -3,3
+mill 3,3
+belt mill
+---
+# The axe fits no rock.
+press 3
+point 1,-2
+expect cursor default
+click
+wait 0.5
+press 4
+expect holding pickaxe
+expect cursor crosshair
+snap aiming
+click
+wait 0.2
+snap hit
+wait 0.3
+click
+wait 0.5
+click
+wait 0.5
+expect bronze-rock 1,-2 standing
+click
+wait 0.22
+snap breaking
+wait 0.6
+expect bronze-rock 1,-2 felled
+expect loot 4
+snap loot
+walk 0.9,-2
+wait 0.5
+expect bronze-ore 3
+expect stone 1
+press 5
+expect holding furnace
+click 3,-1
+expect furnace at 3,-1
+# The second feeder is still in the bar.
+press 1
+point -3,0
+wait 0.1
+snap second-feeder
+click
+expect feeder at -3,0
+expect feeder at -3,3
+drag -3,0 2,0 2,-1 3,-1
+expect furnace belt 6
+expect mill belt 5
+walk -2,-2 -3,-1
+# The stone first, so that it is in front of the ore.
+press 8
+expect holding stone
+press E
+expect stone 0
+press 8
+press E
+expect bronze-ore 0
+expect wood 3
+wait 0.1
+snap loaded
+walk -4.5,-1 -4.5,3
+press E
+expect wood 0
+wait 3
+snap two-belts
+until loot 1
+wait 0.5
+snap fallen
+until furnace working
+wait 0.5
+snap smelting
+until furnace ready 3
+until mill ready 6
+expect feeder bronze-ore 0
+expect feeder wood 0
+expect loot 1
+walk -4.5,-2 3,-2
+snap done
+press E
+wait 1
+expect bronze-bar 3
+expect furnace ready 0
+# The fallen stone flies to a player who comes close.
+walk 4,-2
+wait 1
+expect stone 1
+# Moving the furnace cuts only its own belt.
+press 5
+point 5,0
+wait 0.1
+snap moving
+click
+expect furnace at 5,0
+expect furnace belt 0
+expect mill belt 5
+snap end

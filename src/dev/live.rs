@@ -4,7 +4,7 @@ use super::stage::FRAME;
 use super::*;
 use bevy::input::keyboard::Key;
 use pause::GameState;
-use simulation::{REACH, SOLID_GAP, TREE_GAP};
+use simulation::{REACH, SOLID_GAP};
 use std::path::{Path, PathBuf};
 
 pub const KEYS: &str = "\
@@ -191,11 +191,11 @@ fn overlay(
     }
 
     let solid = Color::srgb(1., 0.35, 0.3);
-    for &tile in g.standing().iter().flatten().chain(&g.line.route.0) {
+    for tile in g.factory.tiles() {
         gizmos.rect_2d(pos(tile), Vec2::splat(2. * SOLID_GAP * TILE), solid);
     }
-    for tree in g.trees.iter().filter(|t| t.cooldown == 0.) {
-        gizmos.circle_2d(pos(tree.at), TREE_GAP * TILE, solid);
+    for source in g.sources.iter().filter(|s| s.stands()) {
+        gizmos.circle_2d(pos(source.at), source.kind.spec().gap * TILE, solid);
     }
     let player = pos(g.player);
     gizmos.circle_2d(player, REACH * TILE, Color::srgb(0.4, 0.9, 1.));
@@ -288,13 +288,15 @@ mod tests {
             .world_mut()
             .resource_mut::<Session>()
             .0
-            .line
-            .stored = 5;
+            .factory
+            .machines[0]
+            .stock
+            .add(Item::Wood, 5);
         for _ in 0..10 {
             stage.frame(FRAME, vec![]);
         }
         tap(&mut stage, KeyCode::KeyP);
-        let front = |stage: &Stage| stage.game().line.logs[0];
+        let front = |stage: &Stage| stage.game().belt().cargo[0].ticks;
         let paused = front(&stage);
         for _ in 0..30 {
             stage.frame(FRAME, vec![]);
@@ -323,7 +325,7 @@ mod tests {
     fn a_restart_replaces_the_game_and_its_sprites() {
         let mut stage = stage(Some(Scenario::path("production-line")));
         let before = sprites(&mut stage);
-        let stored = stage.game().line.stored;
+        let stored = stage.game().stored();
         tap(&mut stage, KeyCode::KeyO);
         tap(&mut stage, KeyCode::KeyP);
         stage
@@ -331,27 +333,30 @@ mod tests {
             .world_mut()
             .resource_mut::<Session>()
             .0
-            .line
-            .stored += 100;
+            .factory
+            .machines[0]
+            .stock
+            .add(Item::Wood, 100);
         stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, true)]);
-        assert_eq!(stage.game().line.stored, stored);
+        assert_eq!(stage.game().stored(), stored);
         // Holding the key repeats the press without another restart.
         stage
             .app()
             .world_mut()
             .resource_mut::<Session>()
             .0
-            .line
+            .factory
+            .machines[1]
             .ready = 9;
         stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, true)]);
-        assert_eq!(stage.game().line.ready, 9);
+        assert_eq!(stage.game().mill().ready, 9);
         stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, false)]);
         assert_eq!(sprites(&mut stage), before);
         assert!(!clock(&mut stage).is_paused());
         assert_eq!(clock(&mut stage).relative_speed_f64(), 2.);
 
         // In the middle of a belt drag.
-        let machine = stage.game().machines[0].unwrap();
+        let machine = stage.game().spots()[0].unwrap();
         let from = stage.screen(machine).unwrap();
         let to = stage.screen(Point(machine.0, machine.1 - 2.)).unwrap();
         stage.frame(FRAME, vec![Input::Cursor(Some(from))]);
@@ -386,16 +391,18 @@ mod tests {
             *stage.world().resource::<State<GameState>>().get() == GameState::Paused
         };
         let line = |stage: &Stage| {
-            let line = &stage.game().line;
-            (line.logs.clone(), line.elapsed, line.stored)
+            let g = stage.game();
+            (g.belt().cargo.clone(), g.mill().elapsed, g.stored())
         };
         stage
             .app()
             .world_mut()
             .resource_mut::<Session>()
             .0
-            .line
-            .stored = 5;
+            .factory
+            .machines[0]
+            .stock
+            .add(Item::Wood, 5);
         for _ in 0..60 {
             stage.frame(FRAME, vec![]);
         }
@@ -434,10 +441,10 @@ mod tests {
         let mut stage = stage(Some(path.clone()));
         fs::write(&path, "empty\nfly\n").unwrap();
         tap(&mut stage, KeyCode::Backspace);
-        assert_eq!(stage.game().machines[0], Some(FEEDER));
+        assert_eq!(stage.game().spots()[0], Some(FEEDER));
         fs::write(&path, "empty\n").unwrap();
         tap(&mut stage, KeyCode::Backspace);
-        assert_eq!(stage.game().machines[0], None);
+        assert_eq!(stage.game().spots()[0], None);
         fs::remove_file(path).unwrap();
     }
 }

@@ -1,45 +1,94 @@
-// How a tree shakes when it is hit, tips over when it is felled and grows back. Only looks:
-// `Game` decides what stands.
+// How trees and rocks look: how they shake when hit, break and come back. Only looks: `Game`
+// decides what stands.
 use super::*;
-use crate::simulation::noise;
+use crate::catalog::SourceKind;
+use crate::simulation::{Source, noise};
 use bevy::animation::{AnimatedBy, AnimationTargetId, animated_field};
 use bevy::curve::adaptors::LinearReparamCurve;
 use std::f32::consts::FRAC_PI_2;
 
-// The foot of the trunk, above the bottom of the art: two of its 32 rows.
-const FOOT: f32 = 2. / 32.;
+// The foot of every source, above the bottom of its art: two rows of 16 for each tile.
+const FOOT: f32 = 2. / 16.;
 
 #[derive(Component)]
-pub struct TreeSprite {
+pub struct SourceSprite {
     index: usize,
     standing: bool,
     hits: u32,
 }
 
-// The eastern woods have turned, and a few trees elsewhere.
-pub fn gold(index: usize, at: Point) -> bool {
-    at.0 + at.1 > 10. || index % 7 == 2
+// Its art moves in the wind. See src/wind.rs.
+#[derive(Component)]
+pub struct Sways;
+
+pub struct Look {
+    // The sheet, and the column and row of the top of the art.
+    art: (&'static str, u32, u32),
+    // The colors of what flies off.
+    pub splinters: [u32; 3],
+    // The two colors of its crown, if it has one.
+    pub leaves: Option<[u32; 2]>,
 }
 
-// The two colors of its crown.
-pub fn leaves(index: usize, at: Point) -> [u32; 2] {
-    if gold(index, at) {
-        [0xfdbe53, 0xe38628]
-    } else {
-        [0x84c669, 0x479f4a]
+pub fn look(kind: SourceKind, index: usize, at: Point) -> Look {
+    const STONE: [u32; 3] = [0xc0cbdc, 0x8b9bb4, 0x5a6988];
+    match kind {
+        SourceKind::Tree => {
+            // The eastern woods have turned, and a few trees elsewhere.
+            let gold = at.0 + at.1 > 10. || index % 7 == 2;
+            Look {
+                art: ("town.png", if gold { 3 } else { 4 }, 0),
+                splinters: [0xeaa56c, 0xbd6c4a, 0x763b36],
+                leaves: Some(if gold {
+                    [0xfdbe53, 0xe38628]
+                } else {
+                    [0x84c669, 0x479f4a]
+                }),
+            }
+        }
+        SourceKind::Rock => Look {
+            art: ("delve.png", 0, 0),
+            splinters: STONE,
+            leaves: None,
+        },
+        SourceKind::BronzeRock => Look {
+            art: ("delve.png", 1, 0),
+            splinters: [0xffd896, 0xe38628, STONE[1]],
+            leaves: None,
+        },
     }
 }
 
-// Shared by every tree. A tree only has a player while it shakes, falls or grows.
+// To the left and to the right.
+#[derive(Clone, Copy)]
+struct Sides([AnimationNodeIndex; 2]);
+
+// Shared by every source. One only has a player while it shakes, breaks or grows.
 #[derive(Resource)]
 struct Animations {
     graph: Handle<AnimationGraph>,
     target: AnimationTargetId,
-    shake_left: AnimationNodeIndex,
-    shake_right: AnimationNodeIndex,
-    fall_left: AnimationNodeIndex,
-    fall_right: AnimationNodeIndex,
+    shake: Sides,
+    fall: Sides,
+    jolt: Sides,
+    crumble: AnimationNodeIndex,
     grow: AnimationNodeIndex,
+}
+
+impl Animations {
+    fn hit(&self, kind: SourceKind) -> Sides {
+        match kind {
+            SourceKind::Tree => self.shake,
+            SourceKind::Rock | SourceKind::BronzeRock => self.jolt,
+        }
+    }
+
+    fn broken(&self, kind: SourceKind) -> Sides {
+        match kind {
+            SourceKind::Tree => self.fall,
+            SourceKind::Rock | SourceKind::BronzeRock => Sides([self.crumble; 2]),
+        }
+    }
 }
 
 pub fn plugin(app: &mut App) {
@@ -47,19 +96,31 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, animate.after(play));
 }
 
+pub fn spawn(commands: &mut Commands, index: usize, source: &Source, assets: &AssetServer) {
+    let look = look(source.kind, index, source.at);
+    let (sheet, x, y) = look.art;
+    let tall = source.kind.spec().tall as u32;
+    let sprite = tile(&assets.load(sheet), x, y, tall, TILE);
+    let mut entity = commands.spawn(bundle(index, source, sprite));
+    if look.leaves.is_some() {
+        entity.insert(Sways);
+    }
+}
+
 // The sprite pivots on its foot, so that it tips and grows from there.
-pub fn bundle(index: usize, tree: &simulation::Tree, sprite: Sprite) -> impl Bundle {
-    let standing = tree.cooldown == 0.;
-    let foot = pos(tree.at) + Vec2::Y * (TREE_RISE - (1. - 2. * FOOT)) * TILE;
+fn bundle(index: usize, source: &Source, sprite: Sprite) -> impl Bundle {
+    let spec = source.kind.spec();
+    let standing = source.stands();
+    let foot = pos(source.at) + Vec2::Y * (spec.rise - spec.tall / 2. + FOOT) * TILE;
     (
-        TreeSprite {
+        SourceSprite {
             index,
             standing,
-            hits: tree.hits,
+            hits: source.hits,
         },
         sprite,
-        Anchor(Vec2::new(0., FOOT - 0.5)),
-        Transform::from_translation(foot.extend(50. - tree.at.1)),
+        Anchor(Vec2::new(0., FOOT / spec.tall - 0.5)),
+        Transform::from_translation(foot.extend(50. - source.at.1)),
         if standing {
             Visibility::Visible
         } else {
@@ -77,14 +138,14 @@ fn ease<T: Ease + Clone>(from: T, to: T, seconds: f32, function: EaseFunction) -
         .expect("easing curves are bounded")
 }
 
-// Jolts away from the hit, swings back past upright and settles.
-fn shake(target: AnimationTargetId, side: f32) -> AnimationClip {
+// Jolts this many degrees away from the hit, swings back past upright and settles.
+fn shake(target: AnimationTargetId, side: f32, most: f32) -> AnimationClip {
     use EaseFunction::*;
-    let lean = |degrees: f32| Quat::from_rotation_z(-side * degrees.to_radians());
-    let jolt = ease(lean(0.), lean(7.), 0.04, QuadraticOut)
-        .chain(ease(lean(7.), lean(-4.), 0.08, QuadraticInOut))
-        .and_then(|c| c.chain(ease(lean(-4.), lean(2.), 0.07, QuadraticInOut)))
-        .and_then(|c| c.chain(ease(lean(2.), lean(0.), 0.06, QuadraticInOut)))
+    let lean = |part: f32| Quat::from_rotation_z(-side * (most * part).to_radians());
+    let jolt = ease(lean(0.), lean(1.), 0.04, QuadraticOut)
+        .chain(ease(lean(1.), lean(-0.57), 0.08, QuadraticInOut))
+        .and_then(|c| c.chain(ease(lean(-0.57), lean(0.29), 0.07, QuadraticInOut)))
+        .and_then(|c| c.chain(ease(lean(0.29), lean(0.), 0.06, QuadraticInOut)))
         .expect("the stretches are bounded");
     let mut clip = AnimationClip::default();
     clip.add_curve_to_target(
@@ -119,6 +180,21 @@ fn fall(target: AnimationTargetId, side: f32) -> AnimationClip {
     clip
 }
 
+// Bursts outward, then sinks flat into the ground.
+fn crumble(target: AnimationTargetId) -> AnimationClip {
+    use EaseFunction::*;
+    let wide = Vec3::new(1.15, 0.8, 1.);
+    let size = ease(Vec3::ONE, wide, 0.06, QuadraticOut)
+        .chain(ease(wide, Vec3::new(0.7, 0., 1.), 0.14, QuadraticIn))
+        .expect("the stretches are bounded");
+    let mut clip = AnimationClip::default();
+    clip.add_curve_to_target(
+        target,
+        AnimatableCurve::new(animated_field!(Transform::scale), size),
+    );
+    clip
+}
+
 fn grow(target: AnimationTargetId) -> AnimationClip {
     let mut clip = AnimationClip::default();
     let size = ease(Vec3::ZERO, Vec3::ONE, 0.5, EaseFunction::BackOut);
@@ -134,13 +210,17 @@ fn load(
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
-    let target = AnimationTargetId::from_name(&Name::new("tree"));
+    let target = AnimationTargetId::from_name(&Name::new("source"));
     let (graph, nodes) = AnimationGraph::from_clips(
         [
-            shake(target, -1.),
-            shake(target, 1.),
+            shake(target, -1., 7.),
+            shake(target, 1., 7.),
             fall(target, -1.),
             fall(target, 1.),
+            // A rock is heavy.
+            shake(target, -1., 3.),
+            shake(target, 1., 3.),
+            crumble(target),
             grow(target),
         ]
         .map(|c| clips.add(c)),
@@ -148,19 +228,19 @@ fn load(
     commands.insert_resource(Animations {
         graph: graphs.add(graph),
         target,
-        shake_left: nodes[0],
-        shake_right: nodes[1],
-        fall_left: nodes[2],
-        fall_right: nodes[3],
-        grow: nodes[4],
+        shake: Sides([nodes[0], nodes[1]]),
+        fall: Sides([nodes[2], nodes[3]]),
+        jolt: Sides([nodes[4], nodes[5]]),
+        crumble: nodes[6],
+        grow: nodes[7],
     });
 }
 
 // Away from the player. From straight above or below, neither side is further away.
-fn falls_right(tree: Point, player: Point) -> bool {
-    let aside = tree.0 - player.0;
+fn falls_right(source: Point, player: Point) -> bool {
+    let aside = source.0 - player.0;
     if aside.abs() < 0.25 {
-        noise(tree.0 as i32, tree.1 as i32) & 1 == 0
+        noise(source.0 as i32, source.1 as i32) & 1 == 0
     } else {
         aside > 0.
     }
@@ -170,31 +250,31 @@ fn animate(
     mut commands: Commands,
     session: Res<Session>,
     animations: Res<Animations>,
-    mut trees: Query<(
+    mut sprites: Query<(
         Entity,
-        &mut TreeSprite,
+        &mut SourceSprite,
         &mut Transform,
         &mut Visibility,
         Option<&AnimationPlayer>,
     )>,
 ) {
-    for (entity, mut sprite, mut t, mut visible, player) in &mut trees {
-        let tree = &session.0.trees[sprite.index];
-        let standing = tree.cooldown == 0.;
-        let hit = standing && tree.hits > sprite.hits;
-        sprite.hits = tree.hits;
+    for (entity, mut sprite, mut t, mut visible, player) in &mut sprites {
+        let source = &session.0.sources[sprite.index];
+        let standing = source.stands();
+        let hit = standing && source.hits > sprite.hits;
+        sprite.hits = source.hits;
         if sprite.standing != standing || hit {
             sprite.standing = standing;
             (t.rotation, t.scale) = (Quat::IDENTITY, Vec3::ONE);
             *visible = Visibility::Visible;
             let mut player = AnimationPlayer::default();
-            let right = falls_right(tree.at, session.0.player);
-            player.play(match (hit, standing, right) {
-                (true, _, false) => animations.shake_left,
-                (true, _, true) => animations.shake_right,
-                (_, true, _) => animations.grow,
-                (_, false, false) => animations.fall_left,
-                (_, false, true) => animations.fall_right,
+            let side = usize::from(falls_right(source.at, session.0.player));
+            player.play(if hit {
+                animations.hit(source.kind).0[side]
+            } else if standing {
+                animations.grow
+            } else {
+                animations.broken(source.kind).0[side]
             });
             commands.entity(entity).insert((
                 player,
@@ -225,10 +305,10 @@ mod tests {
 
     const STEP: f32 = 0.05;
 
-    fn app() -> (App, Entity) {
+    fn app(kind: SourceKind) -> (App, Entity) {
         let mut game = simulation::test_game();
-        game.trees.clear();
-        game.plant(3, 0);
+        game.sources.clear();
+        game.put(kind, 3, 0);
         game.player = Point(2., 0.);
         let mut app = App::new();
         app.add_plugins((
@@ -243,7 +323,7 @@ mod tests {
         .add_plugins(plugin);
         let tree = app
             .world_mut()
-            .spawn(bundle(0, &game.trees[0], Sprite::default()))
+            .spawn(bundle(0, &game.sources[0], Sprite::default()))
             .id();
         app.insert_resource(Session(game, None));
         app.update();
@@ -252,7 +332,7 @@ mod tests {
 
     // The size and lean of the tree after each step, while it is drawn.
     fn watch(app: &mut App, tree: Entity, cooldown: f32) -> Vec<(f32, f32)> {
-        app.world_mut().resource_mut::<Session>().0.trees[0].cooldown = cooldown;
+        app.world_mut().resource_mut::<Session>().0.sources[0].cooldown = cooldown;
         (0..20)
             .filter_map(|_| {
                 app.update();
@@ -265,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_felled_tree_tips_away_from_the_player_and_grows_back_with_an_overshoot() {
-        let (mut app, tree) = app();
+        let (mut app, tree) = app(SourceKind::Tree);
         let resting = *app.world().get::<Transform>(tree).unwrap();
 
         let fall = watch(&mut app, tree, 40.);
@@ -284,10 +364,10 @@ mod tests {
 
     #[test]
     fn a_hit_shakes_the_tree_and_leaves_it_standing() {
-        let (mut app, tree) = app();
+        let (mut app, tree) = app(SourceKind::Tree);
         let resting = *app.world().get::<Transform>(tree).unwrap();
-        for hits in 1..simulation::CHOPS {
-            app.world_mut().resource_mut::<Session>().0.trees[0].hits = hits;
+        for hits in 1..SourceKind::Tree.spec().hits {
+            app.world_mut().resource_mut::<Session>().0.sources[0].hits = hits;
             let shake = watch(&mut app, tree, 0.);
             assert_eq!(shake.len(), 20);
             // Away from the player first, then back past upright.
@@ -297,6 +377,21 @@ mod tests {
             assert_eq!(*app.world().get::<Transform>(tree).unwrap(), resting);
             assert!(app.world().get::<AnimationPlayer>(tree).is_none());
         }
+    }
+
+    #[test]
+    fn a_rock_only_jolts_and_crumbles_where_it_stands() {
+        let (mut app, rock) = app(SourceKind::Rock);
+        let resting = *app.world().get::<Transform>(rock).unwrap();
+        app.world_mut().resource_mut::<Session>().0.sources[0].hits = 1;
+        let jolt = watch(&mut app, rock, 0.);
+        let most = jolt.iter().map(|t| t.1.abs()).fold(0., f32::max);
+        assert!(most > 0.01 && most < 0.06, "{most}");
+        let crumble = watch(&mut app, rock, 90.);
+        assert!((2..=5).contains(&crumble.len()), "{}", crumble.len());
+        assert!(crumble.iter().all(|t| t.1 == 0.));
+        watch(&mut app, rock, 0.);
+        assert_eq!(*app.world().get::<Transform>(rock).unwrap(), resting);
     }
 
     #[test]

@@ -419,13 +419,13 @@ mod tests {
         tap(&mut stage, pad, RightTrigger);
         point(&mut stage, pad, FEEDER);
         tap(&mut stage, pad, South);
-        assert_eq!(stage.game().machines[0], Some(FEEDER));
+        assert_eq!(stage.game().spots()[0], Some(FEEDER));
         for _ in 0..2 {
             tap(&mut stage, pad, RightTrigger);
         }
         point(&mut stage, pad, MACHINE);
         tap(&mut stage, pad, RightTrigger2);
-        assert_eq!(stage.game().machines[1], Some(MACHINE));
+        assert_eq!(stage.game().spots()[1], Some(MACHINE));
 
         // The press lasts one frame while the button is held.
         point(&mut stage, pad, FEEDER);
@@ -438,7 +438,7 @@ mod tests {
         point(&mut stage, pad, MACHINE);
         set(&mut stage, pad, South, false);
         run(&mut stage, 1);
-        assert!(stage.game().line.route.len() > 2);
+        assert!(stage.game().belt().route.len() > 2);
 
         let game = &mut stage.app().world_mut().resource_mut::<Session>().0;
         game.hotbar.add(Item::Wood, 2);

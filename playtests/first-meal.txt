@@ -30,12 +30,12 @@ expect stove at 1,-1
 expect holding nothing
 walk 0,-2
 press E
-expect cooking
+expect stove working
 expect wood 0
 expect mushroom 0
 expect stove mushroom 1
 expect stove wood 2
-until cooked 1
+until stove ready 1
 snap ready
 press E
 expect stew 1

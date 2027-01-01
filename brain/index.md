@@ -1,6 +1,7 @@
 # Brain
 
 ## Codebase
+- [[codebase/adding-content]]
 - [[codebase/bevy-features]]
 - [[codebase/build-and-verify]]
 - [[codebase/index]]

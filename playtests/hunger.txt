@@ -18,7 +18,7 @@ press E
 wait 0.5
 expect wood 0
 expect stove wood 1
-expect cold
+expect stove idle
 snap needs-mushrooms
 walk 0,-2 -3,-2 -4,-1 -3,0
 expect mushroom 3
@@ -33,13 +33,13 @@ expect hunger 51
 walk 0,-2 1,-1
 press E
 expect mushroom 0
-expect cooking
+expect stove working
 expect stove wood 0
 expect stove mushroom 1
 wait 2
 snap cooking
-until cooked 1
-expect cold
+until stove ready 1
+expect stove idle
 expect stove mushroom 1
 press E
 expect stew 1

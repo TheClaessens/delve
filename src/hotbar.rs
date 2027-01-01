@@ -1,39 +1,11 @@
+use crate::catalog::{Item, Stack};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
-pub const SLOTS: usize = 9;
+// The slots come in rows. The number keys and the wheel reach the first one.
+pub const ROW: usize = 9;
+pub const SLOTS: usize = 2 * ROW;
 // Far more than play can reach, and far from overflowing.
 pub const MOST: u32 = 1_000_000_000;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
-pub enum Item {
-    Feeder,
-    Mill,
-    Axe,
-    #[default]
-    Wood,
-    Planks,
-    Stove,
-    Mushroom,
-    Stew,
-}
-
-impl Item {
-    // How much hunger it takes away when eaten.
-    pub fn food(self) -> Option<f32> {
-        match self {
-            Item::Mushroom => Some(10.),
-            Item::Stew => Some(40.),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
-#[reflect(Default)]
-pub struct Stack {
-    pub item: Item,
-    pub count: u32,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Default)]
@@ -54,20 +26,29 @@ impl Hotbar {
             })
     }
 
-    // Eight item kinds fit in nine slots, so a new kind always finds a free slot.
-    pub fn add(&mut self, item: Item, count: u32) {
-        if count == 0 {
-            return;
-        }
-        let index = self
-            .slots
+    // The slot an item goes in: on its own stack, or else the first free one.
+    fn slot_for(&self, item: Item) -> Option<usize> {
+        self.slots
             .iter()
             .position(|s| s.is_some_and(|s| s.item == item))
             .or_else(|| self.slots.iter().position(Option::is_none))
-            .expect("eight item kinds fit in nine slots");
-        self.slots[index]
-            .get_or_insert(Stack { item, count: 0 })
-            .count += count;
+    }
+
+    pub fn has_room(&self, item: Item) -> bool {
+        self.slot_for(item).is_some()
+    }
+
+    // Changes nothing and returns false when the bar is full.
+    pub fn add(&mut self, item: Item, count: u32) -> bool {
+        let Some(index) = self.slot_for(item) else {
+            return false;
+        };
+        if count > 0 {
+            self.slots[index]
+                .get_or_insert(Stack { item, count: 0 })
+                .count += count;
+        }
+        true
     }
 
     pub fn take(&mut self, item: Item) -> u32 {
@@ -92,7 +73,6 @@ impl Hotbar {
         }
     }
 
-    #[cfg(test)]
     pub fn count(&self, item: Item) -> u32 {
         self.slots
             .iter()
@@ -117,12 +97,13 @@ impl Hotbar {
         self.equipped = Some(index);
     }
 
+    // Through the first row. From another row it continues in the same column.
     pub fn step(&mut self, forward: bool) {
-        self.equipped = Some(match (self.equipped, forward) {
+        self.equipped = Some(match (self.equipped.map(|i| i % ROW), forward) {
             (None, true) => 0,
-            (None, false) => SLOTS - 1,
-            (Some(i), true) => (i + 1) % SLOTS,
-            (Some(i), false) => (i + SLOTS - 1) % SLOTS,
+            (None, false) => ROW - 1,
+            (Some(i), true) => (i + 1) % ROW,
+            (Some(i), false) => (i + ROW - 1) % ROW,
         });
     }
 
@@ -170,6 +151,27 @@ mod tests {
         let mut hotbar = Hotbar::default();
         hotbar.add(Item::Wood, 0);
         assert_eq!(hotbar, Hotbar::default());
+    }
+
+    #[test]
+    fn a_full_bar_takes_only_what_it_already_has() {
+        // No game has this many kinds yet.
+        let axe = Stack {
+            item: Item::Axe,
+            count: 1,
+        };
+        let mut hotbar = Hotbar {
+            slots: [Some(axe); SLOTS],
+            ..Hotbar::default()
+        };
+        assert!(!hotbar.has_room(Item::Wood) && !hotbar.add(Item::Wood, 1));
+        assert_eq!(hotbar.count(Item::Wood), 0);
+        hotbar.slots[3] = Some(Stack {
+            item: Item::Wood,
+            count: 1,
+        });
+        assert!(hotbar.has_room(Item::Wood) && hotbar.add(Item::Wood, 2));
+        assert_eq!(hotbar.count(Item::Wood), 3);
     }
 
     #[test]
@@ -224,12 +226,15 @@ mod tests {
         hotbar.step(true);
         assert_eq!(hotbar.equipped, Some(0));
         hotbar.step(false);
-        assert_eq!(hotbar.equipped, Some(SLOTS - 1));
+        assert_eq!(hotbar.equipped, Some(ROW - 1));
         hotbar.step(true);
         assert_eq!(hotbar.equipped, Some(0));
         hotbar.unequip();
         hotbar.step(false);
-        assert_eq!(hotbar.equipped, Some(SLOTS - 1));
+        assert_eq!(hotbar.equipped, Some(ROW - 1));
+        hotbar.equip(ROW + 3);
+        hotbar.step(true);
+        assert_eq!(hotbar.equipped, Some(4));
     }
 
     #[test]

@@ -1,20 +1,22 @@
+mod catalog;
 mod cursor;
 #[cfg(debug_assertions)]
 mod dev;
+mod factory;
 mod forage;
 mod gamepad;
 mod ground;
 mod hotbar;
 mod hud;
 mod loot;
+mod machines;
 mod pause;
 mod placement;
 mod save;
 mod simulation;
 mod sound;
-mod stove;
+mod sources;
 mod swing;
-mod trees;
 mod wind;
 mod zoom;
 use bevy::app::PluginGroupBuilder;
@@ -23,17 +25,18 @@ use bevy::input_focus::pointer_focus::PointerFocusPlugin;
 use bevy::settings::SettingsPlugin;
 use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
-use hotbar::Item;
-use simulation::{CYCLE, EDGE, Event, Game, IMPACT, Point, Route, SWING, TREE_RISE, Target};
+use catalog::Item;
+use factory::{Belt, Route};
+use simulation::{EDGE, Event, Game, IMPACT, Point, SWING};
 
 const TILE: f32 = 48.;
 // The lower rail shifts the horizontal tread two source pixels above center.
 const TREAD_RISE: f32 = 2. * TILE / 16.;
-// The visible log is 12 pixels high and the tread is 8 pixels high.
-const BELT_LOG_SIZE: f32 = TILE * 8. / 12.;
-// Leave room for a centered log on the tile adjacent to either machine.
-const MACHINE_SIZE: f32 = 2. * TILE - BELT_LOG_SIZE;
-const AXE_SIZE: f32 = 42.;
+// What is on a belt is up to 12 pixels high and the tread is 8 pixels high.
+const CARGO_SIZE: f32 = TILE * 8. / 12.;
+// Leave room for centered cargo on the tile adjacent to either machine.
+const MACHINE_SIZE: f32 = 2. * TILE - CARGO_SIZE;
+const TOOL_SIZE: f32 = 42.;
 
 // The second field is there only in the game a player keeps.
 #[derive(Resource)]
@@ -45,31 +48,27 @@ struct Happened(Event);
 
 #[derive(Component)]
 struct Worker;
+// The tool in the hand, and which one the sprite shows.
 #[derive(Component)]
-struct HeldAxe;
-type AxeOnly = (With<HeldAxe>, Without<Worker>);
+struct HeldTool(Item);
+type ToolOnly = (With<HeldTool>, Without<Worker>);
 #[derive(Component, Clone, Copy)]
 enum Selector {
     Swing,
     Interact,
 }
+// A place on a belt, both counted from the front, and what the sprite shows.
 #[derive(Component)]
-struct Progress;
-type ProgressBar = (With<Progress>, Without<Worker>, Without<HeldAxe>);
-#[derive(Component)]
-struct BeltLog(usize);
+struct BeltCargo {
+    belt: usize,
+    index: usize,
+    shown: Option<Item>,
+}
 #[derive(Component)]
 struct ArrowStrip {
+    belt: usize,
     source: Rect,
     direction: Vec2,
-}
-#[derive(Component, Clone, Copy)]
-enum Count {
-    Stored,
-    Ready,
-    StoveWood,
-    StoveMushrooms,
-    Stews,
 }
 
 fn main() {
@@ -92,8 +91,8 @@ fn window() -> Window {
         title: "Delve".into(),
         resolution: (1152, 720).into(),
         resize_constraints: WindowResizeConstraints {
-            min_width: hud::MIN_WINDOW_WIDTH,
-            min_height: 360.,
+            min_width: hud::MIN_WINDOW.x,
+            min_height: hud::MIN_WINDOW.y,
             ..default()
         },
         ..default()
@@ -128,8 +127,13 @@ fn windowed(game: Game) -> App {
 fn install(app: &mut App, game: Game) {
     // The engine lays out texts only while one is in view and forgets what changed meanwhile.
     app.register_required_components::<Text2d, NoFrustumCulling>();
-    app.add_plugins((cursor::plugin, trees::plugin, wind::plugin))
-        .add_plugins((forage::plugin, stove::plugin, loot::plugin, swing::plugin))
+    app.add_plugins((cursor::plugin, sources::plugin, wind::plugin))
+        .add_plugins((
+            forage::plugin,
+            machines::plugin,
+            loot::plugin,
+            swing::plugin,
+        ))
         .insert_resource(Session(game, None))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
         .init_resource::<hud::ItemDrag>()
@@ -145,11 +149,13 @@ fn install(app: &mut App, game: Game) {
                 hud::equip.run_if(pause::playing),
                 placement::pointer.run_if(pause::playing),
                 announce,
+                wield,
                 draw.run_if(pause::playing),
                 highlight.run_if(pause::playing),
-                move_logs,
+                (move_cargo, dress_cargo),
                 animate_belt,
-                counts,
+                machines::panels,
+                machines::counts,
                 hud::show,
                 hud::hunger,
             )
@@ -182,65 +188,19 @@ fn block(w: f32, h: f32, color: u32) -> Sprite {
     Sprite::from_color(rgb(color), Vec2::new(w, h))
 }
 
-fn planks(c: &mut ChildSpawnerCommands, x: f32) {
-    for i in 0..3 {
-        let y = 9. - i as f32 * 9.;
-        c.spawn((block(32., 10., 0x302432), Transform::from_xyz(x, y, 2.)));
-        c.spawn((block(26., 6., 0xffbe70), Transform::from_xyz(x, y, 3.)));
-    }
-}
-
-fn counter(kind: Count, x: f32, y: f32) -> impl Bundle {
-    (
-        kind,
-        Text2d::new("0"),
-        TextFont {
-            font_size: FontSize::Px(20.),
-            ..default()
-        },
-        Transform::from_xyz(x, y, 4.),
-    )
-}
-
-const STOCK_WIDTH: f32 = 102.;
-
-fn stock_panel(commands: &mut Commands, town: &Handle<Image>, at: Vec3, item: Count) -> Entity {
-    commands
-        .spawn((
-            block(STOCK_WIDTH, 50., 0x302432),
-            Transform::from_translation(at),
-        ))
-        .with_children(|c| {
-            c.spawn((block(98., 44., 0x523e48), Transform::from_xyz(0., 0., 1.)));
-            c.spawn(counter(item, 16., 0.));
-            match item {
-                Count::Stored => {
-                    c.spawn((tile(town, 10, 8, 1, 36.), Transform::from_xyz(-26., 0., 2.)));
-                }
-                Count::Ready => planks(c, -26.),
-                Count::StoveWood | Count::StoveMushrooms | Count::Stews => {
-                    unreachable!("the stove has its own panel")
-                }
-            }
-        })
-        .id()
-}
-
 fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     assets: Res<AssetServer>,
     session: Res<Session>,
 ) {
-    let town = assets.load("town.png");
     let factory = assets.load("factory.png");
     // Multisampling samples past the edge of a tile, which shows as dotted lines along a falling
     // tree and as seams between zoom levels.
     commands.spawn((Camera2d, Msaa::Off));
     ground::spawn(&mut commands, &mut images);
-    for (i, t) in session.0.trees.iter().enumerate() {
-        let sprite = tile(&town, if trees::gold(i, t.at) { 3 } else { 4 }, 0, 2, TILE);
-        commands.spawn(trees::bundle(i, t, sprite));
+    for (i, source) in session.0.sources.iter().enumerate() {
+        sources::spawn(&mut commands, i, source, &assets);
     }
     for (i, patch) in session.0.patches.iter().enumerate() {
         commands.spawn(forage::bundle(i, patch, &assets));
@@ -249,8 +209,8 @@ fn setup(
         .spawn((Worker, tile(&factory, 0, 10, 1, 54.), Transform::default()))
         .with_children(|c| {
             c.spawn((
-                HeldAxe,
-                tile(&town, 7, 10, 1, AXE_SIZE),
+                HeldTool(Item::Axe),
+                held_sprite(Item::Axe, &assets),
                 // The bottom of the handle, which is where the hand holds it.
                 Anchor(Vec2::new(0., -6. / 16.)),
                 Transform::default(),
@@ -336,6 +296,29 @@ fn follow(
     }
 }
 
+fn held_sprite(tool: Item, assets: &AssetServer) -> Sprite {
+    Sprite {
+        custom_size: Some(Vec2::splat(TOOL_SIZE)),
+        ..hud::icon_tile(tool, assets)
+    }
+}
+
+// Puts the picture of another tool in the hand.
+fn wield(
+    session: Res<Session>,
+    assets: Res<AssetServer>,
+    mut tools: Query<(&mut HeldTool, &mut Sprite)>,
+) {
+    let held = session.0.hotbar.held().filter(|i| i.is_tool());
+    let Some(tool) = held else { return };
+    for (mut shown, mut sprite) in &mut tools {
+        if shown.0 != tool {
+            shown.0 = tool;
+            *sprite = held_sprite(tool, &assets);
+        }
+    }
+}
+
 fn draw(
     session: Res<Session>,
     time: Res<Time>,
@@ -343,14 +326,13 @@ fn draw(
     stick: Res<gamepad::Stick>,
     zoom: Res<zoom::Zoom>,
     mut worker: Query<(&mut Transform, &mut Sprite), With<Worker>>,
-    mut axe: Query<(&mut Transform, &mut Sprite, &mut Visibility), AxeOnly>,
-    mut progress: Query<(&mut Transform, &mut Visibility), ProgressBar>,
+    mut tool: Query<(&mut Transform, &mut Sprite, &mut Visibility), ToolOnly>,
 ) {
     let g = &session.0;
     let walk = walking(&keys, &stick);
     // Walking almost straight up or down keeps the facing.
     let sideways = walk.x.abs() > walk.length() / 4.;
-    let held = g.hotbar.held() == Some(Item::Axe);
+    let held = g.hotbar.held().is_some_and(Item::is_tool);
     let swing = g.swing.as_ref().filter(|_| held);
     let aim = swing.map_or(Vec2::ZERO, |s| pos(s.aim) - pos(s.from));
     let swung = swing.map_or(0., |s| s.elapsed / SWING);
@@ -373,24 +355,14 @@ fn draw(
         t.translation = zoom.snap(p).extend(50.5 - g.player.1);
     }
     let hits = swing.is_some_and(simulation::Swing::hits);
-    let (angle, offset) = swing::axe_pose(swung, aim, left, hits);
-    for (mut t, mut sprite, mut visible) in &mut axe {
+    let (angle, offset) = swing::tool_pose(swung, aim, left, hits);
+    for (mut t, mut sprite, mut visible) in &mut tool {
         sprite.flip_x = !left;
         // Just above the worker, and still below trees a row further south.
         t.translation = offset.extend(0.05);
         t.rotation = Quat::from_rotation_z(angle);
         *visible = if held {
             Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-    }
-    for (mut t, mut visible) in &mut progress {
-        let fraction = g.line.elapsed / CYCLE;
-        t.scale.x = fraction;
-        t.translation = Vec3::new((fraction - 1.) * 48., -28., 1.);
-        *visible = if fraction > 0. {
-            Visibility::Visible
         } else {
             Visibility::Hidden
         };
@@ -405,20 +377,23 @@ fn highlight(
     mut selectors: Query<(&Selector, &mut Transform, &mut Visibility)>,
 ) {
     let g = &session.0;
-    let axe_target = windows
+    let swing_target = windows
         .single()
         .ok()
         .zip(cameras.single().ok())
-        .filter(|_| g.hotbar.held() == Some(Item::Axe) && drag.source().is_none() && !drag.over_bar)
+        .filter(|_| drag.source().is_none() && !drag.over_bar)
         .and_then(|(window, (camera, t))| placement::cursor_world(window, camera, t))
         .and_then(|world| placement::swing_aim(g, world))
-        .and_then(|aim| g.tree_at(aim));
+        .and_then(|aim| g.source_at(aim));
     for (selector, mut t, mut visible) in &mut selectors {
         let p = match selector {
-            Selector::Swing => axe_target.map(|i| pos(g.trees[i].at) + Vec2::Y * TREE_RISE * TILE),
+            Selector::Swing => swing_target.map(|i| {
+                let source = &g.sources[i];
+                pos(source.at) + Vec2::Y * source.kind.spec().rise * TILE
+            }),
             Selector::Interact => g
                 .target()
-                .map(|target| pos(g.standing()[target as usize].unwrap()) + Vec2::Y * 9.),
+                .map(|i| pos(g.factory.machines[i].at) + Vec2::Y * 9.),
         };
         let Some(p) = p else {
             *visible = Visibility::Hidden;
@@ -426,23 +401,6 @@ fn highlight(
         };
         *visible = Visibility::Visible;
         t.translation = p.extend(90.);
-    }
-}
-
-fn counts(session: Res<Session>, mut labels: Query<(&Count, &mut Text2d)>) {
-    let g = &session.0;
-    for (kind, mut label) in &mut labels {
-        let value = match kind {
-            Count::Stored => g.line.stored,
-            Count::Ready => g.line.ready,
-            Count::StoveWood => g.stove.wood,
-            Count::StoveMushrooms => g.stove.mushrooms,
-            Count::Stews => g.stove.ready,
-        }
-        .to_string();
-        if label.0 != value {
-            label.0 = value;
-        }
     }
 }
 
@@ -478,7 +436,11 @@ fn belt_tile(route: &Route, factory: &Handle<Image>, i: usize) -> (Sprite, Trans
 }
 
 // Only scroll the repeating tread. The rails and end caps stay on the base sprite.
-fn arrow_strip(base: &Sprite, mut transform: Transform) -> Option<(ArrowStrip, Sprite, Transform)> {
+fn arrow_strip(
+    belt: usize,
+    base: &Sprite,
+    mut transform: Transform,
+) -> Option<(ArrowStrip, Sprite, Transform)> {
     let origin = base.rect?.min / 16.;
     let pixel = TILE / 16.;
     let (start, size, direction) = match (origin.x as u32, origin.y as u32) {
@@ -521,15 +483,23 @@ fn arrow_strip(base: &Sprite, mut transform: Transform) -> Option<(ArrowStrip, S
         flip_y: base.flip_y,
         ..default()
     };
-    Some((ArrowStrip { source, direction }, sprite, transform))
+    Some((
+        ArrowStrip {
+            belt,
+            source,
+            direction,
+        },
+        sprite,
+        transform,
+    ))
 }
 
 fn animate_belt(session: Res<Session>, mut strips: Query<(&ArrowStrip, &mut Sprite)>) {
     // Two identical arrows per tile. Sample the atlas in world-pixel increments.
-    let pixels = (session.0.line.belt_travel() * TILE).round() % (TILE / 2.);
-    let shift = pixels * 16. / TILE;
+    let shift = |belt: &Belt| (belt.travel() * TILE).round() % (TILE / 2.) * 16. / TILE;
+    let shifts: Vec<f32> = session.0.factory.belts.iter().map(shift).collect();
     for (strip, mut sprite) in &mut strips {
-        let offset = strip.direction * shift;
+        let offset = strip.direction * shifts[strip.belt];
         let rect = Rect::from_corners(strip.source.min + offset, strip.source.max + offset);
         if sprite.rect != Some(rect) {
             sprite.rect = Some(rect);
@@ -537,9 +507,13 @@ fn animate_belt(session: Res<Session>, mut strips: Query<(&ArrowStrip, &mut Spri
     }
 }
 
-fn move_logs(session: Res<Session>, mut logs: Query<(&BeltLog, &mut Transform, &mut Visibility)>) {
-    for (log, mut t, mut visible) in &mut logs {
-        if let Some((at, angle)) = session.0.line.visible_log_pose(log.0) {
+fn move_cargo(
+    session: Res<Session>,
+    mut cargo: Query<(&BeltCargo, &mut Transform, &mut Visibility)>,
+) {
+    for (cargo, mut t, mut visible) in &mut cargo {
+        let belt = &session.0.factory.belts[cargo.belt];
+        if let Some((at, angle)) = belt.visible_cargo_pose(cargo.index) {
             t.rotation = Quat::from_rotation_z(angle);
             let mut center = pos(at);
             if angle.abs() != std::f32::consts::FRAC_PI_2 {
@@ -553,10 +527,39 @@ fn move_logs(session: Res<Session>, mut logs: Query<(&BeltLog, &mut Transform, &
     }
 }
 
+// Shows what each piece of cargo is.
+fn dress_cargo(
+    session: Res<Session>,
+    assets: Res<AssetServer>,
+    mut cargo: Query<(&mut BeltCargo, &mut Sprite)>,
+) {
+    for (mut place, mut sprite) in &mut cargo {
+        let cargo = session.0.factory.belts[place.belt].cargo.get(place.index);
+        if let Some(cargo) = cargo
+            && place.shown != Some(cargo.item)
+        {
+            place.shown = Some(cargo.item);
+            *sprite = Sprite {
+                custom_size: Some(Vec2::splat(CARGO_SIZE)),
+                ..hud::icon_tile(cargo.item, &assets)
+            };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use simulation::{BELT_LEN, FEEDER, test_line};
+    use catalog::MachineKind;
+    use factory::{BELT_LEN, test_route};
+    use machines::{Amount, Count, counter};
+    use simulation::test_line;
+
+    const FRONT: BeltCargo = BeltCargo {
+        belt: 0,
+        index: 0,
+        shown: None,
+    };
 
     #[test]
     fn scrolling_treads_only_sample_the_two_arrow_colors() {
@@ -587,7 +590,7 @@ mod tests {
             (4, 5),
         ] {
             let base = tile(&Handle::default(), x, y, 1, TILE);
-            let (strip, _, _) = arrow_strip(&base, Transform::default()).unwrap();
+            let (strip, _, _) = arrow_strip(0, &base, Transform::default()).unwrap();
             // The arrows repeat every eight source pixels. Check the full
             // swept area so a rail cannot flash between animation frames.
             for shift in 0..=8 {
@@ -608,7 +611,7 @@ mod tests {
 
     #[test]
     fn leftward_belts_mirror_rightward_belts() {
-        let right = test_line().route;
+        let right = test_route();
         let left = Route(right.0.iter().map(|p| Point(-p.0, p.1)).collect());
         for i in 0..BELT_LEN {
             let (a, at) = belt_tile(&right, &Handle::default(), i);
@@ -618,7 +621,7 @@ mod tests {
             assert_eq!((a.rect, a.flip_y), (b.rect, b.flip_y));
             assert_eq!(at.translation * Vec3::new(-1., 1., 1.), bt.translation);
             let (Some((a, a_sprite, at)), Some((b, b_sprite, bt))) =
-                (arrow_strip(&a, at), arrow_strip(&b, bt))
+                (arrow_strip(0, &a, at), arrow_strip(0, &b, bt))
             else {
                 assert!(right.is_junction(i));
                 continue;
@@ -632,11 +635,7 @@ mod tests {
 
     #[test]
     fn arrows_track_log_distance_on_both_axes() {
-        let mut game = Game {
-            player: Point(FEEDER.0, -1.),
-            line: test_line(),
-            ..simulation::test_game()
-        };
+        let mut game = test_line();
         game.hotbar.add(Item::Wood, 1);
         game.interact();
         let mut app = App::new();
@@ -644,8 +643,8 @@ mod tests {
             .add_systems(Update, animate_belt);
         let mut strips = vec![];
         for i in 0..BELT_LEN {
-            let (base, t) = belt_tile(&test_line().route, &Handle::default(), i);
-            if let Some(strip) = arrow_strip(&base, t) {
+            let (base, t) = belt_tile(&test_route(), &Handle::default(), i);
+            if let Some(strip) = arrow_strip(0, &base, t) {
                 let origin = strip.0.source.min;
                 strips.push((app.world_mut().spawn(strip).id(), origin, i));
             }
@@ -654,7 +653,7 @@ mod tests {
         for tick in 0..=160 {
             app.update();
             let world = app.world_mut();
-            let (p, _) = world.resource::<Session>().0.line.log_pose(0).unwrap();
+            let (p, _) = world.resource::<Session>().0.belt().cargo_pose(0).unwrap();
             let distance = ((p.0 + 2.5 + p.1) * TILE).round() % (TILE / 2.);
             for &(id, origin, i) in &strips {
                 let rect = world.get::<Sprite>(id).unwrap().rect.unwrap();
@@ -677,19 +676,15 @@ mod tests {
 
     #[test]
     fn cargo_centers_on_each_tread_and_disappears_in_turns() {
-        let mut game = Game {
-            player: Point(FEEDER.0, -1.),
-            line: test_line(),
-            ..simulation::test_game()
-        };
+        let mut game = test_line();
         game.hotbar.add(Item::Wood, 1);
         game.interact();
         let mut app = App::new();
         app.insert_resource(Session(game, None))
-            .add_systems(Update, move_logs);
+            .add_systems(Update, move_cargo);
         let id = app
             .world_mut()
-            .spawn((BeltLog(0), Transform::default(), Visibility::Hidden))
+            .spawn((FRONT, Transform::default(), Visibility::Hidden))
             .id();
         for i in 0..BELT_LEN {
             let dt = if i == 0 { 0.3125 } else { 0.625 };
@@ -699,20 +694,20 @@ mod tests {
                 .update(dt, Point::default());
             app.update();
             let world = app.world();
-            if test_line().route.is_junction(i) {
+            if test_route().is_junction(i) {
                 assert_eq!(world.get::<Visibility>(id), Some(&Visibility::Hidden));
                 continue;
             }
             assert_eq!(world.get::<Visibility>(id), Some(&Visibility::Visible));
-            let (base, t) = belt_tile(&test_line().route, &Handle::default(), i);
+            let (base, t) = belt_tile(&test_route(), &Handle::default(), i);
             let center = world.get::<Transform>(id).unwrap().translation;
-            if let Some((strip_data, _, strip)) = arrow_strip(&base, t) {
+            if let Some((strip_data, _, strip)) = arrow_strip(0, &base, t) {
                 if strip_data.direction == Vec2::Y {
                     assert_eq!(center.x, strip.translation.x);
                     continue;
                 }
                 assert_eq!(center.y, strip.translation.y);
-                assert!(center.y - BELT_LOG_SIZE * 6. / 16. >= t.translation.y - TILE * 2. / 16.);
+                assert!(center.y - CARGO_SIZE * 6. / 16. >= t.translation.y - TILE * 2. / 16.);
             } else {
                 assert_eq!(center.truncate(), t.translation.truncate());
             }
@@ -741,7 +736,7 @@ mod tests {
             .id();
         let axe = world
             .spawn((
-                HeldAxe,
+                HeldTool(Item::Axe),
                 Sprite::default(),
                 Transform::default(),
                 Visibility::Hidden,
@@ -778,13 +773,18 @@ mod tests {
         use bevy::text::TextLayoutInfo;
         use dev::stage::{FRAME, Stage};
         let mut game = simulation::test_game();
-        assert!(game.place(Target::Stove, Point(0., 3.)));
+        assert!(game.place(MachineKind::Stove, Point(0., 3.)));
         let mut stage = Stage::new(game, false).unwrap();
         let drawn = |stage: &mut Stage, count: u32| {
             let g = &mut stage.app().world_mut().resource_mut::<Session>().0;
-            (g.line.stored, g.line.ready) = (count, count);
-            (g.stove.wood, g.stove.ready) = (count, count);
-            g.stove.mushrooms = 0;
+            for machine in &mut g.factory.machines {
+                machine.ready = count;
+                machine.stock = default();
+                // The stove's other slot keeps its single digit.
+                if machine.kind.accepts(Item::Wood) {
+                    machine.stock.add(Item::Wood, count);
+                }
+            }
             for _ in 0..5 {
                 stage.frame(FRAME, vec![]);
             }
@@ -803,22 +803,25 @@ mod tests {
 
     #[test]
     fn sprites_and_counters_follow_delivery() {
-        let mut game = Game {
-            player: Point(FEEDER.0, -1.),
-            line: test_line(),
-            ..simulation::test_game()
-        };
+        let mut game = test_line();
         game.hotbar.add(Item::Wood, 2);
         game.interact();
         let mut app = App::new();
         app.insert_resource(Session(game, None))
-            .add_systems(Update, (move_logs, counts));
+            .add_systems(Update, (move_cargo, machines::counts));
         let log = app
             .world_mut()
-            .spawn((BeltLog(0), Transform::default(), Visibility::Hidden))
+            .spawn((FRONT, Transform::default(), Visibility::Hidden))
             .id();
-        let stored = app.world_mut().spawn(counter(Count::Stored, 0., 0.)).id();
-        let ready = app.world_mut().spawn(counter(Count::Ready, 0., 0.)).id();
+        let count = |machine, of| Count { machine, of };
+        let stored = app
+            .world_mut()
+            .spawn(counter(count(0, Amount::Stock(Item::Wood)), 0.))
+            .id();
+        let ready = app
+            .world_mut()
+            .spawn(counter(count(1, Amount::Ready), 0.))
+            .id();
         app.update();
         assert_eq!(app.world().get::<Text2d>(stored).unwrap().0, "1");
         app.world_mut()

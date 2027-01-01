@@ -24,7 +24,7 @@ wait 0.5
 expect zoom 1
 snap widest
 drag -3,0 0,0 0,2 3,2
-expect belt 7
+expect mill belt 7
 press 3
 click -4,-2
 wait 0.4

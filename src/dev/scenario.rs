@@ -1,7 +1,8 @@
 // A scenario is a text file in playtests/ that describes a starting situation.
 // playtests/README.md documents the format.
 use super::*;
-use simulation::{Patch, REGROW, STARVING};
+use catalog::{MachineKind, SourceKind};
+use simulation::{Patch, STARVING};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -54,17 +55,16 @@ pub fn number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
 }
 
 pub fn item(text: &str) -> Result<Item, String> {
-    Ok(match text {
-        "feeder" => Item::Feeder,
-        "mill" => Item::Mill,
-        "axe" => Item::Axe,
-        "wood" => Item::Wood,
-        "planks" => Item::Planks,
-        "stove" => Item::Stove,
-        "mushroom" => Item::Mushroom,
-        "stew" => Item::Stew,
-        _ => return Err(format!("`{text}` is not an item")),
-    })
+    let item = Item::ALL.into_iter().find(|i| i.name() == text);
+    item.ok_or(format!("`{text}` is not an item"))
+}
+
+pub fn machine(text: &str) -> Option<MachineKind> {
+    item(text).ok()?.machine()
+}
+
+pub fn source(text: &str) -> Option<SourceKind> {
+    SourceKind::ALL.into_iter().find(|k| k.spec().name == text)
 }
 
 fn grid(text: &str) -> Result<(i32, i32), String> {
@@ -187,6 +187,11 @@ impl Scenario {
     }
 }
 
+fn give(game: &mut Game, what: &str, count: u32) -> Result<(), String> {
+    let room = game.hotbar.add(item(what)?, count);
+    room.then_some(()).ok_or("the hotbar is full".into())
+}
+
 fn apply(game: &mut Game, line: &str) -> Result<(), String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     match words[..] {
@@ -203,32 +208,25 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
             }
             game.player = p;
         }
-        [machine @ ("feeder" | "mill" | "stove"), at] => {
-            let (x, y) = grid(at)?;
-            let machine = match machine {
-                "feeder" => Target::Feeder,
-                "mill" => Target::Mill,
-                _ => Target::Stove,
+        ["belt", to, ref corners @ ..] => {
+            let to = machine(to).ok_or("name the machine that the belt goes to")?;
+            let end = |kind| {
+                let mut machines = game.factory.machines.iter().rev();
+                machines.find(|m| m.kind == kind).map(|m| m.at)
             };
-            if !game.place(machine, Point(x as f32, y as f32)) {
-                return Err("something is in the way here".into());
-            }
-        }
-        ["belt", ref corners @ ..] => {
-            let [feeder, mill] = game
-                .endpoints()
-                .ok_or("place the feeder and the mill first")?;
-            let mut path = vec![feeder];
+            let ends = end(MachineKind::Feeder).zip(end(to));
+            let (from, to) = ends.ok_or("place a feeder and this machine first")?;
+            let mut path = vec![from];
             for corner in corners {
                 path.push(point(corner)?);
             }
-            path.push(mill);
+            path.push(to);
             if !game.connect(trace(&path)?) {
                 return Err("something is in the way of this belt".into());
             }
         }
-        ["give", what] => game.hotbar.add(item(what)?, 1),
-        ["give", what, count] => game.hotbar.add(item(what)?, number(count)?),
+        ["give", what] => give(game, what, 1)?,
+        ["give", what, count] => give(game, what, number(count)?)?,
         ["hold", what] => {
             let what = item(what)?;
             let slots = &game.hotbar.slots;
@@ -241,25 +239,16 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
         ["drop", what, at] => {
             let (x, y) = grid(at)?;
             let at = Point(x as f32, y as f32);
-            if !game.allows_belt(at) {
+            if !game.is_vacant(at) {
                 return Err("something is in the way here".into());
             }
             game.drop(item(what)?, at);
-        }
-        ["tree", ref tiles @ ..] => {
-            for tile in tiles {
-                let (x, y) = grid(tile)?;
-                if !game.allows_belt(Point(x as f32, y as f32)) {
-                    return Err(format!("something is in the way at {tile}"));
-                }
-                game.plant(x, y);
-            }
         }
         ["mushrooms", ref tiles @ ..] => {
             for tile in tiles {
                 let (x, y) = grid(tile)?;
                 let at = Point(x as f32, y as f32);
-                if !game.allows_belt(at) {
+                if !game.is_vacant(at) {
                     return Err(format!("something is in the way at {tile}"));
                 }
                 game.patches.push(Patch { at, cooldown: 0. });
@@ -275,9 +264,9 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
         ["fell", ref tiles @ ..] => {
             for tile in tiles {
                 let at = point(tile)?;
-                let tree = game.trees.iter_mut().find(|t| t.at == at);
-                let tree = tree.ok_or(format!("no tree grows at {tile}"))?;
-                (tree.cooldown, tree.hits) = (REGROW, 0);
+                let source = game.sources.iter_mut().find(|s| s.at == at);
+                let source = source.ok_or(format!("nothing to fell stands at {tile}"))?;
+                (source.cooldown, source.hits) = (source.kind.spec().regrow, 0);
             }
         }
         ["clear", a, b] => {
@@ -286,11 +275,20 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
                 (a.0.min(b.0)..=a.0.max(b.0)).contains(&p.0)
                     && (a.1.min(b.1)..=a.1.max(b.1)).contains(&p.1)
             };
-            game.trees.retain(|t| !inside(t.at));
+            game.sources.retain(|s| !inside(s.at));
             game.drops.retain(|l| !inside(l.at));
             game.patches.retain(|p| !inside(p.at));
         }
-        ["load", logs] => game.line.stored += number::<u32>(logs)?,
+        ["load", what, count] => {
+            let (what, count) = (item(what)?, number(count)?);
+            let mut machines = game.factory.machines.iter_mut().rev();
+            let feeder = machines.find(|m| m.kind == MachineKind::Feeder);
+            let feeder = feeder.ok_or("place a feeder first")?;
+            if !feeder.kind.accepts(what) {
+                return Err("only resources go on a belt".into());
+            }
+            feeder.stock.add(what, count);
+        }
         ["run", seconds] => {
             let seconds: f32 = number(seconds)?;
             if !(0. ..=600.).contains(&seconds) {
@@ -298,6 +296,21 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
             }
             for _ in 0..(seconds * 64.).round() as u32 {
                 game.update(1. / 64., Point::default());
+            }
+        }
+        [name, at] if let Some(kind) = machine(name) => {
+            let (x, y) = grid(at)?;
+            if !game.place(kind, Point(x as f32, y as f32)) {
+                return Err("something is in the way here".into());
+            }
+        }
+        [name, ref tiles @ ..] if let Some(kind) = source(name) => {
+            for tile in tiles {
+                let (x, y) = grid(tile)?;
+                if !game.is_vacant(Point(x as f32, y as f32)) {
+                    return Err(format!("something is in the way at {tile}"));
+                }
+                game.put(kind, x, y);
             }
         }
         _ => return Err("this is not a setup command. See playtests/README.md".into()),
@@ -327,12 +340,12 @@ mod tests {
     fn a_scenario_describes_a_running_line() {
         let game = build(
             "# A note.\nempty\nplayer 0,-3\nfeeder -3,0 # comment\nmill 3,2\n\
-             belt 0,0 0,2\ngive wood 4\nhold wood\nload 30\nrun 20\n",
+             belt mill 0,0 0,2\ngive wood 4\nhold wood\nload wood 30\nrun 20\n",
         )
         .unwrap();
-        assert_eq!(game.line.route, simulation::test_line().route);
+        assert_eq!(game.belt().route, simulation::test_route());
         assert_eq!(game.hotbar.held(), Some(Item::Wood));
-        assert!(game.trees.is_empty() && game.line.ready > 0 && game.line.stored > 0);
+        assert!(game.sources.is_empty() && game.mill().ready > 0 && game.stored() > 0);
     }
 
     #[test]
@@ -355,14 +368,21 @@ mod tests {
             ("player 3", "`3` is not a position"),
             ("player 2000,0", "outside the map"),
             ("feeder 5,2", "something is in the way"),
-            ("empty\nbelt 0,0", "place the feeder and the mill first"),
             (
-                "empty\nfeeder -3,0\nmill 3,2\nbelt",
+                "empty\nbelt mill 0,0",
+                "place a feeder and this machine first",
+            ),
+            (
+                "empty\nfeeder -3,0\nmill 3,2\nbelt mill",
                 "needs a corner between",
             ),
             ("hold wood", "does not have this item"),
-            ("fell 0,0", "no tree grows at 0,0"),
+            ("fell 0,0", "nothing to fell stands at 0,0"),
             ("player 5,2", "inside something solid"),
+            (
+                "empty\nfeeder 0,0\nload axe 1",
+                "only resources go on a belt",
+            ),
             ("run -1", "between 0 and 600"),
         ] {
             let error = build(text).err().unwrap();

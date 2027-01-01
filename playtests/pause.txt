@@ -4,7 +4,7 @@ clear -4,-2 4,3
 player -3,-1
 feeder -3,0
 mill 3,2
-belt 0,0 0,2
+belt mill 0,0 0,2
 give axe
 give wood 20
 tree 2,-3
@@ -19,14 +19,14 @@ expect running
 press 3
 press Escape
 expect paused
-expect logs 7
-expect stored 13
-expect ready 0
+expect mill cargo 7
+expect feeder wood 13
+expect mill ready 0
 # Long enough for every log to reach the mill, if the line were running.
 wait 30
-expect logs 7
-expect stored 13
-expect ready 0
+expect mill cargo 7
+expect feeder wood 13
+expect mill ready 0
 snap paused
 # Neither keys, the wheel nor a click reach the world or the hotbar.
 press D 1
@@ -58,5 +58,5 @@ snap hover
 click play
 expect running
 wait 30
-expect stored 0
-expect ready 28
+expect feeder wood 0
+expect mill ready 28

@@ -4,11 +4,11 @@ clear -5,-2 4,3
 player 0,-2
 feeder 3,2
 mill -3,-1
-belt -1,2 -1,-1
+belt mill -1,2 -1,-1
 give axe
-load 12
+load wood 12
 run 4
 ---
 snap running
-until ready 24
-expect stored 0
+until mill ready 24
+expect feeder wood 0

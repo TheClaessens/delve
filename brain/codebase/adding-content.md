@@ -1,0 +1,14 @@
+# Adding content
+
+`src/catalog.rs` has one table each for items, sources and machines. Rules, drawing, scenarios and remote inspection follow from them.
+
+- **Resource or product:** a variant of `Item`, its entry in `ALL`, its row, and its picture in `hud::tile_of`.
+- **Something to harvest:** a variant of `SourceKind` with its tool, hits, loot and size, its look in `sources::look`, its animations and its sound. `Game::new` decides where it stands.
+- **Machine:** a variant of `MachineKind` with its recipe, an `Item` to carry it, and what sits on its body in `machines::front`. With `Supply::Belt` belts connect to it, without further code. How many the player has follows from the count in the hotbar.
+- **Tool:** an `Item` with `Role::Tool`. Anything that names it as its tool can be hit with it. `swing.rs` poses every tool as if it had the shape of the axe.
+
+The matches have no catch-all arm, so the compiler lists what a new variant still needs. Keep it that way. A test compares the `ALL` lists with the enums.
+
+Scenarios know every kind by its name at once. `playtests/first-bar.txt` shows a whole chain from rock to bar.
+
+Own art is in `assets/delve.png`, in the palette of the Kenney sheets.

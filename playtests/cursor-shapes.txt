@@ -63,7 +63,7 @@ point 0,2
 expect cursor grabbing
 point 3,0
 frame 16666667 -mouse
-expect belt 9
+expect mill belt 9
 expect cursor grab
 
 # A window without focus keeps the arrow.
