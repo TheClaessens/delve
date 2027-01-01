@@ -1,4 +1,4 @@
-use crate::catalog::{Item, MachineKind, SourceKind};
+use crate::catalog::{Item, MachineKind, SourceKind, Stack};
 use crate::factory::{Factory, Route};
 use crate::hotbar::Hotbar;
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
@@ -561,11 +561,15 @@ impl Game {
     pub fn interact(&mut self) {
         let Some(i) = self.target() else { return };
         let machine = &mut self.factory.machines[i];
-        if let Some(recipe) = machine.kind.recipe()
-            && machine.ready > 0
-            && self.hotbar.add(recipe.output.0, machine.ready)
-        {
-            machine.ready = 0;
+        // A kind that does not fit in the bar stays in the machine.
+        let mut collected = false;
+        for Stack { item, count } in machine.ready.stacks().to_vec() {
+            if self.hotbar.add(item, count) {
+                machine.ready.remove(item, count);
+                collected = true;
+            }
+        }
+        if collected {
             self.events.push(Event::Collected(machine.at));
         }
         if machine.kind.takes_belts() {
@@ -742,7 +746,7 @@ impl Game {
 
     // Takes an item from the bar in hand.
     fn hold(&mut self, item: Item) {
-        let held = |s: &Option<crate::catalog::Stack>| s.is_some_and(|s| s.item == item);
+        let held = |s: &Option<Stack>| s.is_some_and(|s| s.item == item);
         let slot = self.hotbar.slots.iter().position(held).unwrap();
         self.hotbar.equipped = Some(slot);
     }
@@ -775,9 +779,9 @@ mod tests {
     const LAST_CENTER: usize = END - TICKS_PER_TILE / 2;
     const TREE: &SourceSpec = SourceKind::Tree.spec();
     const LOGS: u32 = TREE.drops[0].1;
-    const COOK: f32 = MachineKind::Stove.recipe().unwrap().seconds;
-    const CYCLE: f32 = MachineKind::Mill.recipe().unwrap().seconds;
-    const PLANKS_PER_LOG: u32 = MachineKind::Mill.recipe().unwrap().output.1;
+    const COOK: f32 = MachineKind::Stove.spec().recipes[0].seconds;
+    const CYCLE: f32 = MachineKind::Mill.spec().recipes[0].seconds;
+    const PLANKS_PER_LOG: u32 = MachineKind::Mill.spec().recipes[0].output.1;
     #[test]
     fn harvest_load_leave_return_collect() {
         let mut g = test_line();
@@ -800,7 +804,13 @@ mod tests {
         g.update(1., Point(0., -1.));
         g.update(6., Point::default());
         g.interact();
-        assert_eq!((g.mill().ready, g.hotbar.count(Item::Planks)), (2, 0));
+        assert_eq!(
+            (
+                g.mill().ready.count(Item::Planks),
+                g.hotbar.count(Item::Planks)
+            ),
+            (2, 0)
+        );
         g.player = Point(MACHINE.0, MACHINE.1 - 1.);
         g.hotbar.take(Item::Wood);
         g.hotbar.add(Item::Wood, 1);
@@ -808,7 +818,7 @@ mod tests {
         g.interact();
         assert_eq!(
             (
-                g.mill().ready,
+                g.mill().ready.count(Item::Planks),
                 g.hotbar.count(Item::Planks),
                 g.hotbar.count(Item::Wood)
             ),
@@ -985,7 +995,11 @@ mod tests {
         let inside = |g: &Game| {
             let stove = g.machine(MachineKind::Stove);
             let count = |item| stove.stock.count(item);
-            (count(Item::Wood), count(Item::Mushroom), stove.ready)
+            (
+                count(Item::Wood),
+                count(Item::Mushroom),
+                stove.ready.count(Item::Stew),
+            )
         };
         // Mushrooms wait for wood.
         g.hotbar.add(Item::Mushroom, 2);
@@ -993,7 +1007,7 @@ mod tests {
         g.update(COOK * 2., Point::default());
         assert_eq!(
             (inside(&g), g.machine(MachineKind::Stove).working),
-            ((0, 2, 0), false)
+            ((0, 2, 0), None)
         );
         g.hotbar.add(Item::Wood, 5);
         g.interact();
@@ -1003,7 +1017,7 @@ mod tests {
         g.update(0., Point::default());
         assert_eq!(
             (inside(&g), g.machine(MachineKind::Stove).working),
-            ((4, 1, 0), true)
+            ((4, 1, 0), Some(Item::Stew))
         );
         g.update(COOK * 0.9, Point::default());
         assert_eq!(inside(&g), (4, 1, 0));
@@ -1013,7 +1027,7 @@ mod tests {
         g.update(COOK, Point::default());
         assert_eq!(
             (inside(&g), g.machine(MachineKind::Stove).working),
-            ((3, 0, 2), false)
+            ((3, 0, 2), None)
         );
         assert_eq!(g.machine(MachineKind::Stove).elapsed, 0.);
         g.events.clear();
@@ -1043,7 +1057,7 @@ mod tests {
         g.interact();
         // One of each is on the fire.
         assert_eq!(inside(&g), (2, 2));
-        assert!(g.machine(MachineKind::Stove).working);
+        assert!(g.machine(MachineKind::Stove).working.is_some());
     }
 
     #[test]
@@ -1063,7 +1077,7 @@ mod tests {
         assert_eq!(
             (
                 g.machine(MachineKind::Stove).at,
-                g.machine(MachineKind::Stove).working
+                g.machine(MachineKind::Stove).working.is_some()
             ),
             (Point(1., 2.), true)
         );
@@ -1091,14 +1105,14 @@ mod tests {
         g.interact();
         g.update(1.25, Point::default());
         assert_eq!(g.belt().cargo_pose(0), Some((Point(-0.5, 0.), 0.)));
-        assert!(!g.mill().working);
+        assert!(g.mill().working.is_none());
         g.update(3.125, Point::default());
-        assert!(g.mill().working);
+        assert!(g.mill().working.is_some());
         assert!(g.belt().cargo.is_empty());
         g.update(CYCLE - STEP, Point::default());
-        assert_eq!(g.mill().ready, 0);
+        assert_eq!(g.mill().ready.count(Item::Planks), 0);
         g.update(STEP, Point::default());
-        assert_eq!(g.mill().ready, 2);
+        assert_eq!(g.mill().ready.count(Item::Planks), 2);
     }
 
     #[test]
@@ -1127,9 +1141,15 @@ mod tests {
             }
             // Once saturated the mill still completes one log per cycle.
             let cycles = ((tick + 1_usize).saturating_sub(END)) / (CYCLE / STEP) as usize;
-            assert_eq!(mill.ready, cycles.min(21) as u32 * PLANKS_PER_LOG);
             assert_eq!(
-                g.stored() + cargo.len() as u32 + mill.working as u32 + mill.ready / PLANKS_PER_LOG,
+                mill.ready.count(Item::Planks),
+                cycles.min(21) as u32 * PLANKS_PER_LOG
+            );
+            assert_eq!(
+                g.stored()
+                    + cargo.len() as u32
+                    + mill.working.is_some() as u32
+                    + mill.ready.count(Item::Planks) / PLANKS_PER_LOG,
                 if tick < 640 { 20 } else { 21 }
             );
             for (index, piece) in cargo.iter().enumerate() {
@@ -1142,7 +1162,7 @@ mod tests {
                 assert!(a.ticks >= b.ticks + TICKS_PER_TILE);
             }
         }
-        assert_eq!(g.mill().ready, 42);
+        assert_eq!(g.mill().ready.count(Item::Planks), 42);
     }
 
     #[test]
@@ -1158,7 +1178,7 @@ mod tests {
         assert_eq!(game.stored(), 12);
         assert!(game.connect(test_route()));
         game.update(7., Point::default());
-        assert!(game.mill().working);
+        assert!(game.mill().working.is_some());
         let elapsed = game.mill().elapsed;
         let old = game.belt().cargo.clone();
         assert!(game.connect(test_route()));
@@ -1170,11 +1190,11 @@ mod tests {
         reroute.splice(1..2, [Point(-3., -1.), Point(-2., -1.), Point(-2., 0.)]);
         assert!(game.connect(Route(reroute)));
         assert_eq!(game.mill().elapsed, elapsed);
-        assert_eq!(game.mill().ready, 2);
+        assert_eq!(game.mill().ready.count(Item::Planks), 2);
         assert_eq!(game.belt().cargo.len(), 1);
         assert_eq!(game.stored(), 9);
         game.update(40., Point::default());
-        assert_eq!(game.mill().ready, 24);
+        assert_eq!(game.mill().ready.count(Item::Planks), 24);
     }
 
     #[test]
@@ -1566,18 +1586,18 @@ mod tests {
         game.factory.machines[0].stock.add(Item::Wood, 6);
         assert!(game.connect(test_route()));
         game.update(7., Point::default());
-        assert!(game.mill().working);
+        assert!(game.mill().working.is_some());
         assert!(game.place(MachineKind::Mill, Point(4., 0.)));
         assert!(game.factory.belts.is_empty());
         assert_eq!(game.stored(), 4);
         game.update(2., Point::default());
-        assert_eq!(game.mill().ready, 4);
+        assert_eq!(game.mill().ready.count(Item::Planks), 4);
         // The second feeder is put down first. Without one left, the first one moves.
         game.hotbar.slots[0].as_mut().unwrap().count = 1;
         assert!(game.place(MachineKind::Feeder, Point(2., 0.)));
         assert!(game.connect(Route(vec![Point(2., 0.), Point(3., 0.), Point(4., 0.)])));
         game.update(10., Point::default());
-        assert_eq!(game.mill().ready, 12);
+        assert_eq!(game.mill().ready.count(Item::Planks), 12);
     }
 
     #[test]
@@ -1603,7 +1623,7 @@ mod tests {
         assert!(game.targets(MachineKind::Mill));
         game.interact();
         game.update(CYCLE * 3., Point::default());
-        assert_eq!(game.mill().ready, 0);
+        assert_eq!(game.mill().ready.count(Item::Planks), 0);
     }
 
     // A player at the origin with a tool in hand, beside one source.
@@ -1689,7 +1709,10 @@ mod tests {
         assert_eq!(g.hotbar.count(Item::Stone), 3);
         run(&mut g, 20);
         assert_eq!(
-            (g.mill().ready, g.machine(MachineKind::Furnace).ready),
+            (
+                g.mill().ready.count(Item::Planks),
+                g.machine(MachineKind::Furnace).ready.count(Item::BronzeBar)
+            ),
             (6, 3)
         );
         assert!(g.drops.is_empty());
@@ -1714,7 +1737,7 @@ mod tests {
         }
         g.events.clear();
         run(&mut g, 20);
-        assert_eq!(g.mill().ready, 4);
+        assert_eq!(g.mill().ready.count(Item::Planks), 4);
         assert!(g.factory.belts[0].cargo.is_empty());
         let fallen: Vec<Item> = g.drops.iter().map(|d| d.item).collect();
         assert_eq!(fallen, [Item::Stone, Item::Stone, Item::Mushroom]);
@@ -1814,15 +1837,44 @@ mod tests {
             at: g.player,
             cooldown: 0.,
         });
-        g.factory.machines[1].ready = 4;
+        g.factory.machines[1].ready.add(Item::Planks, 4);
         rest(&mut g, 1.);
         g.player = Point(3., -1.);
         g.interact();
         assert_eq!((g.drops[0].at, g.patches[0].cooldown), (at, 0.));
-        assert_eq!((g.mill().ready, g.events.len()), (4, 0));
+        assert_eq!((g.mill().ready.count(Item::Planks), g.events.len()), (4, 0));
         g.hotbar.slots[17] = None;
         g.interact();
-        assert_eq!((g.mill().ready, g.hotbar.count(Item::Planks)), (0, 4));
+        assert_eq!(
+            (
+                g.mill().ready.count(Item::Planks),
+                g.hotbar.count(Item::Planks)
+            ),
+            (0, 4)
+        );
+    }
+
+    #[test]
+    fn collecting_takes_each_kind_that_fits_and_leaves_the_rest() {
+        let mut g = test_game();
+        g.hotbar.slots.fill(Some(Stack {
+            item: Item::Axe,
+            count: 1,
+        }));
+        g.hotbar.slots[0] = Some(Stack {
+            item: Item::Planks,
+            count: 1,
+        });
+        // No machine makes two kinds yet.
+        g.factory.machines[1].ready.add(Item::BronzeBar, 2);
+        g.factory.machines[1].ready.add(Item::Planks, 3);
+        g.player = Point(MACHINE.0, MACHINE.1 - 1.);
+        g.interact();
+        let ready = &g.mill().ready;
+        let left = [Item::BronzeBar, Item::Planks].map(|item| ready.count(item));
+        assert_eq!(left, [2, 0]);
+        assert_eq!(g.hotbar.count(Item::Planks), 4);
+        assert_eq!(g.events, [Event::Collected(MACHINE)]);
     }
 
     #[test]

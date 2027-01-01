@@ -68,7 +68,7 @@ Upgrades later: give `Recipe` and `Machine` a `level`, and let `Game::recipes_at
 ## Phases
 
 1. [[plans/01-first-loop/phase-01-kinds-of-work]] (done)
-2. [[plans/01-first-loop/phase-02-several-recipes]]
+2. [[plans/01-first-loop/phase-02-several-recipes]] (done)
 3. [[plans/01-first-loop/phase-03-furnace-by-hand]]
 4. [[plans/01-first-loop/phase-04-removable-machines]]
 5. [[plans/01-first-loop/phase-05-pickaxe-takes-back]]

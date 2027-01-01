@@ -1,6 +1,6 @@
 // The machines and the belts between them. Every machine follows the same rules: it takes what
 // its recipe in the catalog needs, works on it and keeps what it made until somebody collects.
-use crate::catalog::{Item, MachineKind, Stack};
+use crate::catalog::{Item, MachineKind, Recipe, Stack};
 use crate::hotbar::MOST;
 use crate::simulation::Point;
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
@@ -72,12 +72,18 @@ impl Stock {
         }
     }
 
-    fn remove(&mut self, item: Item, count: u32) {
+    pub fn remove(&mut self, item: Item, count: u32) {
         if let Some(stack) = self.0.iter_mut().find(|s| s.item == item) {
             stack.count -= count;
         }
         self.0.retain(|s| s.count > 0);
     }
+}
+
+// The first recipe in the list for which everything is there.
+fn choose<'a>(recipes: &'a [Recipe], stock: &Stock) -> Option<&'a Recipe> {
+    let has = |&(item, count): &(Item, u32)| stock.count(item) >= count;
+    recipes.iter().find(|r| r.inputs.iter().all(has))
 }
 
 #[derive(Clone, Debug, Default, Reflect)]
@@ -86,57 +92,57 @@ pub struct Machine {
     pub kind: MachineKind,
     pub at: Point,
     pub stock: Stock,
-    // Whether it works on something, which has left the stock.
-    pub working: bool,
+    // The output of the recipe it works on, whose inputs have left the stock.
+    pub working: Option<Item>,
     pub elapsed: f32,
     // Finished products.
-    pub ready: u32,
+    pub ready: Stock,
 }
 
 impl Machine {
-    // From 0 to 1 while it works.
-    pub fn progress(&self) -> f32 {
-        let recipe = self.kind.recipe();
-        recipe.map_or(0., |r| self.elapsed / r.seconds)
+    // The recipe it works on.
+    fn recipe(&self) -> Option<&'static Recipe> {
+        self.kind.recipe_for(self.working?)
     }
 
-    // Starts on the next round if everything for it is there.
+    // From 0 to 1 while it works.
+    pub fn progress(&self) -> f32 {
+        self.recipe().map_or(0., |r| self.elapsed / r.seconds)
+    }
+
+    // Starts on the next round if everything for one is there.
     pub fn start(&mut self) {
-        let Some(recipe) = self.kind.recipe() else {
+        if self.working.is_some() {
             return;
-        };
-        let has = |&(item, count): &(Item, u32)| self.stock.count(item) >= count;
-        if !self.working && recipe.inputs.iter().all(has) {
+        }
+        if let Some(recipe) = choose(self.kind.spec().recipes, &self.stock) {
             for &(item, count) in recipe.inputs {
                 self.stock.remove(item, count);
             }
-            self.working = true;
+            self.working = Some(recipe.output.0);
         }
     }
 
     fn step(&mut self) {
-        if let Some(recipe) = self.kind.recipe()
-            && self.working
-        {
+        if let Some(recipe) = self.recipe() {
             self.elapsed += STEP;
             if self.elapsed >= recipe.seconds {
-                self.ready += recipe.output.1;
-                self.working = false;
+                self.ready.add(recipe.output.0, recipe.output.1);
+                self.working = None;
                 self.elapsed = 0.;
             }
         }
         self.start();
     }
 
-    // Whether the next round lacks this item, and starts within `lead` seconds.
+    // Whether some recipe lacks this item for a round, and the next round starts within `lead`
+    // seconds.
     fn wants(&self, item: Item, lead: f32) -> bool {
-        self.kind.recipe().is_some_and(|recipe| {
-            (!self.working || recipe.seconds - self.elapsed < lead)
-                && recipe
-                    .inputs
-                    .iter()
-                    .any(|&(i, count)| i == item && self.stock.count(item) < count)
-        })
+        let soon = self
+            .recipe()
+            .is_none_or(|r| r.seconds - self.elapsed < lead);
+        let mut inputs = self.kind.spec().recipes.iter().flat_map(|r| r.inputs);
+        soon && inputs.any(|&(i, count)| i == item && self.stock.count(item) < count)
     }
 }
 
@@ -348,16 +354,21 @@ impl Factory {
         // `advance` would take very long to work off a large remainder.
         (0. ..1.).contains(&self.remainder)
             && self.machines.iter().enumerate().all(|(i, m)| {
-                let stock = &m.stock.0;
-                let seconds = m.kind.recipe().map_or(STEP, |r| r.seconds);
+                // Each kind in one stack, and only of what belongs there.
+                let holds = |stock: &Stock, belongs: &dyn Fn(Item) -> bool| {
+                    stock.0.iter().enumerate().all(|(i, s)| {
+                        s.count <= MOST
+                            && belongs(s.item)
+                            && stock.0[..i].iter().all(|o| o.item != s.item)
+                    })
+                };
+                let running = m.recipe();
+                let seconds = running.map_or(STEP, |r| r.seconds);
                 m.at.is_tile()
                     && self.machines[..i].iter().all(|o| o.at.distance(m.at) >= 2.)
-                    && stock.iter().enumerate().all(|(i, s)| {
-                        s.count <= MOST
-                            && m.kind.accepts(s.item)
-                            && stock[..i].iter().all(|o| o.item != s.item)
-                    })
-                    && m.ready <= MOST
+                    && holds(&m.stock, &|item| m.kind.accepts(item))
+                    && holds(&m.ready, &|item| m.kind.recipe_for(item).is_some())
+                    && m.working.is_none_or(|_| running.is_some())
                     && (0. ..seconds).contains(&m.elapsed)
             })
             && self.belts.iter().enumerate().all(|(i, belt)| {
@@ -451,8 +462,8 @@ mod tests {
     #[test]
     fn arrows_pause_only_when_all_cargo_stops_and_resume_in_phase() {
         let mut factory = line(0);
-        let cycle = MachineKind::Mill.recipe().unwrap().seconds;
-        factory.machines[1].working = true;
+        let cycle = MachineKind::Mill.spec().recipes[0].seconds;
+        factory.machines[1].working = Some(Item::Planks);
         let wood = |ticks| Cargo {
             item: Item::Wood,
             ticks,
@@ -475,6 +486,49 @@ mod tests {
     }
 
     #[test]
+    fn the_first_recipe_with_everything_there_is_chosen() {
+        let recipes = [
+            Recipe {
+                inputs: &[(Item::BronzeOre, 2)],
+                output: (Item::BronzeBar, 1),
+                seconds: 1.,
+            },
+            Recipe {
+                inputs: &[(Item::Wood, 1)],
+                output: (Item::Planks, 1),
+                seconds: 1.,
+            },
+        ];
+        let chosen = |stock: &[(Item, u32)]| {
+            let mut held = Stock::default();
+            for &(item, count) in stock {
+                held.add(item, count);
+            }
+            choose(&recipes, &held).map(|r| r.output.0)
+        };
+        assert_eq!(chosen(&[]), None);
+        assert_eq!(chosen(&[(Item::BronzeOre, 1)]), None);
+        let one_ore = [(Item::BronzeOre, 1), (Item::Wood, 1)];
+        assert_eq!(chosen(&one_ore), Some(Item::Planks));
+        // With everything for both, the list decides.
+        let both = [(Item::Wood, 1), (Item::BronzeOre, 2)];
+        assert_eq!(chosen(&both), Some(Item::BronzeBar));
+    }
+
+    #[test]
+    fn a_machine_can_only_work_on_and_hold_what_it_makes() {
+        let mut factory = line(0);
+        factory.machines[1].working = Some(Item::Planks);
+        factory.machines[1].ready.add(Item::Planks, 2);
+        assert!(factory.is_sound());
+        factory.machines[1].working = Some(Item::BronzeBar);
+        assert!(!factory.is_sound());
+        factory.machines[1].working = None;
+        factory.machines[1].ready.add(Item::Stew, 1);
+        assert!(!factory.is_sound());
+    }
+
+    #[test]
     fn a_machine_takes_from_a_belt_only_what_the_next_round_lacks() {
         // No belt reaches the stove yet, but the rule has to hold for several inputs.
         let mut stove = Machine {
@@ -487,7 +541,7 @@ mod tests {
         assert!(!stove.wants(Item::Wood, 0.) && stove.wants(Item::Mushroom, 0.));
         stove.stock.add(Item::Mushroom, 1);
         stove.start();
-        assert!(stove.working && !stove.wants(Item::Wood, 0.));
+        assert!(stove.working.is_some() && !stove.wants(Item::Wood, 0.));
         stove.elapsed = 4.9;
         assert!(stove.wants(Item::Wood, 0.2));
     }

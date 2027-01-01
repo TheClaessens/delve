@@ -24,7 +24,7 @@ struct Progress {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Amount {
     Stock(Item),
-    Ready,
+    Ready(Item),
 }
 #[derive(Component, Clone, Copy)]
 pub struct Count {
@@ -34,18 +34,19 @@ pub struct Count {
 // The picture in an input slot, dimmed while the slot is empty.
 #[derive(Component)]
 struct Ingredient(Count);
-// What floats beside a machine. `panels` draws it, again each time other slots are needed.
+// What floats beside a machine. `panels` draws it, again each time it has to show other items.
 #[derive(Component)]
 #[require(Transform, Visibility)]
 pub struct Panel {
     machine: usize,
-    slots: Option<Vec<Item>>,
+    // The input slots and the product that are drawn.
+    drawn: Option<(Vec<Item>, Option<Item>)>,
 }
 
 impl Panel {
     pub fn new(machine: usize) -> Self {
-        let slots = None;
-        Self { machine, slots }
+        let drawn = None;
+        Self { machine, drawn }
     }
 }
 
@@ -118,6 +119,14 @@ fn slots(machine: &Machine) -> Vec<Item> {
     }
 }
 
+// The product that the panel shows: one that is ready, else the one being made, else the one
+// of the first recipe.
+fn product(machine: &Machine) -> Option<Item> {
+    let ready = machine.ready.stacks().first().map(|s| s.item);
+    let first = machine.kind.spec().recipes.first().map(|r| r.output.0);
+    ready.or(machine.working).or(first)
+}
+
 pub fn counter(count: Count, x: f32) -> impl Bundle {
     (
         count,
@@ -139,11 +148,11 @@ pub fn panels(
     let factory = &session.0.factory;
     for (entity, mut panel, mut place) in &mut panels {
         let machine = &factory.machines[panel.machine];
-        let slots = slots(machine);
-        if panel.slots.as_ref() == Some(&slots) {
+        let (slots, output) = (slots(machine), product(machine));
+        let same = |(s, o): &(Vec<Item>, Option<Item>)| *s == slots && *o == output;
+        if panel.drawn.as_ref().is_some_and(same) {
             continue;
         }
-        let output = machine.kind.recipe().map(|r| r.output.0);
         let content = slots.len() as f32 * PITCH + output.map_or(0., |_| OUTPUT);
         let width = content + 4.;
         let width = output.map_or(width, |_| width.max(MIN_WIDTH));
@@ -157,7 +166,7 @@ pub fn panels(
                 draw_panel(c, &assets, panel.machine, &slots, output, content, width)
             });
         }
-        panel.slots = Some(slots);
+        panel.drawn = Some((slots, output));
     }
 }
 
@@ -202,7 +211,7 @@ fn draw_panel(
     let Some(output) = output else { return };
     let count = Count {
         machine,
-        of: Amount::Ready,
+        of: Amount::Ready(output),
     };
     c.spawn((icon(output, 32.), Transform::from_xyz(left + 20., 0., 2.)));
     c.spawn(counter(count, left + 54.));
@@ -228,7 +237,7 @@ fn burn(
 ) {
     let t = time.elapsed_secs();
     for (flame, mut shape, mut visible) in &mut flames {
-        visible.set_if_neq(if session.0.factory.machines[flame.0].working {
+        visible.set_if_neq(if session.0.factory.machines[flame.0].working.is_some() {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -254,7 +263,7 @@ fn progress(session: Res<Session>, mut bars: Query<(&Progress, &mut Transform, &
 fn amount(machine: &Machine, of: Amount) -> u32 {
     match of {
         Amount::Stock(item) => machine.stock.count(item),
-        Amount::Ready => machine.ready,
+        Amount::Ready(item) => machine.ready.count(item),
     }
 }
 

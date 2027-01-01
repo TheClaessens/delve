@@ -347,9 +347,10 @@ mod tests {
             .0
             .factory
             .machines[1]
-            .ready = 9;
+            .ready
+            .add(Item::Planks, 9);
         stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, true)]);
-        assert_eq!(stage.game().mill().ready, 9);
+        assert_eq!(stage.game().mill().ready.count(Item::Planks), 9);
         stage.frame(FRAME, vec![Input::Key(KeyCode::Backspace, false)]);
         assert_eq!(sprites(&mut stage), before);
         assert!(!clock(&mut stage).is_paused());

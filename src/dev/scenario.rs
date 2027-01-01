@@ -345,7 +345,11 @@ mod tests {
         .unwrap();
         assert_eq!(game.belt().route, simulation::test_route());
         assert_eq!(game.hotbar.held(), Some(Item::Wood));
-        assert!(game.sources.is_empty() && game.mill().ready > 0 && game.stored() > 0);
+        assert!(
+            game.sources.is_empty()
+                && game.mill().ready.count(Item::Planks) > 0
+                && game.stored() > 0
+        );
     }
 
     #[test]

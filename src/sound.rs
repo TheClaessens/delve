@@ -159,7 +159,11 @@ fn hum(
     )>,
 ) {
     let machines = &session.0.factory.machines;
-    for (machine, m) in machines.iter().enumerate().filter(|(_, m)| m.working) {
+    for (machine, m) in machines
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.working.is_some())
+    {
         let Some(voice) = voice(m.kind) else { continue };
         if hums.iter().any(|(_, hum, ..)| hum.machine == machine) {
             continue;
@@ -179,7 +183,7 @@ fn hum(
     let step = time.delta_secs() / FADE;
     for (entity, mut hum, mut t, sink) in &mut hums {
         let m = &machines[hum.machine];
-        if m.working {
+        if m.working.is_some() {
             t.translation = pos(m.at).extend(0.);
             hum.fade = (hum.fade + step).min(1.);
         } else {
@@ -322,7 +326,7 @@ mod tests {
         run(&mut app, 0.1);
         assert_eq!(hums(&mut app), [(1., pos(Point(4., 2.)).extend(0.))]);
         run(&mut app, 10.);
-        assert!(!game(&mut app).mill().working);
+        assert!(game(&mut app).mill().working.is_none());
         assert!(hums(&mut app).is_empty());
     }
 

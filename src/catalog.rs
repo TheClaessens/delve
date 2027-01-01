@@ -249,9 +249,10 @@ impl MachineKind {
         }
     }
 
-    // The first of its list, until a machine can choose.
-    pub const fn recipe(self) -> Option<&'static Recipe> {
-        self.spec().recipes.first()
+    // The recipe that makes this. Its output names it within the list.
+    pub fn recipe_for(self, output: Item) -> Option<&'static Recipe> {
+        let mut recipes = self.spec().recipes.iter();
+        recipes.find(|r| r.output.0 == output)
     }
 
     pub fn feeds_belts(self) -> bool {
@@ -270,17 +271,7 @@ impl MachineKind {
 
     // What its recipes need, each item once.
     pub fn inputs(self) -> impl Iterator<Item = Item> {
-        let all = move || {
-            self.spec()
-                .recipes
-                .iter()
-                .flat_map(|r| r.inputs)
-                .map(|i| i.0)
-        };
-        all()
-            .enumerate()
-            .filter(move |&(n, item)| all().take(n).all(|earlier| earlier != item))
-            .map(|(_, item)| item)
+        ingredients(self.spec().recipes)
     }
 
     // What can go in. A feeder passes on any resource.
@@ -290,6 +281,15 @@ impl MachineKind {
             Work::Processes { .. } => self.inputs().any(|i| i == item),
         }
     }
+}
+
+// What these recipes need, each item once.
+fn ingredients(recipes: &[Recipe]) -> impl Iterator<Item = Item> {
+    let all = move || recipes.iter().flat_map(|r| r.inputs).map(|i| i.0);
+    all()
+        .enumerate()
+        .filter(move |&(n, item)| all().take(n).all(|earlier| earlier != item))
+        .map(|(_, item)| item)
 }
 
 // Some of one item.
@@ -319,6 +319,24 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_ingredient_is_named_once() {
+        let recipes = [
+            Recipe {
+                inputs: &[(Item::Wood, 1), (Item::Stone, 2)],
+                output: (Item::Planks, 1),
+                seconds: 1.,
+            },
+            Recipe {
+                inputs: &[(Item::BronzeOre, 1), (Item::Wood, 3)],
+                output: (Item::BronzeBar, 1),
+                seconds: 1.,
+            },
+        ];
+        let named: Vec<Item> = ingredients(&recipes).collect();
+        assert_eq!(named, [Item::Wood, Item::Stone, Item::BronzeOre]);
+    }
+
+    #[test]
     fn the_tables_agree_with_each_other() {
         let names: HashSet<_> = Item::ALL.iter().map(|i| i.name()).collect();
         assert_eq!(names.len(), Item::ALL.len());
@@ -327,8 +345,7 @@ mod tests {
             let recipes = kind.spec().recipes;
             match kind.spec().work {
                 Work::Passes => assert!(recipes.is_empty(), "{kind:?}"),
-                // A machine cannot choose between recipes yet.
-                Work::Processes { .. } => assert_eq!(recipes.len(), 1, "{kind:?}"),
+                Work::Processes { .. } => assert!(!recipes.is_empty(), "{kind:?}"),
             }
             let outputs: HashSet<_> = recipes.iter().map(|r| r.output.0.name()).collect();
             assert_eq!(outputs.len(), recipes.len(), "{kind:?}");

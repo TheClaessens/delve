@@ -778,7 +778,10 @@ mod tests {
         let drawn = |stage: &mut Stage, count: u32| {
             let g = &mut stage.app().world_mut().resource_mut::<Session>().0;
             for machine in &mut g.factory.machines {
-                machine.ready = count;
+                machine.ready = default();
+                for recipe in machine.kind.spec().recipes {
+                    machine.ready.add(recipe.output.0, count);
+                }
                 machine.stock = default();
                 // The stove's other slot keeps its single digit.
                 if machine.kind.accepts(Item::Wood) {
@@ -820,7 +823,7 @@ mod tests {
             .id();
         let ready = app
             .world_mut()
-            .spawn(counter(count(1, Amount::Ready), 0.))
+            .spawn(counter(count(1, Amount::Ready(Item::Planks)), 0.))
             .id();
         app.update();
         assert_eq!(app.world().get::<Text2d>(stored).unwrap().0, "1");

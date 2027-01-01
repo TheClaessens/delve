@@ -6,6 +6,7 @@ use super::stage::{FRAME, Stage};
 use super::*;
 use bevy::input::mouse::MouseScrollUnit;
 use catalog::MachineKind;
+use factory::Machine;
 use pause::{Control, GameState, ScreenSettings};
 use sound::Volume;
 use std::sync::{
@@ -119,9 +120,12 @@ fn belongings(g: &Game) -> String {
         for stack in m.stock.stacks() {
             text += &format!(", {} {}", stack.item.name(), stack.count);
         }
-        if m.kind.recipe().is_some() {
-            let state = if m.working { "working" } else { "idle" };
-            text += &format!(", {state}, ready {}", m.ready);
+        if !m.kind.spec().recipes.is_empty() {
+            let state = match m.working {
+                Some(_) => "working",
+                None => "idle",
+            };
+            text += &format!(", {state}, ready {}", finished(m));
         }
         if let Some(belt) = g.factory.belt_at(i) {
             text += &format!(", belt {}, cargo {}", belt.route.len(), belt.cargo.len());
@@ -136,6 +140,11 @@ fn belongings(g: &Game) -> String {
     )
 }
 
+// All that a machine has made and still keeps.
+fn finished(machine: &Machine) -> u32 {
+    machine.ready.stacks().iter().map(|s| s.count).sum()
+}
+
 // What a script can check about a kind of machine. Of two feeders, `at` is true for either, and
 // their stock counts together. None at all is empty.
 fn machine_holds(g: &Game, kind: MachineKind, words: &[&str]) -> Result<bool, String> {
@@ -147,9 +156,9 @@ fn machine_holds(g: &Game, kind: MachineKind, words: &[&str]) -> Result<bool, St
             let at = point(at)?;
             all().any(|m| m.at == at)
         }
-        ["working"] => all().any(|m| m.working),
-        ["idle"] => !all().any(|m| m.working),
-        ["ready", n] => all().map(|m| m.ready).sum::<u32>() == number::<u32>(n)?,
+        ["working"] => all().any(|m| m.working.is_some()),
+        ["idle"] => all().all(|m| m.working.is_none()),
+        ["ready", n] => all().map(finished).sum::<u32>() == number::<u32>(n)?,
         ["belt", n] => belt.map_or(0, |b| b.route.len()) == number::<usize>(n)?,
         ["cargo", n] => belt.map_or(0, |b| b.cargo.len()) == number::<usize>(n)?,
         [what, n] => {
