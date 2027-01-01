@@ -2,7 +2,7 @@
 
 Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the review of what the engine offers, so the same questions are not researched again. The source of every engine crate and example is in `~/.cargo/registry/src/*/`.
 
-## Fits Delve
+## In use
 
 | Feature | Use |
 | --- | --- |
