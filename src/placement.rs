@@ -15,6 +15,8 @@ pub struct Drag {
     backward: bool,
     path: Vec<Point>,
     preview: Vec<Entity>,
+    // Whether the preview shows that the path would be refused.
+    blocked: bool,
 }
 
 // The machine drawn at this point, if a belt can start there.
@@ -92,9 +94,14 @@ impl Drag {
         Route(points)
     }
 
-    // Whether no machine that can still be reached would accept this path.
-    fn blocked(&self, game: &Game, goals: &[Point]) -> bool {
-        goals.iter().all(|&goal| {
+    // The machine that the path has reached, or all that it can still reach.
+    fn targets(&self) -> Vec<Point> {
+        self.reached().map_or(self.goals.clone(), |goal| vec![goal])
+    }
+
+    // Whether none of them would accept this path. Enemies and loot can change that at any time.
+    fn is_blocked(&self, game: &Game) -> bool {
+        self.targets().iter().all(|&goal| {
             let ends = [self.path[0], goal];
             self.path.iter().any(|&p| !game.allows_belt(p, ends))
         })
@@ -104,8 +111,9 @@ impl Drag {
         self.clear(commands);
         let route = self.route();
         let reached = self.reached();
-        let goals = reached.map_or(self.goals.clone(), |goal| vec![goal]);
-        let color = if self.blocked(game, &goals) {
+        let goals = self.targets();
+        self.blocked = self.is_blocked(game);
+        let color = if self.blocked {
             Color::srgba(1., 0.28, 0.22, 0.9)
         } else if reached.is_some() {
             Color::srgba(0.55, 1., 0.65, 0.95)
@@ -220,7 +228,7 @@ pub fn pointer(
         }
         return;
     }
-    // The world is hidden behind the bar and the crafting panel.
+    // The world is hidden behind the bar, the worn slots and the crafting panel.
     let covered = item_drag.over_bar || crafting.covers;
     let pressed = mouse.just_pressed(left) && !covered;
     // Equipping a machine ends a belt drag, and putting it away removes its ghost.
@@ -265,6 +273,7 @@ pub fn pointer(
         // Only the one that fits what is held does something.
         session.0.swing_at(aim);
         session.0.eat();
+        session.0.wear();
         return;
     }
     if !mouse.pressed(left) && !mouse.just_released(left) {
@@ -301,6 +310,9 @@ pub fn pointer(
             extend(&mut drag.path, goal, &ends);
             drag.preview(&mut commands, &session.0, &factory);
         }
+    }
+    if drag.blocked != drag.is_blocked(&session.0) {
+        drag.preview(&mut commands, &session.0, &factory);
     }
     if !mouse.just_released(left) {
         return;
@@ -884,6 +896,85 @@ mod tests {
         assert!(game(&app).swing.is_none());
     }
 
+    // The world position under the middle of a worn slot.
+    fn worn(app: &mut App, place: catalog::Place) -> Point {
+        let world = app.world_mut();
+        let mut slots = world.query::<(&hud::WornSlot, hud::Area)>();
+        let slot = slots.iter(world).find(|s| s.0.0 == place).unwrap();
+        let at = hud::rect(slot.1).center() - Vec2::new(400., 300.);
+        Point(at.x / TILE, -at.y / TILE)
+    }
+
+    #[test]
+    fn a_click_in_the_world_wears_the_held_piece_and_one_on_its_slot_takes_it_off() {
+        use catalog::Place::{Body, Head};
+        let (mut app, window) = app();
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.hotbar.slots = default();
+        for item in [Item::HideCap, Item::Axe, Item::HideVest] {
+            g.hotbar.add(item, 1);
+        }
+        let (head, body) = (worn(&mut app, Head), worn(&mut app, Body));
+        // A click on the empty slot wears nothing.
+        tap(&mut app, window, FEEDER, KeyCode::Digit1);
+        click(&mut app, window, head);
+        assert_eq!(game(&app).worn.head, None);
+        click(&mut app, window, FEEDER);
+        assert_eq!(game(&app).worn.head, Some(Item::HideCap));
+        assert_eq!(game(&app).hotbar.count(Item::HideCap), 0);
+        tap(&mut app, window, FEEDER, KeyCode::Digit3);
+        click(&mut app, window, FEEDER);
+        assert_eq!(game(&app).worn.body, Some(Item::HideVest));
+
+        // With an axe in hand every click in the world is a swing, and none of these is.
+        tap(&mut app, window, FEEDER, KeyCode::Digit2);
+        let gap = Point(head.0, (head.1 + body.1) / 2.);
+        for (at, left) in [
+            (gap, [Some(Item::HideCap), Some(Item::HideVest)]),
+            (body, [Some(Item::HideCap), None]),
+            (body, [Some(Item::HideCap), None]),
+            (head, [None, None]),
+        ] {
+            step(&mut app, window, at, true);
+            assert!(game(&app).swing.is_none());
+            step(&mut app, window, at, false);
+            let worn = game(&app).worn;
+            assert_eq!([worn.head, worn.body], left);
+        }
+        assert_eq!(game(&app).hotbar.held(), Some(Item::Axe));
+        for item in [Item::HideCap, Item::HideVest] {
+            assert_eq!(game(&app).hotbar.count(item), 1);
+        }
+        step(&mut app, window, FEEDER, true);
+        assert!(game(&app).swing.is_some());
+    }
+
+    #[test]
+    fn an_item_dropped_on_a_worn_slot_stays_in_its_place() {
+        use catalog::Place::{Body, Head};
+        let (mut app, window) = app();
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.hotbar.slots = default();
+        for item in [Item::BoneHelm, Item::Axe] {
+            g.hotbar.add(item, 1);
+        }
+        g.worn.head = Some(Item::HideCap);
+        let (bar_before, worn_before) = (g.hotbar.clone(), g.worn);
+        for place in [Head, Body] {
+            let to = worn(&mut app, place);
+            for slot in [0, 1] {
+                step(&mut app, window, bar(slot), true);
+                step(&mut app, window, to, true);
+                assert!(app.world().resource::<hud::ItemDrag>().source().is_some());
+                step(&mut app, window, to, false);
+                step(&mut app, window, to, false);
+                let g = game(&app);
+                assert_eq!((&g.hotbar, g.worn), (&bar_before, worn_before));
+                assert!(g.swing.is_none());
+            }
+        }
+    }
+
     #[test]
     fn a_press_on_a_connectable_machine_starts_a_belt_instead_of_swinging() {
         let (mut app, window) = app();
@@ -895,6 +986,64 @@ mod tests {
         step(&mut app, window, FEEDER, true);
         assert!(game(&app).swing.is_none());
         assert!(sprites(&mut app) > 0);
+    }
+
+    #[test]
+    fn a_press_on_an_enemy_in_front_of_a_machine_swings_and_starts_no_belt() {
+        let (mut app, window) = app();
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.install(FEEDER, MACHINE);
+        g.player = Point(FEEDER.0 - 1.5, FEEDER.1);
+        g.enemies
+            .add(catalog::EnemyKind::Boar, Point(FEEDER.0 - 0.8, FEEDER.1));
+        g.hotbar.slots[2] = Some(catalog::Stack {
+            item: Item::BronzeSword,
+            count: 1,
+        });
+        g.hotbar.equip(2);
+        let between = Point(FEEDER.0 - 0.5, FEEDER.1);
+        assert!(machine_at(game(&app), pos(between)).is_some());
+        step(&mut app, window, between, true);
+        assert!(game(&app).swing.is_some());
+        assert_eq!(sprites(&mut app), 0);
+        step(&mut app, window, between, false);
+        // Something that is not swung still starts a belt there.
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.swing = None;
+        g.hotbar.add(Item::Wood, 1);
+        g.hotbar.equip(3);
+        assert_eq!(g.hotbar.held(), Some(Item::Wood));
+        step(&mut app, window, between, true);
+        assert!(game(&app).swing.is_none() && sprites(&mut app) > 0);
+    }
+
+    #[test]
+    fn a_belt_preview_shows_an_enemy_that_walks_onto_it_and_off() {
+        let (mut app, window) = app();
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.install(FEEDER, MACHINE);
+        g.sources.clear();
+        g.drops.clear();
+        g.player = Point(0., -4.);
+        let to = Point(FEEDER.0 + 3., FEEDER.1);
+        step(&mut app, window, FEEDER, true);
+        step(&mut app, window, to, true);
+        let color = |app: &mut App| {
+            let world = app.world_mut();
+            let mut all = world.query_filtered::<&Sprite, Preview>();
+            let colors: Vec<Color> = all.iter(world).map(|s| s.color).collect();
+            assert!(colors.len() > 4 && colors.iter().all(|c| *c == colors[0]));
+            colors[0]
+        };
+        let free = color(&mut app);
+        let enemies = &mut app.world_mut().resource_mut::<Session>().0.enemies;
+        enemies.add(catalog::EnemyKind::Boar, Point(to.0 - 1., to.1));
+        step(&mut app, window, to, true);
+        assert_ne!(color(&mut app), free);
+        let enemies = &mut app.world_mut().resource_mut::<Session>().0.enemies;
+        enemies.list.clear();
+        step(&mut app, window, to, true);
+        assert_eq!(color(&mut app), free);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 #[derive(Resource)]
 pub struct Recorder {
-    folder: PathBuf,
+    pub folder: PathBuf,
     // Written without a buffer, so the file is complete after a crash.
     file: Option<File>,
     cursor: Option<Vec2>,
@@ -196,6 +196,7 @@ mod tests {
     use super::super::stage::Stage;
     use super::*;
     use crate::hotbar::ROW;
+    use crate::simulation::REACH;
     use pause::Control;
     use sound::Volume;
 
@@ -350,6 +351,47 @@ mod tests {
         assert_eq!(sound(&stage), (0.3, true));
         let run = replays(&folder, &stage);
         assert_eq!(sound(&run.stage), sound(&stage));
+    }
+
+    #[test]
+    fn a_walk_into_the_wild_replays_exactly() {
+        let folder = std::env::temp_dir().join(format!("delve-wild-{}", std::process::id()));
+        let mut stage = Stage::new(Game::new(), false).unwrap();
+        live::install(stage.app(), None, &folder);
+        let click = [true, false].map(|down| Input::Button(MouseButton::Left, down));
+        let mut n = 0;
+        let (mut hurt, mut struck) = (false, false);
+        // To the open lane, along it to the east, and a stand there.
+        let (w, d, stand) = (KeyCode::KeyW, KeyCode::KeyD, KeyCode::ShiftLeft);
+        for key in [w, d, stand] {
+            let there = |p: Point| key == w && p.1 > -0.1 || key == d && p.0 > 20.;
+            stage.frame(Duration::ZERO, vec![Input::Key(key, true)]);
+            for _ in 0..500 {
+                if there(stage.game().player) {
+                    break;
+                }
+                n += 1;
+                let time = Duration::from_nanos(7_000_003 + n * n * 1_234_577 % 30_000_000);
+                // At whoever comes close, with bare hands.
+                let game = stage.game();
+                let near = |e: &&enemies::Enemy| e.at.distance(game.player) < REACH;
+                let at = game.enemies.list.iter().find(near).map(|e| e.at);
+                let mut inputs = vec![];
+                if let Some(at) = at {
+                    inputs.push(Input::Cursor(Some(stage.screen(at).unwrap())));
+                    inputs.extend(click);
+                }
+                stage.frame(time, inputs);
+                let game = stage.game();
+                hurt |= game.hurt > 0.;
+                struck |= game.enemies.list.iter().any(|e| e.hurt > 0.);
+            }
+            stage.frame(Duration::ZERO, vec![Input::Key(key, false)]);
+        }
+        assert!(hurt && struck);
+        stage.frame(Duration::ZERO, vec![Input::Key(KeyCode::KeyB, true)]);
+        let run = replays(&folder, &stage);
+        assert_eq!(run.stage.game().enemies, stage.game().enemies);
     }
 
     #[test]

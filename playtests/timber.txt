@@ -8,7 +8,7 @@ hold axe
 fell 3,-2
 run 30
 ---
-size 640,480
+size 776,480
 point 1,-2
 click
 wait 0.4

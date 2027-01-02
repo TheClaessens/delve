@@ -45,8 +45,9 @@ pub fn install(app: &mut App, scenario: Option<PathBuf>, captures: &Path) {
 }
 
 fn record_from(world: &mut World, scenario: Option<&Path>) {
+    // A scenario is peaceful unless it says otherwise, and a new game is not.
     let setup = scenario.and_then(|path| Scenario::read(path).ok());
-    let setup = setup.map_or("# A new game.".into(), |s| s.source);
+    let setup = setup.map_or("# A new game.\nwild".into(), |s| s.source);
     world.resource_mut::<Recorder>().begin(&setup);
 }
 
@@ -57,11 +58,14 @@ pub fn restart(world: &mut World, game: Game) {
         .resource_mut::<NextState<GameState>>()
         .set_if_different(GameState::Playing);
     world.run_schedule(StateTransition);
-    // The bar and the meter have no transform, and neither do sounds that play from nowhere.
+    // The bar and the meters have no transform, and neither do sounds that play from nowhere.
     type Placed = Or<(
         With<Transform>,
         With<hud::Bar>,
         With<hud::Hunger>,
+        With<hud::Hearts>,
+        With<hud::Gear>,
+        With<hud::Curtain>,
         With<crafting::Panel>,
         With<crafting::Strip>,
         With<AudioPlayer>,
@@ -374,6 +378,76 @@ mod tests {
     }
 
     #[test]
+    fn every_enemy_is_drawn_once_also_after_a_restart() {
+        use enemies::{Facing, Mind};
+        let mut stage = stage(Some(Scenario::path("enemies-wander")));
+        // The id, row and facing of each sprite, and of each enemy.
+        let compare = |stage: &mut Stage, count: usize| {
+            let world = stage.app().world_mut();
+            let mut query = world.query::<(&enemy_sprites::EnemySprite, &Transform, &Sprite)>();
+            let drawn = query.iter(world);
+            let mut drawn: Vec<(u32, f32, bool)> = drawn
+                .map(|(e, t, s)| (e.0, 50.4 - t.translation.z, s.flip_x))
+                .collect();
+            drawn.sort_by_key(|d| d.0);
+            let all = &stage.game().enemies.list;
+            assert_eq!((drawn.len(), all.len()), (count, count));
+            for (d, e) in drawn.iter().zip(all) {
+                assert_eq!((d.0, d.2), (e.id, e.facing == Facing::Left));
+                assert!((d.1 - e.at.1).abs() < 0.001);
+            }
+        };
+        for _ in 0..120 {
+            stage.frame(FRAME, vec![]);
+            compare(&mut stage, 6);
+        }
+        let mut all = stage.game().enemies.list.iter();
+        assert!(all.any(|e| matches!(e.mind, Mind::Roam { .. })));
+        tap(&mut stage, KeyCode::Backspace);
+        compare(&mut stage, 6);
+        // One that is gone takes its sprite along.
+        let mut session = stage.app().world_mut().resource_mut::<Session>();
+        session.0.enemies.list.remove(2);
+        stage.frame(FRAME, vec![]);
+        compare(&mut stage, 5);
+    }
+
+    #[test]
+    fn a_restart_draws_the_hearts_and_the_worn_gear_once() {
+        let mut stage = stage(Some(Scenario::path("enemies-gear")));
+        let count = |stage: &mut Stage| {
+            let world = stage.app().world_mut();
+            let mut hud = world.query::<AnyOf<(&hud::Hearts, &hud::Gear, &hud::Curtain)>>();
+            let hud = hud.iter(world).count();
+            let slots = world.query::<&hud::WornSlot>().iter(world).count();
+            (hud, slots, sprites(stage))
+        };
+        let before = count(&mut stage);
+        assert_eq!((before.0, before.1), (3, 2));
+        let game = &mut stage.app().world_mut().resource_mut::<Session>().0;
+        game.worn.head = Some(Item::BoneHelm);
+        (game.hurt, game.safe) = (7., simulation::WAKING);
+        game.enemies.list.clear();
+        for _ in 0..3 {
+            stage.frame(FRAME, vec![]);
+        }
+        tap(&mut stage, KeyCode::Backspace);
+        assert_eq!(count(&mut stage), before);
+        let game = stage.game();
+        assert_eq!((game.worn.head, game.hurt), (None, 0.));
+    }
+
+    #[test]
+    fn a_recorded_new_game_is_as_wild_as_the_game_itself() {
+        let mut stage = stage(None);
+        let folder = stage.world().resource::<Recorder>().folder.clone();
+        let recording = Scenario::read(&folder.join("latest.txt")).unwrap();
+        assert!(recording.build().unwrap().enemies.wild && stage.game().enemies.wild);
+        tap(&mut stage, KeyCode::Backspace);
+        assert!(stage.game().enemies.wild);
+    }
+
+    #[test]
     fn a_run_without_a_window_is_silent_and_a_restart_removes_its_sounds() {
         let mut stage = stage(None);
         let sounds = |stage: &mut Stage| {
@@ -437,6 +511,10 @@ mod tests {
         let world = stage.app().world_mut();
         let mut meters = world.query_filtered::<(), With<hud::Hunger>>();
         assert_eq!(meters.iter(world).count(), 1);
+        let mut hearts = world.query_filtered::<(), With<hud::Hearts>>();
+        assert_eq!(hearts.iter(world).count(), 1);
+        let mut curtains = world.query_filtered::<(), With<hud::Curtain>>();
+        assert_eq!(curtains.iter(world).count(), 1);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 use super::*;
 use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use catalog::Place;
 use hotbar::{ROW, SLOTS};
-use simulation::STARVING;
+use simulation::{MAX_HURT, SAFE, STARVING, WAKING};
 
 const SLOT: f32 = 60.;
 const GAP: f32 = 8.;
@@ -24,14 +25,32 @@ const METER_LIFT: f32 = 4.;
 const METER_PADDING: f32 = 4.;
 // With this many left, they jump to warn.
 const FEW: f32 = 2.;
+// The hearts beside it, above the right end of the bar.
+const HEARTS: usize = 5;
+const HEART_HEALTH: f32 = MAX_HURT / HEARTS as f32;
+// The whole heart in its tile. The half one is a tile further.
+const HEART: Rect = Rect {
+    min: Vec2::new(451., 3.),
+    max: Vec2::new(461., 13.),
+};
+const HEART_GAP: f32 = 4.;
+const HEARTS_WIDTH: f32 =
+    HEARTS as f32 * (10. * PIP_SCALE + HEART_GAP) - HEART_GAP + 2. * (METER_PADDING + GROW);
+// Seconds that they jump after a hit.
+const JOLT: f32 = 0.35;
 // Where the meter above the bar starts, and how high it is.
 pub const METER_BOTTOM: f32 = BAR_HEIGHT + METER_LIFT;
 pub const METER_HEIGHT: f32 = 11. * PIP_SCALE + 2. * (METER_PADDING + GROW);
 // The strip along the bottom that the bar and the meter cover.
 pub const HEIGHT: f32 = METER_BOTTOM + METER_HEIGHT;
-// Narrower windows would push the outer slots off screen, and in lower ones the bar would
-// cover the player.
-pub const MIN_WINDOW: Vec2 = Vec2::new(BAR_WIDTH + 2. * (MARGIN - GROW), 480.);
+// The slots for what is worn, to the right of the bar and as high. This includes the gap between
+// the two, so that no click falls through it.
+const GEAR_WIDTH: f32 = GAP + SLOT + 2. * GROW;
+// The darkened picture in an empty one.
+const GHOST: Color = Color::srgba(0.35, 0.3, 0.35, 0.6);
+// Narrower windows would push the worn slots off screen, as the bar stays in the middle, and in
+// lower ones the bar would cover the player.
+pub const MIN_WINDOW: Vec2 = Vec2::new(BAR_WIDTH + 2. * (GEAR_WIDTH + MARGIN - GROW), 480.);
 // Trackpad pixels per slot.
 const SCROLL_STEP: f32 = 40.;
 // Screen pixels a press may wobble and still count as a click.
@@ -57,7 +76,10 @@ pub struct ItemDrag {
     cancelled: bool,
     // The slot under the cursor.
     hit: Option<usize>,
-    // Includes the gaps, so a near miss never acts on the world behind the bar.
+    // The worn slot under the cursor.
+    worn: Option<Place>,
+    // The bar or the worn slots. Includes the gaps, so a near miss never acts on the world
+    // behind them.
     pub over_bar: bool,
 }
 
@@ -75,6 +97,10 @@ impl ItemDrag {
         self.hit
     }
 
+    pub fn hovered_worn(&self) -> Option<Place> {
+        self.worn
+    }
+
     // While true, the world ignores the cursor and the cancel buttons.
     pub fn blocks_world(&self) -> bool {
         self.cancelled || self.source().is_some()
@@ -87,12 +113,34 @@ pub struct Bar;
 pub struct Hunger;
 #[derive(Component)]
 pub struct Pip(usize);
+#[derive(Component)]
+pub struct Hearts;
+#[derive(Component)]
+pub struct Heart(usize);
+// Covers the view after a fall, until the player has woken up.
+#[derive(Component)]
+pub struct Curtain;
 #[derive(Component, Default, Clone)]
 pub struct Slot(pub usize);
+// Holds the worn slots. They are no places of the hotbar, so they are no `Slot`.
+#[derive(Component)]
+pub struct Gear;
+#[derive(Component)]
+pub struct WornSlot(pub Place);
+// The picture in a worn slot, and the item it shows.
+#[derive(Component)]
+pub struct WornIcon(Place, Option<Item>);
+// How much less a hit takes, in numbers. Only there while something is worn.
+#[derive(Component)]
+pub struct Protection;
 #[derive(Component, Default, Clone)]
 pub struct Icon(Option<Item>);
 #[derive(Component, Default, Clone)]
 pub struct Amount;
+
+type NumberOnly = (With<Protection>, Without<WornIcon>);
+// What hides the world behind it.
+type Shielding = Or<(With<Bar>, With<Gear>)>;
 
 pub type Area = (&'static ComputedNode, &'static UiGlobalTransform);
 
@@ -168,6 +216,57 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                 ));
             }
         });
+    commands
+        .spawn((
+            Hearts,
+            Node {
+                justify_self: JustifySelf::Center,
+                align_self: AlignSelf::End,
+                // From the middle to the end of the bar.
+                left: px((BAR_WIDTH - HEARTS_WIDTH) / 2.),
+                margin: UiRect::bottom(px(METER_BOTTOM)),
+                padding: px(METER_PADDING).all(),
+                border: px(GROW).all(),
+                width: px(HEARTS_WIDTH),
+                height: px(METER_HEIGHT),
+                column_gap: px(HEART_GAP),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(rgb(FACE)),
+            BorderColor::all(rgb(FRAME)),
+        ))
+        .with_children(|c| {
+            for i in 0..HEARTS {
+                c.spawn((
+                    Heart(i),
+                    ImageNode {
+                        image: assets.load("delve.png"),
+                        rect: Some(HEART),
+                        ..default()
+                    },
+                    Node {
+                        width: px(HEART.width() * PIP_SCALE),
+                        height: px(HEART.height() * PIP_SCALE),
+                        ..default()
+                    },
+                ));
+            }
+        });
+    spawn_gear(&mut commands, &assets);
+    commands.spawn((
+        Curtain,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        // Over the bar and under the pause menu.
+        ZIndex(1),
+        Pickable::IGNORE,
+    ));
     commands.spawn_scene(bsn! {
         Bar
         Node {
@@ -183,6 +282,111 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
         }
         Children [ {(0..SLOTS).map(slot).collect::<Vec<_>>()} ]
     });
+}
+
+// The head above the body, and the number over them in the strip of the meters.
+fn spawn_gear(commands: &mut Commands, assets: &AssetServer) {
+    let frame = || (BackgroundColor(rgb(FACE)), BorderColor::all(rgb(FRAME)));
+    let gear = Node {
+        justify_self: JustifySelf::Center,
+        align_self: AlignSelf::End,
+        // From the middle to beside the bar.
+        left: px((BAR_WIDTH + GEAR_WIDTH) / 2.),
+        margin: UiRect::bottom(px(MARGIN - GROW)),
+        padding: UiRect {
+            left: px(GAP + GROW),
+            ..px(GROW).all()
+        },
+        width: px(GEAR_WIDTH),
+        flex_direction: FlexDirection::Column,
+        row_gap: px(GAP),
+        ..default()
+    };
+    commands.spawn((Gear, gear)).with_children(|c| {
+        for place in Place::ALL {
+            let slot = Node {
+                width: px(SLOT),
+                height: px(SLOT),
+                border: px(GROW).all(),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            };
+            c.spawn((WornSlot(place), slot, frame()))
+                .with_children(|c| {
+                    let (picture, node) = worn_picture(place, None, assets);
+                    let lift = UiTransform::from_translation(Val2::px(LIFT.x, LIFT.y));
+                    c.spawn((WornIcon(place, None), picture, node, lift));
+                });
+        }
+        let node = Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            right: px(0.),
+            bottom: px(METER_BOTTOM - MARGIN + GROW),
+            width: px(SLOT + 2. * GROW),
+            height: px(METER_HEIGHT),
+            border: px(GROW).all(),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        };
+        let font = TextFont {
+            font_size: px(18.).into(),
+            ..default()
+        };
+        c.spawn((Protection, node, frame()))
+            .with_child((Text::default(), font));
+    });
+}
+
+// What is worn in a place, or the ghost of the kind of piece that goes there.
+fn worn_picture(place: Place, item: Option<Item>, assets: &AssetServer) -> (ImageNode, Node) {
+    let usual = match place {
+        Place::Head => Item::HideCap,
+        Place::Body => Item::HideVest,
+    };
+    let (mut picture, size) = picture(item.unwrap_or(usual), assets);
+    if item.is_none() {
+        picture.color = GHOST;
+    }
+    let node = Node {
+        width: px(size),
+        height: px(size),
+        ..default()
+    };
+    (picture, node)
+}
+
+pub fn gear(
+    session: Res<Session>,
+    assets: Res<AssetServer>,
+    mut icons: Query<(&mut WornIcon, &mut ImageNode, &mut Node)>,
+    mut boxes: Query<(&mut Node, &Children), NumberOnly>,
+    mut texts: Query<&mut Text>,
+) {
+    let worn = session.0.worn;
+    for (mut icon, mut picture, mut node) in &mut icons {
+        let item = worn.at(icon.0);
+        if icon.1 != item {
+            icon.1 = item;
+            (*picture, *node) = worn_picture(icon.0, item, &assets);
+        }
+    }
+    let protection = worn.protection();
+    for (mut node, children) in &mut boxes {
+        let display = if protection > 0. {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        if let Ok(mut text) = texts.get_mut(children[0]) {
+            text.set_if_neq(Text(protection.to_string()));
+        }
+    }
 }
 
 // Mushrooms light up from the left, and the last one fades as hunger grows. Few of them jump,
@@ -220,6 +424,63 @@ pub fn hunger(
     }
 }
 
+// Hearts go out from the right by halves. All of them jump after a hit, and the last one keeps
+// doing so. A player who is alive has at least half a heart.
+pub fn hearts(
+    session: Res<Session>,
+    time: Res<Time>,
+    mut frames: Query<&mut BorderColor, With<Hearts>>,
+    mut hearts: Query<(&Heart, &mut ImageNode, &mut UiTransform)>,
+) {
+    let g = &session.0;
+    let health = (MAX_HURT - g.hurt).floor().max(1.);
+    // After a fall there is no hit to show.
+    let struck = g.hurt > 0. && g.safe > SAFE - JOLT;
+    let t = time.elapsed_secs();
+    for mut frame in &mut frames {
+        let color = if struck { 0xe43b44 } else { FRAME };
+        frame.set_if_neq(BorderColor::all(rgb(color)));
+    }
+    for (heart, mut image, mut at) in &mut hearts {
+        let halves = health - heart.0 as f32 * HEART_HEALTH;
+        let half = halves > 0. && halves < HEART_HEALTH;
+        let art = if half {
+            Rect {
+                min: HEART.min + Vec2::X * 16.,
+                max: HEART.max + Vec2::X * 16.,
+            }
+        } else {
+            HEART
+        };
+        let color = if halves > 0. {
+            Color::WHITE
+        } else {
+            Color::srgb(0.25, 0.2, 0.25)
+        };
+        if image.rect != Some(art) || image.color != color {
+            (image.rect, image.color) = (Some(art), color);
+        }
+        let jump = if struck {
+            -6. * ((SAFE - g.safe) * 18. + heart.0 as f32).sin().abs()
+        } else if halves > 0. && health <= HEART_HEALTH {
+            -4. * (t * 7.).sin().max(0.)
+        } else {
+            0.
+        };
+        at.set_if_neq(UiTransform::from_translation(Val2::px(0., jump)));
+    }
+}
+
+// Dark at the moment of a fall, when the player is already back at the start.
+pub fn curtain(session: Res<Session>, mut curtains: Query<&mut BackgroundColor, With<Curtain>>) {
+    let waking = ((session.0.safe - SAFE) / (WAKING - SAFE)).clamp(0., 1.);
+    // Black for a moment before it lifts.
+    let dark = (waking * 1.4).min(1.);
+    for mut color in &mut curtains {
+        color.set_if_neq(BackgroundColor(rgb(0x181425).with_alpha(dark)));
+    }
+}
+
 // The picture of an item: its sheet, its column and row there, and its size.
 fn tile_of(item: Item) -> (&'static str, u32, u32, f32) {
     match item {
@@ -239,6 +500,16 @@ fn tile_of(item: Item) -> (&'static str, u32, u32, f32) {
         Item::BronzeBar => ("delve.png", 4, 0, 40.),
         Item::Mushroom => ("town.png", 5, 2, 40.),
         Item::Stew => ("stew.png", 0, 0, 40.),
+        Item::Bone => ("delve.png", 18, 0, 40.),
+        Item::RawMeat => ("delve.png", 19, 0, 40.),
+        Item::Hide => ("delve.png", 20, 0, 40.),
+        Item::Gel => ("delve.png", 21, 0, 40.),
+        Item::Roast => ("delve.png", 22, 0, 40.),
+        Item::BoneClub => ("delve.png", 23, 0, 44.),
+        Item::RustySword => ("delve.png", 24, 0, 44.),
+        Item::HideCap => ("delve.png", 25, 0, 44.),
+        Item::HideVest => ("delve.png", 26, 0, 44.),
+        Item::BoneHelm => ("delve.png", 27, 0, 44.),
     }
 }
 
@@ -345,13 +616,8 @@ pub fn show(
             continue;
         };
         text.set_if_neq(Text(match hotbar.slots[slot.0] {
-            // One machine needs no number, and neither does a tool.
-            Some(stack)
-                if stack.item.is_resource()
-                    || stack.item.machine().is_some() && stack.count > 1 =>
-            {
-                stack.count.to_string()
-            }
+            // One machine needs no number, and neither does one tool or piece of gear.
+            Some(stack) if stack.item.is_resource() || stack.count > 1 => stack.count.to_string(),
             _ => String::new(),
         }));
     }
@@ -366,8 +632,9 @@ pub fn equip(
     mouse: Res<ButtonInput<MouseButton>>,
     wheel: Res<AccumulatedMouseScroll>,
     windows: Query<&Window>,
-    bars: Query<Area, With<Bar>>,
+    bars: Query<Area, Shielding>,
     slots: Query<(&Slot, Area)>,
+    worn: Query<(&WornSlot, Area)>,
 ) {
     use KeyCode::*;
     let Ok(window) = windows.single() else { return };
@@ -375,6 +642,7 @@ pub fn equip(
     let under = |area| cursor.is_some_and(|p| rect(area).contains(p));
     let hit = slots.iter().find(|s| under(s.1)).map(|s| s.0.0);
     drag.hit = hit;
+    drag.worn = worn.iter().find(|s| under(s.1)).map(|s| s.0.0);
     drag.over_bar = bars.iter().any(under);
     drag.cancelled = false;
     if !window.focused {
@@ -410,6 +678,10 @@ pub fn equip(
             item: item_in(&session, slot),
             moved: false,
         });
+        // At the press, as nothing can be dragged from here.
+        if let Some(place) = drag.worn {
+            session.0.take_off(place);
+        }
     }
     if let Some(press) = &mut drag.press {
         press.moved |= cursor.is_none_or(|p| press.at.distance(p) > DRAG_START);
@@ -543,6 +815,12 @@ pub mod tests {
             (672., 490., Some(17), true),
             (400., 524., None, true),
             (400., 450., None, false),
+            // The worn slots, what is between them, and what is between them and the bar.
+            (746., 490., None, true),
+            (746., 524., None, true),
+            (710., 490., None, true),
+            (746., 450., None, false),
+            (785., 490., None, false),
         ] {
             let mut window = app.world_mut().get_mut::<Window>(window).unwrap();
             window.set_cursor_position(Some(Vec2::new(x, y)));
@@ -671,6 +949,55 @@ pub mod tests {
     }
 
     #[test]
+    fn hearts_go_out_by_halves_beside_the_hunger_meter() {
+        let (mut app, _) = app();
+        app.add_systems(Update, hearts);
+        // How many hearts are whole, half and dark.
+        let mut count = |hurt: f32| {
+            app.world_mut().resource_mut::<Session>().0.hurt = hurt;
+            app.update();
+            let world = app.world_mut();
+            let mut query = world.query::<(&Heart, &ImageNode)>();
+            let all: Vec<_> = query.iter(world).map(|(_, i)| i.clone()).collect();
+            let count = |lit: bool, whole: bool| {
+                let all = all.iter();
+                all.filter(|i| (i.color == Color::WHITE) == lit && (i.rect == Some(HEART)) == whole)
+                    .count()
+            };
+            assert_eq!(count(false, false), 0);
+            (count(true, true), count(true, false), count(false, true))
+        };
+        assert_eq!(count(0.), (5, 0, 0));
+        assert_eq!(count(1.), (4, 1, 0));
+        // Health that is still on its way back does not show.
+        assert_eq!(count(1.9), (4, 0, 1));
+        assert_eq!(count(7.), (1, 1, 3));
+        assert_eq!(count(9.9), (0, 1, 4));
+        let (bar, _) = rects(&mut app);
+        let world = app.world_mut();
+        let hearts = world.query_filtered::<Area, With<Hearts>>().single(world);
+        let hearts = rect(hearts.unwrap());
+        let hunger = world.query_filtered::<Area, With<Hunger>>().single(world);
+        let hunger = rect(hunger.unwrap());
+        assert_eq!((hearts.min.y, hearts.max.y), (hunger.min.y, hunger.max.y));
+        assert_eq!(hearts.max.x, bar.max.x);
+        assert!(hearts.min.x > hunger.max.x + GAP);
+    }
+
+    #[test]
+    fn the_view_is_dark_only_after_a_fall() {
+        let (mut app, _) = app();
+        app.add_systems(Update, curtain);
+        for (safe, dark) in [(0., 0.), (SAFE, 0.), (WAKING, 1.)] {
+            app.world_mut().resource_mut::<Session>().0.safe = safe;
+            app.update();
+            let world = app.world_mut();
+            let mut query = world.query_filtered::<&BackgroundColor, With<Curtain>>();
+            assert_eq!(query.single(world).unwrap().0.alpha(), dark);
+        }
+    }
+
+    #[test]
     fn fractional_lines_add_up_except_on_macos() {
         use MouseScrollUnit::{Line, Pixel};
         assert_eq!(slots_scrolled(Line, 0.1, false), 0.1);
@@ -695,8 +1022,58 @@ pub mod tests {
         });
         app.update();
         let bar = rects(&mut app).0;
-        assert_eq!(bar.min, Vec2::new(MARGIN - GROW, MIN_WINDOW.y - BAR_HEIGHT));
-        assert_eq!(bar.max.x, MIN_WINDOW.x - MARGIN + GROW);
+        assert_eq!(bar.center().x, MIN_WINDOW.x / 2.);
+        assert_eq!(bar.min.y, MIN_WINDOW.y - BAR_HEIGHT);
+        let world = app.world_mut();
+        let gear = world.query_filtered::<Area, With<Gear>>().single(world);
+        let gear = rect(gear.unwrap());
+        assert_eq!(gear.max.x, MIN_WINDOW.x - MARGIN + GROW);
+        assert_eq!((gear.min.y, gear.max.y), (bar.min.y, bar.max.y));
+        assert_eq!(gear.min.x, bar.max.x);
+    }
+
+    #[test]
+    fn worn_slots_show_a_piece_or_its_ghost_and_the_protection() {
+        let (mut app, _) = app();
+        app.add_systems(Update, gear);
+        let mut shown = |head, body| {
+            app.world_mut().resource_mut::<Session>().0.worn = simulation::Worn { head, body };
+            app.update();
+            let world = app.world_mut();
+            let mut icons = world.query::<(&WornIcon, &ImageNode, Area)>();
+            let mut icons: Vec<_> = icons
+                .iter(world)
+                .map(|(icon, image, area)| {
+                    let column = image.rect.unwrap().min.x / 16.;
+                    (
+                        rect(area).center().y,
+                        column,
+                        image.color == Color::WHITE,
+                        icon.0,
+                    )
+                })
+                .collect();
+            icons.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!([icons[0].3, icons[1].3], Place::ALL);
+            let mut boxes = world.query_filtered::<(Area, &Children), With<Protection>>();
+            let (area, children) = boxes.single(world).unwrap();
+            let (strip, text) = (rect(area), children[0]);
+            let text = world.get::<Text>(text).unwrap().0.clone();
+            let text = (strip.height() > 0.).then(|| {
+                // In the strip that the camera keeps free.
+                assert_eq!(strip.min.y, 600. - HEIGHT);
+                text
+            });
+            ([icons[0].1, icons[1].1], [icons[0].2, icons[1].2], text)
+        };
+        let text = |t: &str| Some(t.to_string());
+        assert_eq!(shown(None, None), ([25., 26.], [false, false], None));
+        let (cap, helm) = (Some(Item::HideCap), Some(Item::BoneHelm));
+        let vest = Some(Item::HideVest);
+        assert_eq!(shown(cap, None), ([25., 26.], [true, false], text("0.5")));
+        assert_eq!(shown(cap, vest), ([25., 26.], [true, true], text("1.5")));
+        assert_eq!(shown(helm, vest), ([27., 26.], [true, true], text("2")));
+        assert_eq!(shown(None, None), ([25., 26.], [false, false], None));
     }
 
     #[test]

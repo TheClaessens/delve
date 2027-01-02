@@ -1,0 +1,78 @@
+# A fight with a bronze sword against two slimes, a boar, a goblin and a skeleton. Every swing
+# hits all enemies in front of you. An enemy leans back and glows before it attacks: step out of
+# its reach then and it misses. The boar leaves you alone until you hit it. Without health you
+# wake at the start with everything you had.
+clear -2,-5 26,5
+player 8,0
+give bronze-sword
+hold bronze-sword
+slime 11,0 13,2
+boar 16,-1
+goblin 24,2
+skeleton 26,-4
+---
+expect enemies 5
+expect hurt 0
+wait 0.6
+snap healthy
+# One slime at a time.
+point slime
+until slime within 1.4
+expect cursor crosshair
+click slime
+wait 0.6
+walk 9.5,0.5
+until slime within 1.4
+click slime
+wait 0.5
+expect slime 0
+expect hurt 0
+# The boar minds its own business until it is hit, and then it charges.
+walk 15.6,-1.5
+point boar
+wait 0.5
+expect hurt 0
+click boar
+until boar attacking
+wait 0.55
+expect hurt 2
+snap wounded
+until boar within 1.4
+click boar
+wait 0.8
+expect boar 0
+# The spear reaches far, but a step back while the goblin winds up is enough.
+walk 18.5,0
+until goblin attacking
+walk 16.8,0
+wait 0.2
+expect hurt 1.4
+until goblin within 1.5
+click goblin
+wait 0.4
+until goblin within 1.5
+click goblin
+wait 0.6
+expect goblin 0
+# Without moving, the skeleton wins.
+walk 21.5,-1
+until skeleton attacking
+wait 0.7
+expect hurt 3.5
+until skeleton attacking
+wait 0.7
+until skeleton attacking
+wait 0.7
+expect hurt 8.7
+snap last-heart
+until skeleton attacking
+wait 0.65
+snap falling
+expect hurt 0
+wait 2
+expect player 0,-2
+expect hurt 0
+expect holding bronze-sword
+expect enemies 1
+snap awake
+wait 1

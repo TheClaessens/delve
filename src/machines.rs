@@ -9,7 +9,7 @@ const MIN_WIDTH: f32 = 102.;
 const WELL: Vec2 = Vec2::new(66., 36.);
 const WELL_ICON: f32 = 28.;
 const PITCH: f32 = 70.;
-// The room for the product and its count.
+// The room for a product and its count.
 const OUTPUT: f32 = 76.;
 
 // The fire in the mouth of a machine. Like the parts below, it has the machine's id.
@@ -38,8 +38,8 @@ struct Ingredient(Count);
 #[require(Transform, Visibility)]
 pub struct Panel {
     machine: u32,
-    // The input slots and the product that are drawn.
-    drawn: Option<(Vec<Item>, Option<Item>)>,
+    // The input slots and the products that are drawn.
+    drawn: Option<(Vec<Item>, Vec<Item>)>,
 }
 
 impl Panel {
@@ -115,12 +115,15 @@ fn slots(factory: &Factory, machine: u32) -> Vec<Item> {
     }
 }
 
-// The product that the panel shows: one that is ready, else the one being made, else the one
-// of the first recipe.
-fn product(machine: &Machine) -> Option<Item> {
-    let ready = machine.ready.stacks().first().map(|s| s.item);
+// The products that the panel shows: all that are ready, else the one being made, else the one of
+// the first recipe.
+fn products(machine: &Machine) -> Vec<Item> {
+    let ready: Vec<Item> = machine.ready.stacks().iter().map(|s| s.item).collect();
+    if !ready.is_empty() {
+        return ready;
+    }
     let first = machine.kind.processed().first().map(|r| r.output.0);
-    ready.or(machine.working).or(first)
+    machine.working.or(first).into_iter().collect()
 }
 
 pub fn counter(count: Count, x: f32) -> impl Bundle {
@@ -147,14 +150,14 @@ pub fn panels(
             commands.entity(entity).despawn();
             continue;
         };
-        let (slots, output) = (slots(factory, panel.machine), product(machine));
-        let same = |(s, o): &(Vec<Item>, Option<Item>)| *s == slots && *o == output;
+        let (slots, outputs) = (slots(factory, panel.machine), products(machine));
+        let same = |(s, o): &(Vec<Item>, Vec<Item>)| *s == slots && *o == outputs;
         if panel.drawn.as_ref().is_some_and(same) {
             continue;
         }
-        let content = slots.len() as f32 * PITCH + output.map_or(0., |_| OUTPUT);
-        let width = content + 4.;
-        let width = output.map_or(width, |_| width.max(MIN_WIDTH));
+        let content = slots.len() as f32 * PITCH + outputs.len() as f32 * OUTPUT;
+        let least = if outputs.is_empty() { 0. } else { MIN_WIDTH };
+        let width = (content + 4.).max(least);
         let occupied: Vec<Point> = factory.tiles().collect();
         place.translation = placement::panel_position(machine.at, width, &occupied).extend(100.);
         let mut drawn = commands.entity(entity);
@@ -162,20 +165,20 @@ pub fn panels(
         // A feeder with nothing in it has no panel.
         if content > 0. {
             drawn.with_children(|c| {
-                draw_panel(c, &assets, panel.machine, &slots, output, content, width)
+                draw_panel(c, &assets, panel.machine, &slots, &outputs, content, width)
             });
         }
-        panel.drawn = Some((slots, output));
+        panel.drawn = Some((slots, outputs));
     }
 }
 
-// The slots from left to right, then what it makes, over a bar with its progress.
+// The slots from left to right, then the products, over a bar with its progress.
 fn draw_panel(
     c: &mut ChildSpawnerCommands,
     assets: &AssetServer,
     machine: u32,
     slots: &[Item],
-    output: Option<Item>,
+    outputs: &[Item],
     content: f32,
     width: f32,
 ) {
@@ -207,13 +210,18 @@ fn draw_panel(
         c.spawn(counter(count, x + 16.));
         left += PITCH;
     }
-    let Some(output) = output else { return };
-    let count = Count {
-        machine,
-        of: Amount::Ready(output),
-    };
-    c.spawn((icon(output, 32.), Transform::from_xyz(left + 20., 0., 2.)));
-    c.spawn(counter(count, left + 54.));
+    if outputs.is_empty() {
+        return;
+    }
+    for &output in outputs {
+        let count = Count {
+            machine,
+            of: Amount::Ready(output),
+        };
+        c.spawn((icon(output, 32.), Transform::from_xyz(left + 20., 0., 2.)));
+        c.spawn(counter(count, left + 54.));
+        left += OUTPUT;
+    }
     c.spawn((
         block(width, 7., 0x302432),
         Transform::from_xyz(0., -28., 0.),
@@ -338,6 +346,44 @@ mod tests {
         assert!(app.world().get_entity(panel).is_err());
         let world = app.world_mut();
         assert_eq!(world.query::<&Count>().iter(world).count(), 0);
+    }
+
+    #[test]
+    fn a_stove_shows_each_product_that_is_ready() {
+        let mut game = test_game();
+        game.factory.place(MachineKind::Stove, Point(0., 3.));
+        let id = game.factory.machines[2].id;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .insert_resource(Session(game, None))
+            .add_systems(Update, panels);
+        app.world_mut().spawn(Panel::new(id));
+        let mut shown = |working, ready: &[Item]| {
+            let stove = &mut app.world_mut().resource_mut::<Session>().0.factory.machines[2];
+            stove.working = working;
+            stove.ready = default();
+            for &item in ready {
+                stove.ready.add(item, 1);
+            }
+            app.update();
+            let world = app.world_mut();
+            let mut counts = world.query::<(&Count, &Transform)>();
+            let ready = counts.iter(world).filter_map(|(c, t)| match c.of {
+                Amount::Ready(item) => Some((item, t.translation.x)),
+                Amount::Stock(_) => None,
+            });
+            let mut ready: Vec<(Item, f32)> = ready.collect();
+            ready.sort_by(|a, b| a.1.total_cmp(&b.1));
+            assert!(ready.windows(2).all(|p| p[1].1 - p[0].1 >= OUTPUT));
+            ready.into_iter().map(|r| r.0).collect::<Vec<_>>()
+        };
+        let (stew, roast) = (Item::Stew, Item::Roast);
+        assert_eq!(shown(None, &[]), [stew]);
+        assert_eq!(shown(Some(roast), &[]), [roast]);
+        assert_eq!(shown(Some(roast), &[stew]), [stew]);
+        assert_eq!(shown(None, &[stew, roast]), [stew, roast]);
+        assert_eq!(shown(Some(stew), &[roast]), [roast]);
     }
 
     #[test]

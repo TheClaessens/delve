@@ -188,6 +188,36 @@ mod tests {
     use super::*;
     use simulation::EDGE;
 
+    // `enemies::in_view` cannot ask the camera, so this compares the two.
+    #[test]
+    fn no_enemy_appears_in_a_large_window_at_the_usual_zoom() {
+        let mut app = App::new();
+        app.insert_resource(Session(Game::default(), None))
+            .init_resource::<Zoom>()
+            .add_systems(Update, follow);
+        let size = Vec2::new(1920., 1080.);
+        let mut window = Window::default();
+        window.resolution.set(size.x, size.y);
+        app.world_mut().spawn(window);
+        let camera = app.world_mut().spawn((Camera2d, Transform::default())).id();
+        let tiles = || (-EDGE..=EDGE).step_by(2).map(|n| n as f32);
+        let mut hidden = 0;
+        for player in tiles().flat_map(|x| tiles().map(move |y| Point(x, y))) {
+            app.world_mut().resource_mut::<Session>().0.player = player;
+            app.update();
+            let scale = app.world().resource::<Zoom>().scale();
+            let at = app.world().get::<Transform>(camera).unwrap().translation;
+            for enemy in tiles().flat_map(|x| tiles().map(move |y| Point(x, y))) {
+                let away = (pos(enemy) - at.truncate()).abs() - size / 2. * scale;
+                if !enemies::in_view(player, enemy) {
+                    hidden += 1;
+                    assert!(away.max_element() > TILE / 2., "{player:?} {enemy:?}");
+                }
+            }
+        }
+        assert!(hidden > 1000);
+    }
+
     #[test]
     fn every_level_has_whole_screen_pixels_and_the_widest_shows_more() {
         for density in [1., 1.25, 1.5, 2., 3.] {

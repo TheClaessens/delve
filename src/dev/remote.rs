@@ -19,9 +19,15 @@ struct Summary {
     holding: Option<String>,
     // One entry for each slot, such as `4 wood`.
     hotbar: Vec<Option<String>>,
+    // Worn there.
+    head: Option<String>,
+    body: Option<String>,
     // From 0 to 100.
     hunger: f32,
+    // From 0 to 10.
+    hurt: f32,
     machines: Vec<MachineSummary>,
+    enemies: Vec<EnemySummary>,
     paused: bool,
 }
 
@@ -36,6 +42,16 @@ struct MachineSummary {
     // The length in tiles of its belt, and the cargo on it.
     belt: usize,
     cargo: usize,
+}
+
+#[derive(Reflect, Default)]
+struct EnemySummary {
+    name: String,
+    at: Vec2,
+    // Damage taken.
+    hurt: f32,
+    // What it is doing and for how long.
+    mind: String,
 }
 
 pub struct RemoteInspectionPlugin {
@@ -76,7 +92,10 @@ fn summarize(session: Res<Session>, clock: Res<Time<Virtual>>, mut summary: ResM
         hotbar: slots
             .map(|s| s.map(|s| format!("{} {}", s.count, name(s.item))))
             .collect(),
+        head: g.worn.head.map(name),
+        body: g.worn.body.map(name),
         hunger: g.hunger,
+        hurt: g.hurt,
         machines: g
             .factory
             .machines
@@ -98,6 +117,17 @@ fn summarize(session: Res<Session>, clock: Res<Time<Virtual>>, mut summary: ResM
                     belt: belt.map_or(0, |b| b.route.len()),
                     cargo: belt.map_or(0, |b| b.cargo.len()),
                 }
+            })
+            .collect(),
+        enemies: g
+            .enemies
+            .list
+            .iter()
+            .map(|e| EnemySummary {
+                name: e.kind.spec().name.into(),
+                at: tile(e.at),
+                hurt: e.hurt,
+                mind: format!("{:?}", e.mind),
             })
             .collect(),
         paused: clock.is_paused(),
@@ -153,7 +183,7 @@ mod tests {
             .port();
         let scenario = Scenario::parse(
             "test",
-            "empty\nfeeder -3,0\nmill 3,2\ngive wood 4\nhold wood\nload wood 30\n",
+            "empty\nfeeder -3,0\nmill 3,2\ngive wood 4\nhold wood\nload wood 30\nboar 12,0\nwear hide-vest\n",
         );
         let game = scenario.build().unwrap();
         let mut stage = Stage::with(game, false, "assets", |app| {
@@ -181,10 +211,12 @@ mod tests {
         for part in [
             r#""holding":"wood""#,
             r#""hotbar":["4 wood",null"#,
+            r#""body":"hide-vest""#,
             r#""at":[-3.0,0.0]"#,
             r#""name":"feeder""#,
             r#""stock":["30 wood"]"#,
             r#""at":[3.0,2.0]"#,
+            r#""name":"boar""#,
         ] {
             assert!(state.contains(part), "{part} is not in {state}");
         }

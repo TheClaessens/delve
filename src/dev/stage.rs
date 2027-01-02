@@ -306,6 +306,14 @@ impl Stage {
         hud::rect(slot.expect("the bar has every slot").1).center()
     }
 
+    // The cursor position that points at the slot for what is worn here.
+    pub fn worn_slot(&mut self, place: catalog::Place) -> Vec2 {
+        let world = self.app.world_mut();
+        let mut slots = world.query::<(&hud::WornSlot, hud::Area)>();
+        let slot = slots.iter(world).find(|s| s.0.0 == place);
+        hud::rect(slot.expect("every place has a slot").1).center()
+    }
+
     // The cursor position that points at a recipe in the crafting panel.
     pub fn recipe(&mut self, output: Item) -> Result<Vec2, String> {
         let world = self.app.world_mut();

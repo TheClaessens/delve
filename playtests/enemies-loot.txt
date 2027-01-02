@@ -1,0 +1,163 @@
+# What enemies leave behind and what it is good for. Two skeletons, a slime, a wolf, a boar and a
+# goblin stand on the way east, and two more slimes to the south. Kill them and walk over what they
+# drop: bones, gel, hide and meat, and rarely a helm, a cap or a rusty sword. E at the bench makes
+# a club from bones and a vest from hide and gel, and the stove roasts the meat. The order of the
+# kills decides the rare drops, so in the order of this script all three of them fall.
+clear 3,-11 26,8
+player 6,0
+give bronze-sword
+give wood 6
+give hide 3
+give gel
+hold bronze-sword
+hunger 75
+bench 13,4
+stove 18,4
+skeleton 10,0
+slime 13,0
+wolf 15,0
+boar 18,0
+skeleton 21,0
+goblin 26,7
+slime 14,-8 18,-8
+---
+expect enemies 8
+wait 0.5
+walk 10.5,0
+until skeleton within 1.5
+click skeleton
+wait 0.5
+until skeleton within 1.5
+click skeleton
+wait 0.63
+snap helm
+wait 0.4
+walk 11.5,0.6 13.3,0
+expect bone-helm 1
+until slime within 1.5
+click slime
+wait 0.8
+walk 12.5,0
+wait 0.3
+expect gel 2
+walk 15.5,0
+until wolf within 1.5
+click wolf
+wait 0.5
+until wolf within 1.5
+click wolf
+wait 0.8
+walk 16,0.5
+until hide 4
+walk 16.9,0
+until boar within 1.5
+click boar
+wait 0.5
+until boar within 1.5
+click boar
+wait 0.7
+snap meat
+walk 17.6,0
+until raw-meat 2
+walk 19.3,0
+until skeleton within 1.5
+click skeleton
+wait 0.5
+until skeleton within 1.5
+click skeleton
+point 23,1
+wait 1
+snap sword
+walk 19.8,-1
+until rusty-sword 1
+until bone 3
+walk 21.5,3
+until goblin within 1.5
+click goblin
+wait 0.5
+until goblin within 1.5
+click goblin
+point 24,2
+wait 1
+snap cap
+walk 21.5,3.8
+until hide-cap 1
+until hide 5
+expect loot 0
+expect hurt 0
+wait 1
+snap bar
+# Raw meat is poor food. The roast is worth the wood.
+walk 18.5,2.8
+press 7
+wait 0.6
+expect holding raw-meat
+snap meat-in-hand
+expect hunger 82
+click 20,2.8
+wait 0.6
+expect hunger 76
+press 1
+press E
+expect stove working
+expect stove raw-meat 0
+expect raw-meat 0
+expect wood 5
+walk 13.5,2.8
+press E
+expect crafting open
+wait 1.2
+snap bench
+click recipe:bone-club
+until bone-club 1
+expect bone 0
+expect wood 4
+wait 0.4
+click recipe:hide-vest
+until hide-vest 1
+expect hide 1
+expect gel 0
+wait 0.8
+snap crafted
+press E
+walk 17.5,2.8
+until stove ready 1
+wait 0.3
+snap ready
+press E
+expect roast 1
+press 7
+wait 0.6
+expect holding roast
+snap roast
+click 20,2.8
+expect roast 0
+wait 0.8
+expect hunger 19
+# Two hits with the club for a slime, and one with the rusty sword.
+press 5
+expect holding bone-club
+wait 0.8
+snap club
+walk 18.5,2 18.5,-5
+until slime within 1.5
+click slime
+wait 0.15
+snap club-swing
+wait 0.35
+expect slime 2
+until slime within 1.5
+click slime
+wait 0.6
+expect slime 1
+press 8
+expect holding rusty-sword
+wait 0.3
+snap rusty-sword
+walk 15,-4
+until slime within 1.5
+click slime
+wait 0.15
+snap rusty-swing
+wait 1
+expect enemies 0

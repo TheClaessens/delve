@@ -1,8 +1,8 @@
 // A scenario is a text file in playtests/ that describes a starting situation.
 // playtests/README.md documents the format.
 use super::*;
-use catalog::{MachineKind, SourceKind};
-use simulation::STARVING;
+use catalog::{EnemyKind, MachineKind, SourceKind};
+use simulation::{MAX_HURT, STARVING};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -65,6 +65,10 @@ pub fn machine(text: &str) -> Option<MachineKind> {
 
 pub fn source(text: &str) -> Option<SourceKind> {
     SourceKind::ALL.into_iter().find(|k| k.spec().name == text)
+}
+
+pub fn enemy(text: &str) -> Option<EnemyKind> {
+    EnemyKind::ALL.into_iter().find(|k| k.spec().name == text)
 }
 
 fn grid(text: &str) -> Result<(i32, i32), String> {
@@ -171,6 +175,8 @@ impl Scenario {
 
     pub fn build(&self) -> Result<Game, String> {
         let mut game = Game::new();
+        // Enemies come only where a scenario asks for them.
+        game.enemies.wild = false;
         for line in &self.setup {
             apply(&mut game, &line.text)
                 .map_err(|problem| format!("{}.txt {}", self.name, line.fail(problem)))?;
@@ -196,11 +202,14 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     match words[..] {
         ["empty"] => {
+            let wild = game.enemies.wild;
             *game = Game {
                 player: game.player,
                 ..default()
-            }
+            };
+            game.enemies.wild = wild;
         }
+        ["wild"] => game.enemies.wild = true,
         ["player", at] => {
             let p = point(at)?;
             if p.0.abs().max(p.1.abs()) > EDGE as f32 {
@@ -236,6 +245,11 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
                 .ok_or("the hotbar does not have this item")?;
             game.hotbar.equip(slot);
         }
+        ["wear", what] => {
+            let what = item(what)?;
+            let (place, _) = what.gear().ok_or("nobody can wear this")?;
+            game.worn.put(place, Some(what));
+        }
         ["drop", what, at] => {
             let (x, y) = grid(at)?;
             let at = Point(x as f32, y as f32);
@@ -250,6 +264,13 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
                 return Err("choose between 0 and 100".into());
             }
             game.hunger = hunger;
+        }
+        ["hurt", amount] => {
+            let hurt: f32 = number(amount)?;
+            if !(0. ..MAX_HURT).contains(&hurt) {
+                return Err("choose from 0 to less than 10".into());
+            }
+            game.hurt = hurt;
         }
         ["fell", ref tiles @ ..] => {
             for tile in tiles {
@@ -302,6 +323,16 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
                 game.put(kind, x, y);
             }
         }
+        [name, ref tiles @ ..] if let Some(kind) = enemy(name) => {
+            for tile in tiles {
+                let (x, y) = grid(tile)?;
+                let at = Point(x as f32, y as f32);
+                if !game.is_vacant(at) {
+                    return Err(format!("something is in the way at {tile}"));
+                }
+                game.enemies.add(kind, at);
+            }
+        }
         _ => return Err("this is not a setup command. See playtests/README.md".into()),
     }
     Ok(())
@@ -342,6 +373,17 @@ mod tests {
     }
 
     #[test]
+    fn enemies_come_only_where_a_scenario_asks_for_them() {
+        let peaceful = build("slime 8,0 9,0\nskeleton 20,0\nrun 30").unwrap();
+        assert_eq!(peaceful.enemies.list.len(), 3);
+        assert_eq!(peaceful.enemies.count(EnemyKind::Slime), 2);
+        // Also when the map is emptied after the line.
+        for text in ["wild\nrun 30", "wild\nempty\nrun 30"] {
+            assert!(build(text).unwrap().enemies.list.len() > 3, "{text}");
+        }
+    }
+
+    #[test]
     fn a_recording_still_being_written_loses_only_its_unfinished_frame() {
         let path = std::env::temp_dir().join(format!("delve-half-{}.txt", std::process::id()));
         for (text, frames) in [
@@ -370,13 +412,17 @@ mod tests {
                 "needs a corner between",
             ),
             ("hold wood", "does not have this item"),
+            ("wear axe", "nobody can wear this"),
             ("fell 0,0", "nothing to fell stands at 0,0"),
             ("player 5,2", "inside something solid"),
+            ("wolf 5,2", "something is in the way at 5,2"),
+            ("wolf 30,0", "is not a tile on the map"),
             (
                 "empty\nfeeder 0,0\nload axe 1",
                 "only resources go on a belt",
             ),
             ("run -1", "between 0 and 600"),
+            ("hurt 10", "from 0 to less than 10"),
         ] {
             let error = build(text).err().unwrap();
             assert!(error.contains(expected), "{error}");

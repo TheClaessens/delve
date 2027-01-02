@@ -109,33 +109,42 @@ fn play(
     time: Res<Time>,
 ) {
     for (i, &Happened(event)) in happened.read().enumerate() {
-        let (name, loudness) = match event {
+        let (name, loudness, pitch) = match event {
             // Stone has no sound of its own yet: a sharp click, then a knock.
-            Event::Struck(SourceKind::Tree, _) => ("chop", 0.3),
+            Event::Struck(SourceKind::Tree, _) => ("chop", 0.3, 1.),
             // A machine that is taken apart sounds like a rock.
             Event::Struck(SourceKind::Rock | SourceKind::BronzeRock, _) | Event::Knocked(_) => {
-                ("connect", 0.3)
+                ("connect", 0.3, 1.)
             }
             // A soft tug. Its loot makes the sound of a pickup when it arrives.
             Event::Struck(SourceKind::Mushroom | SourceKind::Branch | SourceKind::Pebble, _) => {
-                ("load", 0.3)
+                ("load", 0.3, 1.)
             }
             Event::Broke(SourceKind::Mushroom | SourceKind::Branch | SourceKind::Pebble, _) => {
                 continue;
             }
-            Event::Broke(..) | Event::Dismantled(_) => ("place", 0.4),
+            Event::Broke(..) | Event::Dismantled(_) => ("place", 0.4, 1.),
+            // A dull chop, and a low thump for the last one.
+            Event::Hurt(..) => ("chop", 0.4, 0.7),
+            Event::Slain(..) => ("place", 0.5, 0.75),
+            // Low and loud, so that it stands out from what the player does.
+            Event::Wounded(_) => ("collect", 0.7, 0.6),
+            Event::Fell(_) => ("place", 0.7, 0.45),
             // The miss sound is a whoosh, so it fits every swing.
-            Event::Swung(_) => ("miss", 0.4),
-            Event::PickedUp(_) => ("pickup", 0.7),
-            Event::Placed(_) => ("place", 0.35),
-            Event::Connected(_) => ("connect", 0.2),
+            Event::Swung(_) => ("miss", 0.4, 1.),
+            Event::PickedUp(_) => ("pickup", 0.7, 1.),
+            Event::Placed(_) => ("place", 0.35, 1.),
+            Event::Connected(_) => ("connect", 0.2, 1.),
             // A knock of metal, which the pickup of the product follows.
-            Event::Crafted(_) => ("connect", 0.35),
-            Event::Spilled(_) => ("load", 0.15),
-            Event::Loaded(_) => ("load", 0.3),
-            Event::Collected(_) => ("collect", 0.3),
-            Event::Ate => ("miss", 0.6),
-            Event::Equipped => ("equip", 0.15),
+            Event::Crafted(_) => ("connect", 0.35, 1.),
+            Event::Spilled(_) => ("load", 0.15, 1.),
+            Event::Loaded(_) => ("load", 0.3, 1.),
+            Event::Collected(_) => ("collect", 0.3, 1.),
+            Event::Ate => ("miss", 0.6, 1.),
+            Event::Equipped => ("equip", 0.15, 1.),
+            // Fuller than a change of hands, and lower again when it comes off.
+            Event::Wore(_) => ("equip", 0.4, 0.8),
+            Event::TookOff(_) => ("equip", 0.4, 0.6),
         };
         // A slightly different pitch each time, so chopping does not sound mechanical.
         let wobble = noise(time.elapsed().as_millis() as i32, i as i32) % 13;
@@ -143,7 +152,7 @@ fn play(
             AudioPlayer::new(library.0[name].clone()),
             PlaybackSettings::DESPAWN
                 .with_volume(Gain::Linear(loudness))
-                .with_speed(0.94 + wobble as f32 * 0.01),
+                .with_speed(pitch * (0.94 + wobble as f32 * 0.01)),
         ));
     }
 }
@@ -225,6 +234,7 @@ mod tests {
     use super::*;
     use bevy::audio::{AudioLoader, Decodable, Source};
     use bevy::time::TimeUpdateStrategy;
+    use catalog::EnemyKind;
     use simulation::{MACHINE, test_line};
     use std::time::Duration;
 
@@ -287,6 +297,12 @@ mod tests {
             (Event::Spilled(at), "load"),
             (Event::Collected(at), "collect"),
             (Event::Equipped, "equip"),
+            (Event::Wore(Item::HideCap), "equip"),
+            (Event::TookOff(Item::HideCap), "equip"),
+            (Event::Hurt(EnemyKind::Slime, at), "chop"),
+            (Event::Slain(EnemyKind::Slime, at), "place"),
+            (Event::Wounded(at), "collect"),
+            (Event::Fell(at), "place"),
         ] {
             let before = sounds(&mut app).len();
             game(&mut app).events.push(event);

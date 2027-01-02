@@ -1,0 +1,101 @@
+# What is worn shows on the worker, close up. The worker starts bare and goes through a cap, a cap
+# and a vest, a vest, a helm and a vest, and a helm. Then, dressed again, walk both ways, swing,
+# eat, let the skeleton hit you and go behind the tree. The gear turns, bobs, flashes and blinks
+# with the worker.
+clear 5,-9 22,9
+player 16,-4
+give bronze-sword
+give hide-cap
+give hide-vest
+give bone-helm
+give mushroom
+hunger 60
+tree 14,-7
+skeleton 16,4
+---
+point 18,-4
+scroll -2 Control
+wait 0.5
+expect zoom 5
+expect head nothing
+expect body nothing
+snap 1-bare
+press 2
+click
+expect worn hide-cap
+wait 0.8
+snap 2-cap
+press 3
+click
+expect worn hide-vest
+wait 0.8
+snap 3-cap-vest
+click head
+expect head nothing
+wait 0.8
+snap 4-vest
+press 4
+point 18,-4
+click
+expect worn bone-helm
+wait 0.8
+snap 5-helm-vest
+click body
+expect body nothing
+wait 0.8
+snap 6-helm
+# Dressed again, and both ways.
+press 3
+point 18,-4
+click
+expect worn hide-vest
+wait 0.5
+press D 0.5
+snap right
+press A 0.9
+snap left
+press 1
+expect holding bronze-sword
+wait 0.4
+click 18,-4
+wait 0.13
+snap swing-right
+wait 0.6
+click 13,-4
+wait 0.13
+snap swing-left
+wait 0.6
+press 5
+expect holding mushroom
+wait 0.6
+snap food
+click
+expect mushroom 0
+wait 0.5
+# The skeleton hits once: red at first, then the blinking, faint and full in turn.
+press 1
+walk 17.5,1
+until skeleton attacking
+wait 0.63
+snap hit
+wait 0.1
+snap blink-1
+wait 0.07
+snap blink-2
+wait 0.07
+snap blink-3
+wait 0.07
+snap blink-4
+until skeleton within 1.5
+click skeleton
+wait 0.5
+until skeleton within 1.5
+click skeleton
+wait 1
+expect skeleton 0
+# Behind the tree and out again.
+walk 16,-6.2 14.3,-6.2
+snap behind-tree
+walk 12,-6.2
+wait 0.5
+snap past-tree

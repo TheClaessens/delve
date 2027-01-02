@@ -1,0 +1,100 @@
+# What worn gear is for. A skeleton stands in the east and one in the west. Stand still and let
+# the first hit you: it takes one and a half hearts. Kill it, then hold the cap and click anywhere
+# in the world to put it on, and the vest after it. The other skeleton now takes half as much. The
+# helm changes places with the cap, and a click on a worn piece takes it off.
+clear 5,-8 26,8
+player 20,0
+give bronze-sword
+give hide-cap
+give hide-vest
+give bone-helm
+hold bronze-sword
+# Hungry enough to heal nothing, so that the two hits compare.
+hunger 55
+skeleton 24,0 8,0
+---
+expect head nothing
+expect body nothing
+expect hurt 0
+wait 0.5
+snap bare
+until skeleton attacking
+wait 0.63
+expect hurt 3
+snap hit-bare
+wait 0.3
+until skeleton within 1.5
+click skeleton
+wait 0.5
+until skeleton within 1.5
+click skeleton
+wait 0.2
+expect skeleton 1
+# Away from what it drops, which can be a second helm.
+walk 18,0
+wait 2
+# Wear the cap and the vest with a click in the world each.
+expect hurt 3
+press 2
+expect holding hide-cap
+wait 1
+point 19,2
+wait 0.6
+click
+expect worn hide-cap
+expect hide-cap 0
+expect holding nothing
+wait 1.5
+press 3
+expect holding hide-vest
+wait 1.5
+click
+expect worn hide-vest
+expect hide-vest 0
+wait 0.8
+snap dressed
+wait 1.7
+# The same hit again.
+walk 15,0
+expect hurt 3
+until skeleton attacking
+snap before
+wait 0.63
+expect hurt 4.5
+snap hit-dressed
+wait 0.3
+press 1
+until skeleton within 1.5
+click skeleton
+wait 0.5
+until skeleton within 1.5
+click skeleton
+wait 0.2
+expect skeleton 0
+expect hurt 4.5
+# The helm takes the place of the cap.
+walk 17,0
+wait 2
+press 4
+expect holding bone-helm
+wait 1.2
+click 18,2
+expect worn bone-helm
+expect bone-helm 0
+expect hide-cap 1
+expect holding hide-cap
+wait 0.8
+snap swapped
+wait 1.7
+# A click on the vest takes it off.
+point body
+expect cursor grab
+wait 1
+click
+expect body nothing
+expect worn bone-helm
+expect hide-vest 1
+expect cursor default
+wait 0.8
+snap undressed
+wait 2

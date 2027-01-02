@@ -4,3 +4,25 @@
 
 	From left to right: rock, rock with bronze ore, stone, bronze ore, bronze bar,
 	planks, furnace, crafting bench, anvil, bronze sword, branch, pebble.
+
+	12: slime
+	13: boar
+	14: goblin
+	15: wolf
+	16: skeleton
+	17: spear
+	18: bone
+	19: raw meat
+	20: hide
+	21: gel
+	22: roast
+	23: bone club
+	24: rusty sword
+	25: hide cap
+	26: hide vest
+	27: bone helm
+	28: heart
+	29: half heart
+	30: worn hide cap
+	31: worn hide vest
+	32: worn bone helm

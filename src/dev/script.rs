@@ -1,11 +1,12 @@
 // Plays the steps below the `---` line of a scenario. playtests/README.md documents them.
 use super::film::Film;
 use super::input::{Input, key};
-use super::scenario::{Line, item, machine, number, point, source};
+use super::scenario::{Line, enemy, item, machine, number, point, source};
 use super::stage::{FRAME, Stage};
 use super::*;
 use bevy::input::mouse::MouseScrollUnit;
-use catalog::MachineKind;
+use catalog::{EnemyKind, MachineKind, Place};
+use enemies::{Enemy, Mind};
 use factory::Machine;
 use pause::{Control, GameState, ScreenSettings};
 use sound::Volume;
@@ -46,6 +47,10 @@ struct Trace {
 enum Spot {
     Tile(Point),
     Slot(usize),
+    // The slot for what is worn here.
+    Worn(Place),
+    // The nearest enemy of this kind.
+    Enemy(EnemyKind),
     // A control of the pause panel, and a value on its slider.
     Panel(Control, f32),
     // The product button of a recipe in the crafting panel, and the button beside the bar.
@@ -64,10 +69,15 @@ fn spot(text: &str) -> Result<Spot, String> {
             "mute" => Spot::Panel(Control::Mute, 0.),
             "fullscreen" => Spot::Panel(Control::Fullscreen, 0.),
             "craft" => Spot::CraftButton,
+            "head" => Spot::Worn(Place::Head),
+            "body" => Spot::Worn(Place::Body),
             _ => match text.split_once(':') {
                 Some(("volume", level)) => Spot::Panel(Control::Volume, number(level)?),
                 Some(("recipe", output)) => Spot::Recipe(item(output)?),
-                _ => Spot::Tile(point(text)?),
+                _ => match enemy(text) {
+                    Some(kind) => Spot::Enemy(kind),
+                    None => Spot::Tile(point(text)?),
+                },
             },
         }),
     }
@@ -105,10 +115,18 @@ pub fn play_all(scenarios: &[Scenario]) -> Vec<Outcome> {
 // One line with everything a script can check.
 pub fn describe(g: &Game) -> String {
     let Point(x, y) = g.player;
+    let enemies = g.enemies.list.iter().map(|e| {
+        let Point(x, y) = e.at;
+        let spec = e.kind.spec();
+        let left = spec.health - e.hurt;
+        format!("; {} at {x:.1},{y:.1}, health {left}", spec.name)
+    });
     format!(
-        "player {x:.2},{y:.2}; hunger {:.0}; {}",
+        "player {x:.2},{y:.2}; hunger {:.0}; hurt {:.1}; {}{}",
         g.hunger,
-        belongings(g)
+        g.hurt,
+        belongings(g),
+        enemies.collect::<String>()
     )
 }
 
@@ -119,6 +137,13 @@ fn belongings(g: &Game) -> String {
         .map(|s| format!("{} {}", s.count, s.item.name()))
         .collect();
     let held = g.hotbar.held().map_or("nothing", Item::name);
+    let worn = Place::ALL.into_iter().filter_map(|place| g.worn.at(place));
+    let worn: Vec<&str> = worn.map(Item::name).collect();
+    let worn = if worn.is_empty() {
+        "nothing".into()
+    } else {
+        worn.join(" and ")
+    };
     let machines = g.factory.machines.iter().map(|m| {
         let Point(x, y) = m.at;
         let mut text = format!("{} at {},{}", m.kind.spec().item.name(), x + 0., y + 0.);
@@ -137,12 +162,22 @@ fn belongings(g: &Game) -> String {
         }
         text + "; "
     });
+    let enemies = EnemyKind::ALL.map(|k| (g.enemies.count(k), k.spec().name));
+    let enemies = enemies.iter().filter(|e| e.0 > 0);
+    let enemies = enemies.map(|(count, name)| format!("; {count} {name}"));
     format!(
-        "hotbar {}; holding {held}; {}loot {}",
+        "hotbar {}; holding {held}; wearing {worn}; {}loot {}{}",
         bar.join(", "),
         machines.collect::<String>(),
         g.drops.len(),
+        enemies.collect::<String>(),
     )
+}
+
+fn nearest(g: &Game, kind: EnemyKind) -> Option<&Enemy> {
+    let all = g.enemies.list.iter().filter(|e| e.kind == kind);
+    let distance = |e: &&Enemy| e.at.distance(g.player);
+    all.min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
 // All that a machine has made and still keeps.
@@ -197,8 +232,25 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
         ["windowed"] => !full,
         ["holding", "nothing"] => g.hotbar.held().is_none(),
         ["holding", what] => g.hotbar.held() == Some(item(what)?),
+        ["worn", what] => {
+            let what = item(what)?;
+            Place::ALL.iter().any(|&p| g.worn.at(p) == Some(what))
+        }
+        ["head", "nothing"] => g.worn.head.is_none(),
+        ["body", "nothing"] => g.worn.body.is_none(),
         ["hunger", n] => (g.hunger - number::<f32>(n)?).abs() < 1.,
+        ["hurt", n] => (g.hurt - number::<f32>(n)?).abs() < 0.5,
         ["loot", n] => g.drops.len() == number::<usize>(n)?,
+        ["enemies", n] => g.enemies.list.len() == number::<usize>(n)?,
+        [name, "attacking"] if let Some(kind) = enemy(name) => {
+            let mut all = g.enemies.list.iter().filter(|e| e.kind == kind);
+            all.any(|e| matches!(e.mind, Mind::WindUp { .. }))
+        }
+        [name, "within", tiles] if let Some(kind) = enemy(name) => {
+            let tiles: f32 = number(tiles)?;
+            nearest(g, kind).is_some_and(|e| e.at.distance(g.player) <= tiles)
+        }
+        [name, n] if let Some(kind) = enemy(name) => g.enemies.count(kind) == number::<usize>(n)?,
         ["player", at] => {
             let at = point(at)?;
             (at.0 - g.player.0).abs() < 0.1 && (at.1 - g.player.1).abs() < 0.1
@@ -349,6 +401,12 @@ impl Run {
         match spot {
             Spot::Tile(at) => self.stage.screen(at),
             Spot::Slot(i) => Ok(self.stage.slot(i)),
+            Spot::Worn(place) => Ok(self.stage.worn_slot(place)),
+            Spot::Enemy(kind) => {
+                let nearest = nearest(self.stage.game(), kind);
+                let at = nearest.ok_or("there is no such enemy")?.at;
+                self.stage.screen(at)
+            }
             Spot::Panel(control, along) => self.stage.control(control, along),
             Spot::Recipe(output) => self.stage.recipe(output),
             Spot::CraftButton => Ok(self.stage.craft_button()),
@@ -612,6 +670,29 @@ mod tests {
         }
     }
 
+    // The first loop is peaceful, so that a walk past an enemy cannot break it. A real new game is
+    // not, and the same walk in one goes past nothing that hurts.
+    #[test]
+    fn enemies_leave_the_first_loop_alone() {
+        let path = Scenario::path("first-loop");
+        let text = std::fs::read_to_string(path).unwrap();
+        let scenario = Scenario::parse("wild-loop", &text.replacen("---", "wild\n---", 1));
+        let mut run = Run::new(&scenario, None).unwrap();
+        run.stage.app().init_resource::<Heard>().add_systems(
+            Last,
+            |mut happened: MessageReader<Happened>, mut heard: ResMut<Heard>| {
+                heard.0.extend(happened.read().map(|h| h.0));
+            },
+        );
+        run.play(&scenario).unwrap();
+        let game = run.stage.game();
+        assert!(game.enemies.list.len() > 20);
+        assert_eq!(game.hotbar.held(), Some(Item::BronzeSword));
+        let heard = &run.stage.app_ref().world().resource::<Heard>().0;
+        let hits = heard.iter().filter(|e| matches!(e, Event::Wounded(_)));
+        assert_eq!(hits.count(), 0);
+    }
+
     #[test]
     fn failures_name_the_step_and_the_state() {
         for (script, expected) in [
@@ -671,6 +752,47 @@ mod tests {
         run.step("press Escape").unwrap();
         run.frame(vec![Input::Focus(false)]);
         run.step("expect paused").unwrap();
+    }
+
+    #[test]
+    fn a_pause_holds_an_attack_and_healing() {
+        run(
+            "empty\nplayer 20,0\ngoblin 22,0\nhurt 3\n---\nuntil goblin attacking\n\
+             expect goblin within 1.7\npress Escape\nexpect paused\nwait 20\n\
+             expect goblin attacking\nexpect hurt 3\npress Escape\nwait 0.7\nexpect hurt 5",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn enemies_are_counted_by_kind_and_named_in_a_failure() {
+        let setup = "slime 8,0 9,0\nwolf 17,0\n---\n";
+        run(&format!(
+            "{setup}wait 1\nexpect enemies 3\nexpect slime 2\nexpect wolf 1\nexpect boar 0"
+        ))
+        .unwrap();
+        let error = run(&format!("{setup}expect enemies 2")).unwrap_err();
+        for part in [
+            "loot 0; 2 slime; 1 wolf",
+            "slime at 9.0,0.0, health 3",
+            "wolf at 17.0",
+        ] {
+            assert!(error.contains(part), "{error}");
+        }
+    }
+
+    #[test]
+    fn what_is_worn_is_checked_and_named_in_a_failure() {
+        let setup = "wear hide-cap\nwear hide-vest\n---\n";
+        run(&format!(
+            "{setup}expect worn hide-cap\nexpect worn hide-vest\nexpect hide-cap 0"
+        ))
+        .unwrap();
+        run("---\nexpect head nothing\nexpect body nothing").unwrap();
+        for wrong in ["worn bone-helm", "head nothing", "body nothing"] {
+            let error = run(&format!("{setup}expect {wrong}")).unwrap_err();
+            assert!(error.contains("wearing hide-cap and hide-vest;"), "{error}");
+        }
     }
 
     #[test]

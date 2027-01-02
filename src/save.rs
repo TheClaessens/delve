@@ -17,7 +17,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::{self, JoinHandle};
 
 const NAME: &str = "save.ron";
-const HEADER: &str = "// Delve save 2";
+const HEADER: &str = "// Delve save 3";
 const EVERY: f32 = 30.;
 
 pub struct SavePlugin {
@@ -210,7 +210,8 @@ fn replace(folder: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::{Item, MachineKind, SourceKind, SourceSpec};
+    use crate::catalog::{EnemyKind, Item, MachineKind, SourceKind, SourceSpec};
+    use crate::enemies::Mind;
     use crate::hotbar::{MOST, SLOTS};
     use crate::simulation::{FEEDER, MACHINE_HITS, Point, SWING, test_line};
 
@@ -307,6 +308,72 @@ mod tests {
     }
 
     #[test]
+    fn enemies_continue_exactly_where_they_were() {
+        let mut game = Game::new();
+        for _ in 0..40 * 47 {
+            game.update(1. / 47., Point::default());
+        }
+        // Some are on their way and some stand still.
+        let roams = |g: &Game| {
+            let mut all = g.enemies.list.iter();
+            all.any(|e| matches!(e.mind, Mind::Roam { .. }))
+        };
+        assert!(game.enemies.list.len() > 5 && roams(&game));
+        let mut loaded = decode(encode(&game).unwrap().as_bytes()).unwrap();
+        assert_eq!(loaded.enemies, game.enemies);
+        for frame in 0..3000 {
+            play(&mut game, frame);
+            play(&mut loaded, frame);
+        }
+        assert_eq!(encode(&loaded).unwrap(), encode(&game).unwrap());
+    }
+
+    #[test]
+    fn the_same_kills_give_the_same_loot_after_loading() {
+        // Ten of each kind, one after the other.
+        fn hunt(game: &mut Game) -> Vec<(Item, Point)> {
+            let mut loot = Vec::new();
+            for i in 0..10 * EnemyKind::ALL.len() {
+                let east = Point(game.player.0 + 1., game.player.1);
+                game.enemies
+                    .add(EnemyKind::ALL[i % EnemyKind::ALL.len()], east);
+                while !game.enemies.list.is_empty() {
+                    game.enemies.list[0].at = east;
+                    game.swing_at(east);
+                    game.update(SWING, Point::default());
+                    game.hurt = 0.;
+                }
+                loot.extend(game.drops.drain(..).map(|l| (l.item, l.at)));
+            }
+            loot
+        }
+        let mut game = Game::default();
+        game.hotbar.add(Item::BronzeSword, 1);
+        game.hotbar.equip(0);
+        let first = hunt(&mut game);
+        let mut loaded = decode(encode(&game).unwrap().as_bytes()).unwrap();
+        let next = hunt(&mut game);
+        assert_eq!(hunt(&mut loaded), next);
+        assert_ne!(first, next);
+        // It holds what does not always drop.
+        assert!(next.iter().any(|l| l.0 == Item::Hide));
+    }
+
+    #[test]
+    fn what_is_worn_is_still_worn_after_loading() {
+        let mut game = Game::default();
+        game.worn.head = Some(Item::BoneHelm);
+        game.worn.body = Some(Item::HideVest);
+        let text = encode(&game).unwrap();
+        assert_eq!(decode(text.as_bytes()).unwrap().worn, game.worn);
+        // A place that the save lacks has nothing worn.
+        let older: Vec<&str> = text.lines().filter(|l| !l.contains("body:")).collect();
+        let loaded = decode(older.join("\n").as_bytes()).unwrap();
+        assert_eq!(loaded.worn.head, game.worn.head);
+        assert_eq!(loaded.worn.body, None);
+    }
+
+    #[test]
     fn a_bar_halfway_is_finished_after_loading() {
         let mut game = Game::default();
         assert!(game.set_up(MachineKind::Furnace, Point(3., 0.)));
@@ -349,6 +416,23 @@ mod tests {
     }
 
     #[test]
+    fn a_save_from_before_the_enemies_makes_way_for_a_wild_game() {
+        let folder = folder("before-enemies");
+        let text = encode(&busy()).unwrap();
+        let (_, body) = text.split_once('\n').unwrap();
+        let older = format!("// Delve save 2\n{body}");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(NAME), &older).unwrap();
+        let (game, file) = open(&folder, false);
+        assert!(file.is_some() && game.enemies.wild && game.factory.machines.is_empty());
+        assert_eq!(
+            fs::read_to_string(folder.join("save-1.ron")).unwrap(),
+            older
+        );
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_save_that_cannot_be_used_is_kept_and_a_new_game_starts() {
         let folder = folder("unusable");
         let good = encode(&busy()).unwrap();
@@ -359,7 +443,7 @@ mod tests {
         };
         let cases = [
             good[..good.len() / 2].into(),
-            good.replacen(HEADER, "// Delve save 3", 1),
+            good.replacen(HEADER, "// Delve save 999", 1),
             good.replacen("item: Axe", "item: Bow", 1),
             // One hotbar slot too few.
             good.replacen("None, None, None, None)", "None, None, None)", 1),
@@ -387,6 +471,19 @@ mod tests {
             broken(|g| g.factory.belts[0].to = 0),
             broken(|g| g.sources.truncate(1)),
             broken(|g| g.hunger = f32::NAN),
+            broken(|g| g.hurt = crate::simulation::MAX_HURT),
+            broken(|g| g.safe = 1e9),
+            broken(|g| g.worn.head = Some(Item::HideVest)),
+            broken(|g| {
+                g.enemies.add(EnemyKind::Wolf, Point(20., 0.));
+                g.enemies.list[0].hurt = 99.;
+            }),
+            broken(|g| g.enemies.add(EnemyKind::Wolf, Point(20., 0.))).replacen(
+                "kind: Wolf",
+                "kind: Bear",
+                1,
+            ),
+            broken(|g| g.worn.body = Some(Item::Axe)),
             broken(|g| {
                 g.factory
                     .place(MachineKind::Stove, Point(FEEDER.0, FEEDER.1 + 1.))

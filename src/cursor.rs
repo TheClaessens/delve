@@ -18,9 +18,12 @@ fn shape(
         return SystemCursorIcon::Grabbing;
     }
     if items.over_bar {
-        return match items.hovered().and_then(|i| game.hotbar.slots[i]) {
-            Some(_) => SystemCursorIcon::Grab,
-            None => SystemCursorIcon::Default,
+        let item = items.hovered().and_then(|i| game.hotbar.slots[i]);
+        let worn = items.hovered_worn().and_then(|place| game.worn.at(place));
+        return if item.is_some() || worn.is_some() {
+            SystemCursorIcon::Grab
+        } else {
+            SystemCursorIcon::Default
         };
     }
     if crafting.covers {
@@ -36,7 +39,9 @@ fn shape(
     match placement::swing_aim(game, world) {
         // Only a machine that can start a belt takes the click from a tool.
         None => SystemCursorIcon::Grab,
-        Some(aim) if game.target_at(aim).is_some() => SystemCursorIcon::Crosshair,
+        Some(aim) if game.target_at(aim).is_some() || game.threatens(aim) => {
+            SystemCursorIcon::Crosshair
+        }
         Some(_) => SystemCursorIcon::Default,
     }
 }

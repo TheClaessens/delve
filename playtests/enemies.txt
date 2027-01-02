@@ -1,0 +1,139 @@
+# From a sword in hand to armour on, in a wild world. Walk east out of the clearing and fight three
+# slimes, a boar that minds its own business until you hit it, and a goblin whose spear you step
+# away from. Your hide and the gel of the slimes make a cap and a vest at the bench: hold one and
+# click in the world to put it on. Then beat the skeleton in the east and make a club from its bones. More
+# enemies appear by themselves, out of your sight.
+wild
+clear 3,-2 26,2
+player 0,-2
+give bronze-sword
+give hide 6
+give bone 2
+give wood
+hold bronze-sword
+hunger 55
+bench 16,2
+slime 9,-1 13,-1 13,0
+boar 15,-1
+goblin 20,-1
+skeleton 25,0
+---
+expect hurt 0
+wait 1
+point 5,-1
+snap clearing
+walk 1,-1 6.5,-1
+until slime within 1.5
+click slime
+wait 0.15
+snap slime
+wait 0.55
+expect loot 1
+walk 8,-1.8 9,-1
+until gel 1
+# Two more.
+walk 11,-0.5
+until slime within 1.4
+snap second-slime
+click slime
+wait 0.8
+until slime within 1.4
+click slime
+wait 0.8
+walk 12.2,-0.5
+until gel 3
+# The boar does nothing until it is hit. Then it takes one more.
+point boar
+wait 0.5
+walk 13,-1.8
+until boar within 1.5
+click boar
+wait 0.5
+until boar within 1.5
+click boar
+wait 0.15
+snap boar
+wait 0.85
+expect loot 2
+walk 14,-2
+until raw-meat 2
+# Out of reach of the spear while the goblin draws it back.
+walk 15,-1 16.5,-1
+until goblin attacking
+snap spear
+walk 14.9,-1
+wait 0.3
+expect hurt 0
+until goblin within 1.5
+click goblin
+wait 0.5
+until goblin within 1.5
+click goblin
+wait 1
+# Gel and hide make a cap and a vest.
+walk 16,0.5
+press E
+expect crafting open
+wait 1
+click recipe:hide-cap
+until hide-cap 1
+wait 0.6
+click recipe:hide-vest
+until hide-vest 1
+expect gel 0
+expect hide 0
+wait 0.6
+snap crafted
+press E
+# A click in the world puts each of them on.
+click slot:7
+expect holding hide-cap
+wait 0.8
+click 17.5,-1
+wait 0.8
+click slot:2
+expect holding hide-vest
+wait 0.8
+click 17.5,-1
+expect worn hide-cap
+expect worn hide-vest
+wait 1
+snap dressed
+# The skeleton hits for three, and the armour takes half of it.
+press 1
+walk 16,-0.5 21,-0.5
+until skeleton attacking
+wait 0.63
+expect hurt 1.5
+snap hit
+wait 0.3
+until skeleton within 1.5
+click skeleton
+wait 0.5
+until skeleton within 1.5
+click skeleton
+wait 0.15
+snap skeleton
+wait 1
+walk 21,0 22,0
+# Its bones make a club.
+until bone 4
+wait 0.5
+walk 16,0.5
+press E
+expect crafting open
+wait 1
+click recipe:bone-club
+until bone-club 1
+wait 0.5
+press E
+press 2
+expect holding bone-club
+walk 18,-0.5
+wait 0.5
+click 19,-0.5
+wait 0.15
+snap club
+wait 1.5
+# Nothing else came close meanwhile.
+expect hurt 1.5
