@@ -120,6 +120,23 @@ click slot:13
 expect holding roast
 wait 0.6
 snap roast
+# What is worn, over the worker.
+click slot:16
+expect holding hide-cap
+click 11,-1
+click slot:17
+expect holding hide-vest
+click 11,-1
+expect worn hide-cap
+expect worn hide-vest
+wait 0.6
+snap hide-worn
+click slot:18
+expect holding bone-helm
+click 11,-1
+expect worn bone-helm
+wait 0.6
+snap helm-worn
 # The same on grass, with the enemies behind it. They come closer once they see you.
 point 11,-1
 scroll 2 Control
