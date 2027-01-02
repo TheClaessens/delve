@@ -1,0 +1,143 @@
+// How enemies look: each is one picture that hops, trots or walks. `Game` decides where they are
+// and what they do. The motion follows from the clock and from that, so a pause freezes it.
+use super::*;
+use catalog::EnemyKind;
+use enemies::{Facing, Mind};
+use std::collections::HashSet;
+use std::f32::consts::PI;
+
+// How fast an enemy gets into its stride and comes to rest again, each second.
+const SETTLE: f32 = 7.;
+
+// The id of an enemy.
+#[derive(Component)]
+pub struct EnemySprite(pub u32);
+
+// From 0 at rest to 1 in full stride. Without it, one that stops in mid-air would snap down.
+#[derive(Component, Default)]
+struct Stride(f32);
+
+#[derive(Clone, Copy)]
+enum Gait {
+    Hop,
+    // On four legs.
+    Trot,
+    // Upright, like the worker.
+    Walk,
+}
+
+// The cell in the sheet, where all of them face right, and how it moves.
+fn look(kind: EnemyKind) -> (u32, Gait) {
+    match kind {
+        EnemyKind::Slime => (12, Gait::Hop),
+        EnemyKind::Boar => (13, Gait::Trot),
+        EnemyKind::Goblin => (14, Gait::Walk),
+        EnemyKind::Wolf => (15, Gait::Trot),
+        EnemyKind::Skeleton => (16, Gait::Walk),
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    app.add_systems(Update, (spawn, show).chain().after(placement::pointer));
+}
+
+fn spawn(
+    mut commands: Commands,
+    session: Res<Session>,
+    assets: Res<AssetServer>,
+    sprites: Query<&EnemySprite>,
+) {
+    let drawn: HashSet<u32> = sprites.iter().map(|s| s.0).collect();
+    let enemies = session.0.enemies.list.iter();
+    for enemy in enemies.filter(|e| !drawn.contains(&e.id)) {
+        commands.spawn((
+            EnemySprite(enemy.id),
+            Stride::default(),
+            tile(&assets.load("delve.png"), look(enemy.kind).0, 0, 1, TILE),
+            // It stands on the bottom row, and squashes toward it.
+            Anchor::BOTTOM_CENTER,
+            Transform::default(),
+        ));
+    }
+}
+
+fn show(
+    mut commands: Commands,
+    session: Res<Session>,
+    time: Res<Time>,
+    zoom: Res<zoom::Zoom>,
+    mut sprites: Query<(
+        Entity,
+        &EnemySprite,
+        &mut Stride,
+        &mut Sprite,
+        &mut Transform,
+    )>,
+) {
+    for (entity, shown, mut stride, mut sprite, mut t) in &mut sprites {
+        let mut enemies = session.0.enemies.list.iter();
+        let Some(enemy) = enemies.find(|e| e.id == shown.0) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        let goal = match enemy.mind {
+            Mind::Idle { .. } => 0.,
+            Mind::Roam { .. } => 1.,
+        };
+        stride.0 = stride.0.move_towards(goal, SETTLE * time.delta_secs());
+        // Each moves in its own time.
+        let (lift, scale) = pose(
+            look(enemy.kind).1,
+            stride.0,
+            time.elapsed_secs(),
+            enemy.id as f32 * 1.7,
+        );
+        let foot = pos(enemy.at) + Vec2::Y * (lift - TILE / 2.);
+        sprite.flip_x = enemy.facing == Facing::Left;
+        // Just under a worker on the same row.
+        t.translation = zoom.snap(foot).extend(50.4 - enemy.at.1);
+        t.scale = scale.extend(1.);
+    }
+}
+
+// How high it is off the ground, and how far it is stretched.
+fn pose(gait: Gait, stride: f32, now: f32, offset: f32) -> (f32, Vec2) {
+    let bounce = |rate: f32| (now * rate + offset).sin().abs();
+    let (lift, squash) = match gait {
+        Gait::Hop => {
+            let up = bounce(1.7 * PI);
+            // Flat while it touches the ground and a little long in the air.
+            (up * 13., 0.28 * (1. - up).powi(2) - 0.06 * up)
+        }
+        Gait::Trot => (bounce(16.) * 5., 0.),
+        Gait::Walk => (bounce(12.) * 4., 0.),
+    };
+    let breath = (now * 2.6 + offset).sin() * 0.03;
+    let squash = squash * stride + breath * (1. - stride);
+    (lift * stride, Vec2::new(1. + squash * 0.7, 1. - squash))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_enemy_only_leaves_the_ground_while_it_moves() {
+        for kind in EnemyKind::ALL {
+            let gait = look(kind).1;
+            let all = |stride| (0..120).map(move |i| pose(gait, stride, i as f32 / 60., 1.7));
+            assert!(all(0.).all(|(lift, _)| lift == 0.), "{kind:?}");
+            // It breathes, barely.
+            assert!(all(0.).any(|(_, scale)| scale.y != 1.), "{kind:?}");
+            assert!(all(0.).all(|(_, scale)| (scale.y - 1.).abs() < 0.05));
+            let highest = all(1.).map(|(lift, _)| lift).fold(0., f32::max);
+            assert!(highest > 3., "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn every_kind_has_a_picture_of_its_own() {
+        let cells: HashSet<u32> = EnemyKind::ALL.map(|k| look(k).0).into();
+        assert_eq!(cells.len(), EnemyKind::ALL.len());
+    }
+}

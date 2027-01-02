@@ -14,7 +14,7 @@ use std::time::Duration;
 
 #[derive(Resource)]
 pub struct Recorder {
-    folder: PathBuf,
+    pub folder: PathBuf,
     // Written without a buffer, so the file is complete after a crash.
     file: Option<File>,
     cursor: Option<Vec2>,

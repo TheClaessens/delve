@@ -4,6 +4,7 @@ mod cursor;
 #[cfg(debug_assertions)]
 mod dev;
 mod enemies;
+mod enemy_sprites;
 mod factory;
 mod forage;
 mod gamepad;
@@ -136,6 +137,7 @@ fn install(app: &mut App, game: Game) {
             forage::plugin,
             machines::plugin,
             loot::plugin,
+            enemy_sprites::plugin,
             swing::plugin,
         ))
         .insert_resource(Session(game, None))

@@ -166,19 +166,34 @@ impl Enemy {
         };
     }
 
-    // Picks somewhere to go, or waits a little longer when that is no place to be.
+    // Picks somewhere to go that it can walk to in a straight line, or waits a little longer.
     fn wander(&self, around_it: &Around, rolled: &mut u32) -> Mind {
-        let [x, y] = [self.home.0, self.home.1].map(|home| home + around(rolled, ROAM));
-        let to = Point(x, y);
-        let distance = self.at.distance(to);
-        if distance < 1. || !self.allows(to) || !(around_it.clear)(to) {
-            return Mind::Idle { time: 0.25 };
+        let here = Point(self.at.0.round(), self.at.1.round());
+        // Between close trees only the next tile may be open.
+        let centers = [(self.home, ROAM); 6].into_iter().chain([(here, 1); 6]);
+        for (center, most) in centers {
+            let [x, y] = [center.0, center.1].map(|c| c + around(rolled, most));
+            let to = Point(x, y);
+            let distance = self.at.distance(to);
+            if distance > 0.5 && self.sees_way(to, around_it.clear) {
+                return Mind::Roam {
+                    to,
+                    // With some to spare, in case something is put in the way.
+                    time: 1. + 1.5 * distance / (self.kind.spec().speed * STROLL),
+                };
+            }
         }
-        Mind::Roam {
-            to,
-            // With some to spare for a way around something.
-            time: 1. + 1.5 * distance / (self.kind.spec().speed * STROLL),
-        }
+        Mind::Idle { time: 0.5 }
+    }
+
+    fn sees_way(&self, to: Point, clear: &dyn Fn(Point) -> bool) -> bool {
+        let Point(x, y) = self.at;
+        let parts = (self.at.distance(to) / 0.2).ceil();
+        (1..=parts as usize).all(|i| {
+            let part = i as f32 / parts;
+            let p = Point(x + (to.0 - x) * part, y + (to.1 - y) * part);
+            self.allows(p) && clear(p)
+        })
     }
 }
 
@@ -372,6 +387,29 @@ mod tests {
         }
         assert!(travelled.iter().all(|&d| d > 3.), "{travelled:?}");
         assert!(g.is_sound());
+    }
+
+    #[test]
+    fn close_trees_do_not_hold_an_enemy() {
+        let mut g = Game::new();
+        g.update(60., STILL);
+        g.enemies.wild = false;
+        let all = g.enemies.list.clone();
+        let mut farthest = vec![0_f32; all.len()];
+        for _ in 0..60 {
+            g.update(1., STILL);
+            for ((far, old), e) in farthest.iter_mut().zip(&all).zip(&g.enemies.list) {
+                *far = far.max(e.at.distance(old.at));
+            }
+        }
+        for (far, e) in farthest.iter().zip(&all) {
+            // Unless trees or its ring close in the tile on all sides.
+            let sides = [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)];
+            let Point(x, y) = e.home;
+            let open = sides.map(|(dx, dy)| Point(x + dx, y + dy));
+            let open = open.iter().any(|&p| e.allows(p) && g.clear(p));
+            assert!(!open || *far > 0.9, "{far} {e:?}");
+        }
     }
 
     #[test]

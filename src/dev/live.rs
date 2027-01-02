@@ -375,6 +375,51 @@ mod tests {
     }
 
     #[test]
+    fn every_enemy_is_drawn_once_also_after_a_restart() {
+        use enemies::{Facing, Mind};
+        let mut stage = stage(Some(Scenario::path("enemies-wander")));
+        // The id, row and facing of each sprite, and of each enemy.
+        let compare = |stage: &mut Stage, count: usize| {
+            let world = stage.app().world_mut();
+            let mut query = world.query::<(&enemy_sprites::EnemySprite, &Transform, &Sprite)>();
+            let drawn = query.iter(world);
+            let mut drawn: Vec<(u32, f32, bool)> = drawn
+                .map(|(e, t, s)| (e.0, 50.4 - t.translation.z, s.flip_x))
+                .collect();
+            drawn.sort_by_key(|d| d.0);
+            let all = &stage.game().enemies.list;
+            assert_eq!((drawn.len(), all.len()), (count, count));
+            for (d, e) in drawn.iter().zip(all) {
+                assert_eq!((d.0, d.2), (e.id, e.facing == Facing::Left));
+                assert!((d.1 - e.at.1).abs() < 0.001);
+            }
+        };
+        for _ in 0..120 {
+            stage.frame(FRAME, vec![]);
+            compare(&mut stage, 6);
+        }
+        let mut all = stage.game().enemies.list.iter();
+        assert!(all.any(|e| matches!(e.mind, Mind::Roam { .. })));
+        tap(&mut stage, KeyCode::Backspace);
+        compare(&mut stage, 6);
+        // One that is gone takes its sprite along.
+        let mut session = stage.app().world_mut().resource_mut::<Session>();
+        session.0.enemies.list.remove(2);
+        stage.frame(FRAME, vec![]);
+        compare(&mut stage, 5);
+    }
+
+    #[test]
+    fn a_recorded_new_game_is_as_wild_as_the_game_itself() {
+        let mut stage = stage(None);
+        let folder = stage.world().resource::<Recorder>().folder.clone();
+        let recording = Scenario::read(&folder.join("latest.txt")).unwrap();
+        assert!(recording.build().unwrap().enemies.wild && stage.game().enemies.wild);
+        tap(&mut stage, KeyCode::Backspace);
+        assert!(stage.game().enemies.wild);
+    }
+
+    #[test]
     fn a_run_without_a_window_is_silent_and_a_restart_removes_its_sounds() {
         let mut stage = stage(None);
         let sounds = |stage: &mut Stage| {
