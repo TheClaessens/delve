@@ -1,0 +1,15 @@
+# A fight with a bronze sword against a slime and a boar. Every swing hits all enemies in front
+# of you that are in reach: they flash, fly back and lose health, and a slain one shrinks away.
+clear 3,-4 26,5
+player 9,0
+give bronze-sword
+hold bronze-sword
+slime 11,0
+boar 14,0
+---
+point 11,0
+until enemies 2
+walk 9.6,0
+click 11,0
+wait 0.3
+snap after-slime

@@ -2,7 +2,7 @@
 // around the place where they did. Like the factory they advance in fixed steps, and all chance
 // comes from `noise` over a counter that is saved, so the same game always goes the same way.
 use crate::catalog::EnemyKind;
-use crate::simulation::{Point, START, noise};
+use crate::simulation::{Point, REACH, START, noise};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
 pub const STEP: f32 = 1. / 64.;
@@ -20,6 +20,14 @@ const STROLL: f32 = 0.5;
 const IDLE: (f32, f32) = (1., 3.);
 // Seconds until the next one appears: this in an empty world, and this much more in a full one.
 const REFILL: (f32, f32) = (1., 9.);
+// A swing hits what is within this angle of its aim, on both sides. This is the cosine of 60
+// degrees.
+const ARC: f32 = 0.5;
+// An enemy this close is hit wherever the swing goes.
+const TOUCHING: f32 = 0.35;
+// Seconds that a hit enemy does nothing, and how far it is pushed in that time.
+pub const STUN: f32 = 0.35;
+const PUSH: f32 = 0.8;
 // Tiles looked at for one that appears. Without luck the next turn tries again.
 const TRIES: usize = 24;
 // Sets this use of `noise` apart from the others.
@@ -40,6 +48,8 @@ pub enum Mind {
     Idle { time: f32 },
     // It gives up when the time is over, so nothing in the way holds it forever.
     Roam { to: Point, time: f32 },
+    // It was hit, and slides in this direction, which has a length of one.
+    Stunned { away: Point, time: f32 },
 }
 
 impl Default for Mind {
@@ -54,6 +64,9 @@ impl Mind {
         match self {
             Mind::Idle { time } => fine(time),
             Mind::Roam { to, time } => to.on_map() && fine(time),
+            Mind::Stunned { away, time } => {
+                away.distance(Point(0., 0.)) < 1.1 && time <= STUN && fine(time)
+            }
         }
     }
 }
@@ -114,7 +127,20 @@ fn around(rolled: &mut u32, most: u32) -> f32 {
     (roll(rolled) % (2 * most + 1)) as f32 - most as f32
 }
 
+// Whether a swing from here in this direction reaches an enemy there.
+fn in_arc(from: Point, toward: Point, at: Point) -> bool {
+    let distance = from.distance(at);
+    let (dx, dy) = (at.0 - from.0, at.1 - from.1);
+    let along = dx * toward.0 + dy * toward.1;
+    let length = toward.0.hypot(toward.1);
+    distance <= TOUCHING || distance <= REACH && length > 0. && along >= ARC * distance * length
+}
+
 impl Enemy {
+    pub fn is_slain(&self) -> bool {
+        self.hurt >= self.kind.spec().health
+    }
+
     // Whether it may go here, apart from what stands in the way. One that a scenario put inside
     // its ring comes no closer to the start than that.
     fn allows(&self, p: Point) -> bool {
@@ -136,13 +162,18 @@ impl Enemy {
         }
         let length = (speed * STEP).min(distance);
         let part = length / distance;
-        for next in [(dx * part, 0.), (0., dy * part)] {
+        self.shift(Point(dx * part, dy * part), clear);
+        self.at.distance(from) > length / 2.
+    }
+
+    // Goes this far, along each axis by itself so that it slides along what is in the way.
+    fn shift(&mut self, by: Point, clear: &dyn Fn(Point) -> bool) {
+        for next in [(by.0, 0.), (0., by.1)] {
             let next = Point(self.at.0 + next.0, self.at.1 + next.1);
             if self.allows(next) && clear(next) {
                 self.at = next;
             }
         }
-        self.at.distance(from) > length / 2.
     }
 
     fn step(&mut self, around_it: &Around, rolled: &mut u32) {
@@ -161,6 +192,19 @@ impl Enemy {
                     Mind::Idle {
                         time: IDLE.0 + IDLE.1 * chance(rolled),
                     }
+                }
+            }
+            Mind::Stunned { away, time } => {
+                // Fast at first and slower to the end, over `PUSH` in all.
+                let length = 2. * PUSH * time / (STUN * STUN) * STEP;
+                self.shift(Point(away.0 * length, away.1 * length), around_it.clear);
+                if time > STEP {
+                    Mind::Stunned {
+                        away,
+                        time: time - STEP,
+                    }
+                } else {
+                    Mind::default()
                 }
             }
         };
@@ -212,6 +256,35 @@ impl Enemies {
 
     pub fn count(&self, kind: EnemyKind) -> usize {
         self.list.iter().filter(|e| e.kind == kind).count()
+    }
+
+    // Whether a swing from here in this direction would hit any.
+    pub fn in_arc(&self, from: Point, toward: Point) -> bool {
+        self.list.iter().any(|e| in_arc(from, toward, e.at))
+    }
+
+    // Hurts all that a swing reaches and pushes them back. Returns them as they are now. Those
+    // that are slain are gone from the list.
+    pub fn hit(&mut self, from: Point, toward: Point, damage: f32) -> Vec<Enemy> {
+        let mut hit = Vec::new();
+        self.list.retain_mut(|e| {
+            if !in_arc(from, toward, e.at) {
+                return true;
+            }
+            e.hurt += damage;
+            let mut away = Point(e.at.0 - from.0, e.at.1 - from.1);
+            let mut length = away.0.hypot(away.1);
+            if length == 0. {
+                (away, length) = (toward, toward.0.hypot(toward.1).max(1e-3));
+            }
+            e.mind = Mind::Stunned {
+                away: Point(away.0 / length, away.1 / length),
+                time: STUN,
+            };
+            hit.push(e.clone());
+            !e.is_slain()
+        });
+        hit
     }
 
     pub fn advance(&mut self, dt: f32, around_them: &Around) {
@@ -441,7 +514,7 @@ mod tests {
     #[test]
     fn enemies_that_cannot_be_are_noticed() {
         assert!(populated().is_sound());
-        let broken: [fn(&mut Enemies); 9] = [
+        let broken: [fn(&mut Enemies); 10] = [
             |e| e.list[0].at = Point(f32::NAN, 0.),
             |e| e.list[0].home = Point(0., 99.),
             |e| e.list[0].hurt = e.list[0].kind.spec().health,
@@ -449,6 +522,12 @@ mod tests {
             |e| e.list[1].id = e.list[0].id,
             |e| e.list[0].id = e.next_id,
             |e| e.list[0].mind = Mind::Idle { time: f32::NAN },
+            |e| {
+                e.list[0].mind = Mind::Stunned {
+                    away: Point(1e9, 0.),
+                    time: 0.1,
+                }
+            },
             |e| e.remainder = 1e9,
             |e| e.wait = f32::INFINITY,
         ];

@@ -218,7 +218,7 @@ fn cut(
 // The metal and the wood of a machine.
 const MACHINE_SPLINTERS: [u32; 3] = [0xc0cbdc, 0xbd6c4a, 0x5a6988];
 
-// Splinters fly back at the player and leaves fall from a crown. What breaks loses more.
+// Splinters fly back at the player, or on from an enemy, and leaves fall from a crown. What breaks loses more.
 fn splinter(
     mut commands: Commands,
     mut happened: MessageReader<Happened>,
@@ -226,25 +226,25 @@ fn splinter(
     time: Res<Time>,
 ) {
     for &Happened(event) in happened.read() {
-        // A machine has no kind of source, and no crown.
-        let (kind, at, splinters, leaves) = match event {
+        let sources = &session.0.sources;
+        let source = |kind, at| {
+            let index = sources.iter().position(|s| s.at == at)?;
+            let look = sources::look(kind, index, at);
+            Some((look.splinters, look.leaves))
+        };
+        let plain = |colors| Some((colors, None));
+        let (colors, at, splinters, leaves) = match event {
             // What is harvested by hand is not chopped into, and loses a few crumbs.
-            Event::Struck(kind, at) if kind.spec().tool.is_some() => (Some(kind), at, 6, 3),
-            Event::Broke(kind, at) => (Some(kind), at, 4, 9),
-            Event::Knocked(at) => (None, at, 6, 3),
-            Event::Dismantled(at) => (None, at, 4, 9),
+            Event::Struck(kind, at) if kind.spec().tool.is_some() => (source(kind, at), at, 6, 3),
+            Event::Broke(kind, at) => (source(kind, at), at, 4, 9),
+            Event::Knocked(at) => (plain(MACHINE_SPLINTERS), at, 6, 3),
+            Event::Dismantled(at) => (plain(MACHINE_SPLINTERS), at, 4, 9),
+            Event::Hurt(kind, at) => (plain(enemy_sprites::splinters(kind)), at, 6, 0),
+            Event::Slain(kind, at) => (plain(enemy_sprites::splinters(kind)), at, 10, 0),
             _ => continue,
         };
-        let (colors, crown) = match kind {
-            Some(kind) => {
-                let sources = &session.0.sources;
-                let Some(index) = sources.iter().position(|s| s.at == at) else {
-                    continue;
-                };
-                let look = sources::look(kind, index, at);
-                (look.splinters, look.leaves)
-            }
-            None => (MACHINE_SPLINTERS, None),
+        let Some((colors, crown)) = colors else {
+            continue;
         };
         // Without a crown, all of them are splinters.
         let (splinters, leaves) = match crown {
@@ -252,7 +252,10 @@ fn splinter(
             None => (splinters + leaves / 2, 0),
         };
         let foot = pos(at);
-        let back = (pos(session.0.player) - foot).normalize_or_zero();
+        // Off an enemy they fly the way it is pushed.
+        let beaten = matches!(event, Event::Hurt(..) | Event::Slain(..));
+        let away = if beaten { -1. } else { 1. };
+        let back = (pos(session.0.player) - foot).normalize_or_zero() * away;
         // In front of it and of the worker beside it.
         let z = 50.6 - at.1.min(session.0.player.1);
         let now = time.elapsed().as_millis() as i32;

@@ -9,9 +9,31 @@ use std::f32::consts::PI;
 // How fast an enemy gets into its stride and comes to rest again, each second.
 const SETTLE: f32 = 7.;
 
+// Seconds that a hit enemy is white, and that a slain one takes to shrink away.
+const FLASH: f32 = 0.12;
+const FADE: f32 = 0.3;
+// How fast it flies then, in pixels each second.
+const THROWN: f32 = 150.;
+// Bright enough to turn all of the art but its outline white.
+const WHITE_HOT: Color = Color::linear_rgb(9., 9., 9.);
+
 // The id of an enemy.
 #[derive(Component)]
 pub struct EnemySprite(pub u32);
+
+// The damage that the sprite has shown, and the seconds left of the flash for the last hit.
+#[derive(Component)]
+struct Hit {
+    hurt: f32,
+    flash: f32,
+}
+
+// A slain enemy is gone from the game. Its sprite flies on and shrinks away.
+#[derive(Component)]
+struct Fading {
+    age: f32,
+    speed: Vec2,
+}
 
 // From 0 at rest to 1 in full stride. Without it, one that stops in mid-air would snap down.
 #[derive(Component, Default)]
@@ -37,8 +59,22 @@ fn look(kind: EnemyKind) -> (u32, Gait) {
     }
 }
 
+// The colors of what flies off when it is hit.
+pub fn splinters(kind: EnemyKind) -> [u32; 3] {
+    match kind {
+        EnemyKind::Slime => [0xa7e07f, 0x84c669, 0x479f4a],
+        EnemyKind::Boar => [0xeaa56c, 0xbd6c4a, 0x763b36],
+        EnemyKind::Goblin => [0x84c669, 0x479f4a, 0xbd6c4a],
+        EnemyKind::Wolf => [0xc0cbdc, 0x8b9bb4, 0x5a6988],
+        EnemyKind::Skeleton => [0xffffff, 0xc0cbdc, 0x8b9bb4],
+    }
+}
+
 pub fn plugin(app: &mut App) {
-    app.add_systems(Update, (spawn, show).chain().after(placement::pointer));
+    app.add_systems(
+        Update,
+        (spawn, show, fade).chain().after(placement::pointer),
+    );
 }
 
 fn spawn(
@@ -53,6 +89,10 @@ fn spawn(
         commands.spawn((
             EnemySprite(enemy.id),
             Stride::default(),
+            Hit {
+                hurt: enemy.hurt,
+                flash: 0.,
+            },
             tile(&assets.load("delve.png"), look(enemy.kind).0, 0, 1, TILE),
             // It stands on the bottom row, and squashes toward it.
             Anchor::BOTTOM_CENTER,
@@ -70,18 +110,36 @@ fn show(
         Entity,
         &EnemySprite,
         &mut Stride,
+        &mut Hit,
         &mut Sprite,
         &mut Transform,
     )>,
 ) {
-    for (entity, shown, mut stride, mut sprite, mut t) in &mut sprites {
+    for (entity, shown, mut stride, mut hit, mut sprite, mut t) in &mut sprites {
         let mut enemies = session.0.enemies.list.iter();
         let Some(enemy) = enemies.find(|e| e.id == shown.0) else {
-            commands.entity(entity).despawn();
+            let mut entity = commands.entity(entity);
+            let away = t.translation.xy() - pos(session.0.player);
+            entity.remove::<EnemySprite>().insert(Fading {
+                age: 0.,
+                speed: away.normalize_or_zero() * THROWN,
+            });
+            sprite.color = WHITE_HOT;
             continue;
         };
+        if enemy.hurt > hit.hurt {
+            hit.flash = FLASH;
+        } else {
+            hit.flash -= time.delta_secs();
+        }
+        hit.hurt = enemy.hurt;
+        sprite.color = if hit.flash > 0. {
+            WHITE_HOT
+        } else {
+            Color::WHITE
+        };
         let goal = match enemy.mind {
-            Mind::Idle { .. } => 0.,
+            Mind::Idle { .. } | Mind::Stunned { .. } => 0.,
             Mind::Roam { .. } => 1.,
         };
         stride.0 = stride.0.move_towards(goal, SETTLE * time.delta_secs());
@@ -97,6 +155,24 @@ fn show(
         // Just under a worker on the same row.
         t.translation = zoom.snap(foot).extend(50.4 - enemy.at.1);
         t.scale = scale.extend(1.);
+    }
+}
+
+fn fade(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut sprites: Query<(Entity, &mut Fading, &mut Transform)>,
+) {
+    for (entity, mut fading, mut t) in &mut sprites {
+        let left = |age: f32| 1. - (age / FADE).powi(2);
+        let before = left(fading.age);
+        fading.age += time.delta_secs();
+        if fading.age >= FADE {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        t.scale *= Vec2::splat(left(fading.age) / before).extend(1.);
+        t.translation += (fading.speed * time.delta_secs()).extend(0.);
     }
 }
 

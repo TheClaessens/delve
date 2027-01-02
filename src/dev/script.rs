@@ -107,7 +107,9 @@ pub fn describe(g: &Game) -> String {
     let Point(x, y) = g.player;
     let enemies = g.enemies.list.iter().map(|e| {
         let Point(x, y) = e.at;
-        format!("; {} at {x:.1},{y:.1}", e.kind.spec().name)
+        let spec = e.kind.spec();
+        let left = spec.health - e.hurt;
+        format!("; {} at {x:.1},{y:.1}, health {left}", spec.name)
     });
     format!(
         "player {x:.2},{y:.2}; hunger {:.0}; {}{}",
@@ -694,7 +696,7 @@ mod tests {
         let error = run(&format!("{setup}expect enemies 2")).unwrap_err();
         for part in [
             "loot 0; 2 slime; 1 wolf",
-            "slime at 9.0,0.0",
+            "slime at 9.0,0.0, health 3",
             "wolf at 17.0",
         ] {
             assert!(error.contains(part), "{error}");

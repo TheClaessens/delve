@@ -1,5 +1,7 @@
-use crate::catalog::{HAND_RECIPES, Item, MachineKind, Recipe, SourceKind, Stack, Work};
-use crate::enemies::{Around, Enemies};
+use crate::catalog::{
+    BARE_HANDS, EnemyKind, HAND_RECIPES, Item, MachineKind, Recipe, SourceKind, Stack, Work,
+};
+use crate::enemies::{Around, Enemies, Enemy};
 use crate::factory::{Factory, Machine, Route, whole_rounds};
 use crate::hotbar::{Hotbar, MOST};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
@@ -153,13 +155,15 @@ pub struct Swing {
     pub aim: Point,
     // Chosen at the click, so walking on does not turn a highlighted hit into a miss.
     target: Option<Target>,
+    // Whether it hit an enemy, which shows only at the impact.
+    landed: bool,
     // Where the player stood then, so the drawn arc keeps its direction while walking.
     pub from: Point,
 }
 
 impl Swing {
     pub fn hits(&self) -> bool {
-        self.target.is_some()
+        self.target.is_some() || self.landed
     }
 }
 
@@ -172,6 +176,10 @@ pub enum Event {
     Struck(SourceKind, Point),
     // That was the last bite, and the source breaks.
     Broke(SourceKind, Point),
+    // A swing hurts an enemy here.
+    Hurt(EnemyKind, Point),
+    // That was its last health.
+    Slain(EnemyKind, Point),
     // The tool hits the machine on this tile.
     Knocked(Point),
     // That was the last hit, and the machine comes apart.
@@ -517,17 +525,30 @@ impl Game {
         self.events.push(Event::Equipped);
     }
 
+    // What a hit with what is held takes from an enemy. Nothing for what is not swung.
+    fn damage(&self) -> Option<f32> {
+        self.hotbar.held().map_or(Some(BARE_HANDS), Item::damage)
+    }
+
+    // Whether a swing at this point would hit an enemy, if none of them moved.
+    pub fn threatens(&self, aim: Point) -> bool {
+        let Point(x, y) = self.player;
+        let toward = Point(aim.0 - x, aim.1 - y);
+        self.damage().is_some() && self.enemies.in_arc(self.player, toward)
+    }
+
     pub fn swing_at(&mut self, aim: Point) {
         let tool = self.hotbar.held();
         let target = self.target_at(aim);
         // Bare hands do not swing at the air.
-        let swings = tool.map_or(target.is_some(), Item::swings);
+        let swings = tool.map_or(target.is_some() || self.threatens(aim), Item::swings);
         if self.swing.is_none() && swings {
             self.swing = Some(Swing {
                 tool,
                 elapsed: 0.,
                 aim,
                 target,
+                landed: false,
                 from: self.player,
             });
             self.events.push(Event::Swung(aim));
@@ -543,18 +564,38 @@ impl Game {
         }
         let before = swing.elapsed;
         swing.elapsed += dt;
-        if before < IMPACT
-            && swing.elapsed >= IMPACT
-            && let Some(target) = swing.target
-        {
-            match target {
-                Target::Source(i) => self.strike(i),
-                Target::Machine(id) => self.knock(id),
+        if before < IMPACT && swing.elapsed >= IMPACT {
+            match swing.target {
+                Some(Target::Source(i)) => self.strike(i),
+                Some(Target::Machine(id)) => self.knock(id),
+                None => {}
             }
+            let toward = Point(swing.aim.0 - swing.from.0, swing.aim.1 - swing.from.1);
+            swing.landed = self.fight(toward);
         }
         if swing.elapsed < SWING {
             self.swing = Some(swing);
         }
+    }
+
+    // Hits every enemy in this direction that is in reach now, and says whether there was one.
+    fn fight(&mut self, toward: Point) -> bool {
+        let Some(damage) = self.damage() else {
+            return false;
+        };
+        let hit = self.enemies.hit(self.player, toward, damage);
+        for enemy in &hit {
+            self.events.push(Event::Hurt(enemy.kind, enemy.at));
+            if enemy.is_slain() {
+                self.slay(enemy);
+            }
+        }
+        !hit.is_empty()
+    }
+
+    // All that follows from the end of an enemy, which is gone from the list by now.
+    fn slay(&mut self, enemy: &Enemy) {
+        self.events.push(Event::Slain(enemy.kind, enemy.at));
     }
 
     fn strike(&mut self, i: usize) {
@@ -1894,6 +1935,146 @@ mod tests {
         assert!(chop(&mut g, Point(1., 0.)).is_empty());
         assert_eq!(g.events, [Event::Swung(Point(1., 0.))]);
         assert_eq!((g.sources[0].cooldown, g.sources[0].hits), (0., 0));
+    }
+
+    // A player out in the open with this in hand and these enemies around.
+    fn fighter(held: Option<Item>, enemies: &[(EnemyKind, f32, f32)]) -> Game {
+        let mut g = Game {
+            player: Point(22., 0.),
+            ..Game::default()
+        };
+        if let Some(item) = held {
+            g.hotbar.add(item, 1);
+            g.hotbar.equip(0);
+        }
+        for &(kind, x, y) in enemies {
+            g.enemies.add(kind, Point(22. + x, y));
+        }
+        g
+    }
+
+    const EAST: Point = Point(23., 0.);
+
+    // Swings once and returns what was hit.
+    fn fight(g: &mut Game, aim: Point) -> Vec<Event> {
+        g.events.clear();
+        g.swing_at(aim);
+        g.update(IMPACT, Point::default());
+        let fought = |e: &Event| matches!(e, Event::Hurt(..) | Event::Slain(..));
+        let mut events = std::mem::take(&mut g.events);
+        g.update(SWING, Point::default());
+        events.append(&mut g.events);
+        events.retain(fought);
+        events
+    }
+
+    #[test]
+    fn each_weapon_slays_each_kind_in_its_own_number_of_swings() {
+        for (held, damage) in [
+            (None, 1.),
+            (Some(Item::Axe), 1.),
+            (Some(Item::Pickaxe), 1.),
+            (Some(Item::BronzeSword), 4.),
+        ] {
+            for kind in EnemyKind::ALL {
+                let mut g = fighter(held, &[(kind, 1., 0.)]);
+                let swings = (kind.spec().health / damage).ceil() as usize;
+                for swing in 1..=swings {
+                    // It was pushed away.
+                    g.enemies.list[0].at = EAST;
+                    let events = fight(&mut g, EAST);
+                    let mut expected = vec![Event::Hurt(kind, EAST)];
+                    if swing == swings {
+                        expected.push(Event::Slain(kind, EAST));
+                    }
+                    assert_eq!(events, expected, "{held:?} {kind:?} {swing}");
+                }
+                assert!(g.enemies.list.is_empty(), "{held:?} {kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_swing_hits_all_that_is_in_front_and_in_reach() {
+        use EnemyKind::*;
+        let sword = Some(Item::BronzeSword);
+        let all = [
+            (Boar, 1.2, 0.3),
+            (Goblin, 0.6, -0.8),
+            (Wolf, -1., 0.),
+            (Skeleton, 0.2, 1.3),
+            (Slime, REACH + 0.1, 0.),
+        ];
+        let mut g = fighter(sword, &all);
+        let hit = fight(&mut g, EAST);
+        let hit: Vec<_> = hit
+            .iter()
+            .map(|e| match e {
+                Event::Hurt(kind, _) => *kind,
+                _ => panic!("{e:?}"),
+            })
+            .collect();
+        assert_eq!(hit, [Boar, Goblin]);
+        // The aim only gives the direction.
+        let mut g = fighter(sword, &[(Boar, 1., 0.)]);
+        assert_eq!(fight(&mut g, Point(26., 0.)).len(), 1);
+        // One that stands on the player is hit whatever the aim.
+        let mut g = fighter(sword, &[(Boar, 0., 0.)]);
+        assert_eq!(fight(&mut g, EAST).len(), 1);
+        assert!(g.is_sound());
+    }
+
+    #[test]
+    fn an_enemy_is_hit_where_it_is_at_the_impact() {
+        let sword = Some(Item::BronzeSword);
+        for (before, after, hits) in [(1.5, 1.8, false), (1.8, 1.5, true)] {
+            let mut g = fighter(sword, &[(EnemyKind::Boar, before, 0.)]);
+            g.swing_at(EAST);
+            g.update(IMPACT * 0.9, Point::default());
+            assert!(!g.swing.as_ref().unwrap().hits());
+            g.enemies.list[0].at.0 = 22. + after;
+            g.update(IMPACT * 0.2, Point::default());
+            assert_eq!(g.enemies.list[0].hurt > 0., hits);
+            assert_eq!(g.swing.as_ref().unwrap().hits(), hits);
+        }
+    }
+
+    #[test]
+    fn a_hit_enemy_is_pushed_back_but_not_into_what_is_solid() {
+        let mut g = fighter(None, &[(EnemyKind::Boar, 1., 0.)]);
+        fight(&mut g, EAST);
+        let at = g.enemies.list[0].at;
+        assert!(
+            (1.5..2.).contains(&(at.0 - 22.)) && at.1.abs() < 0.2,
+            "{at:?}"
+        );
+        let mut g = fighter(None, &[(EnemyKind::Boar, 1., 0.)]);
+        g.put(SourceKind::Rock, 24, 0);
+        fight(&mut g, EAST);
+        assert!(g.clear(g.enemies.list[0].at));
+    }
+
+    #[test]
+    fn bare_hands_swing_at_an_enemy_and_food_never_does() {
+        let boar = [(EnemyKind::Boar, 1., 0.)];
+        let mut g = fighter(None, &boar);
+        assert!(g.threatens(EAST) && !g.threatens(Point(21., 0.)));
+        g.swing_at(Point(21., 0.));
+        assert!(g.swing.is_none());
+        g.swing_at(EAST);
+        assert!(g.swing.is_some());
+        let mut g = fighter(Some(Item::Mushroom), &boar);
+        assert!(!g.threatens(EAST));
+        g.swing_at(EAST);
+        assert!(g.swing.is_none());
+    }
+
+    #[test]
+    fn a_swing_at_a_tree_also_hits_the_enemy_beside_it() {
+        let mut g = fighter(Some(Item::Axe), &[(EnemyKind::Boar, 1., -0.7)]);
+        g.put(SourceKind::Tree, 23, 0);
+        assert_eq!(fight(&mut g, EAST).len(), 1);
+        assert_eq!(g.sources[0].hits, 1);
     }
 
     #[test]

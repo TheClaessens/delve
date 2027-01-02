@@ -24,6 +24,9 @@ pub enum Item {
     Stew,
 }
 
+// What one hit with bare hands takes from an enemy.
+pub const BARE_HANDS: f32 = 1.;
+
 // What an item is for while it is in the hand.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Role {
@@ -32,7 +35,8 @@ pub enum Role {
     Food(f32),
     // Swings at the sources it fits.
     Tool,
-    Weapon,
+    // What one hit of it takes from an enemy.
+    Weapon(f32),
     Machine(MachineKind),
 }
 
@@ -68,7 +72,7 @@ impl Item {
             Item::Anvil => ("anvil", Role::Machine(MachineKind::Anvil)),
             Item::Axe => ("axe", Role::Tool),
             Item::Pickaxe => ("pickaxe", Role::Tool),
-            Item::BronzeSword => ("bronze-sword", Role::Weapon),
+            Item::BronzeSword => ("bronze-sword", Role::Weapon(4.)),
             Item::Wood => ("wood", Role::Material),
             Item::Planks => ("planks", Role::Material),
             Item::Stone => ("stone", Role::Material),
@@ -90,7 +94,16 @@ impl Item {
 
     // Whether a click swings it. Only a tool does something to a source.
     pub fn swings(self) -> bool {
-        matches!(self.role(), Role::Tool | Role::Weapon)
+        self.damage().is_some()
+    }
+
+    // What one hit of it takes from an enemy. Nothing for what is not swung.
+    pub fn damage(self) -> Option<f32> {
+        match self.role() {
+            Role::Tool => Some(1.),
+            Role::Weapon(damage) => Some(damage),
+            Role::Material | Role::Food(_) | Role::Machine(_) => None,
+        }
     }
 
     pub fn food(self) -> Option<f32> {
