@@ -16,7 +16,7 @@ The spike holds up against every other feature, and its lessons are kept.
 - A live restart: enemies, hearts and slots appear once.
 - Every zoom level, and the smallest window.
 - Gamepad: swing, wear, take off.
-- Save and load in a game with a window, with `HOME` set to a temporary folder: enemies, health and worn gear return, and an older save is moved aside without a crash.
+- Save and load in a game with a window, with `HOME` set to a temporary folder: enemies, health and worn gear return, and a save with an older number in its header is moved aside without a crash, so that the new game is wild.
 - A recording replays to the same end.
 - The first loop from empty hands in a wild world still reaches the sword. Enemies must not make the start harder.
 - A machine placed where an enemy stands, a belt through a herd, loot under an enemy, a source that regrows under one.

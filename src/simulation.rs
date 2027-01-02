@@ -53,6 +53,9 @@ pub const WAKING: f32 = SAFE + 0.9;
 // A hit pushes the player away for this many seconds, at this speed in tiles per second.
 const SHOVE: f32 = 0.15;
 const SHOVE_SPEED: f32 = 5.;
+// How many rows further up an enemy may stand and still be drawn over these.
+const OVER_MACHINES: f32 = 0.5;
+const OVER_SOURCES: f32 = 0.4;
 pub const SWING: f32 = 0.38;
 pub const IMPACT: f32 = 0.15;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
@@ -551,10 +554,21 @@ impl Game {
         find.is_some()
     }
 
-    // Whether the held tool points at something it fits, drawn in front of this row.
+    // Whether an enemy in reach of what is held is drawn over this point, in front of a row that
+    // is this far up at most. Enemies are drawn over what stands on their own row.
+    fn enemy_before(&self, aim: Point, row: f32) -> bool {
+        let over = |e: &Enemy| (e.at.0 - aim.0).abs() <= 0.5 && (e.at.1 - aim.1).abs() <= 0.5;
+        let near = |e: &Enemy| self.player.distance(e.at) <= REACH;
+        let mut all = self.enemies.list.iter();
+        self.damage().is_some() && all.any(|e| over(e) && near(e) && e.at.1 < row)
+    }
+
+    // Whether a swing of what is held goes for something drawn in front of a machine on this row:
+    // an enemy, or a source that it fits.
     pub fn aims_before(&self, aim: Point, row: f32) -> bool {
-        self.front_source(aim)
-            .is_some_and(|i| self.fits_hand(i) && self.sources[i].at.1 <= row)
+        let source = self.front_source(aim);
+        self.enemy_before(aim, row + OVER_MACHINES)
+            || source.is_some_and(|i| self.fits_hand(i) && self.sources[i].at.1 <= row)
     }
 
     // Whether a swing of what is held takes such a machine apart, so that a click on one lays
@@ -568,6 +582,8 @@ impl Game {
 
     // What a swing of the held tool would hit. What is drawn in front takes the aim, even when
     // it is out of reach or needs another tool. Machines only count for what takes them apart.
+    // An enemy in front is no target, because a swing hits all in its arc, but it keeps the swing
+    // from what is behind it.
     pub fn target_at(&self, aim: Point) -> Option<Target> {
         let mut machines = self.factory.machines.iter();
         let machine = machines.find(|m| self.takes_apart(m.kind) && m.drawn_over(aim));
@@ -575,11 +591,13 @@ impl Game {
         match self.front_source(aim) {
             // A source on the same row is drawn over the machine.
             Some(i) if machine.is_none_or(|m| self.sources[i].at.1 <= m.at.1) => {
-                let hit = self.fits_hand(i) && near(self.sources[i].at);
+                let at = self.sources[i].at;
+                let hit =
+                    self.fits_hand(i) && near(at) && !self.enemy_before(aim, at.1 + OVER_SOURCES);
                 hit.then_some(Target::Source(i))
             }
             _ => machine
-                .filter(|m| near(m.at))
+                .filter(|m| near(m.at) && !self.enemy_before(aim, m.at.1 + OVER_MACHINES))
                 .map(|m| Target::Machine(m.id)),
         }
     }
@@ -942,6 +960,15 @@ impl Game {
         }
     }
 
+    // Takes one of what is held. After the last one the hand is empty for good, or what is picked up
+    // next would land in it, in the middle of a fight with bare hands.
+    fn use_held(&mut self, item: Item) {
+        self.hotbar.spend(item, 1);
+        if self.hotbar.held().is_none() {
+            self.hotbar.unequip();
+        }
+    }
+
     // Eats one of the held food.
     pub fn eat(&mut self) {
         let Some(item) = self.hotbar.held() else {
@@ -949,7 +976,7 @@ impl Game {
         };
         let Some(food) = item.food() else { return };
         if self.hunger >= PECKISH {
-            self.hotbar.spend(item, 1);
+            self.use_held(item);
             self.hunger = (self.hunger - food).max(0.);
             self.events.push(Event::Ate);
         }
@@ -977,7 +1004,7 @@ impl Game {
                 });
             }
             Some(old) if !bar.add(old, 1) => return,
-            _ => bar.spend(item, 1),
+            _ => self.use_held(item),
         }
         self.worn.put(place, Some(item));
         self.events.push(Event::Wore(item));
@@ -2471,6 +2498,87 @@ mod tests {
         rest(&mut g, 10.);
         assert!(g.enemies.list[0].at.distance(home) < 5.);
         assert_eq!(g.hurt, 0.);
+    }
+
+    #[test]
+    fn who_hits_an_enemy_from_just_inside_its_ring_is_hit_back() {
+        for kind in EnemyKind::ALL {
+            let ring = kind.spec().ring;
+            let mut g = fighter(None, &[]);
+            g.enemies.add(kind, Point(ring + 0.9, START.1));
+            g.hunger = NOURISHED;
+            let mut wounded = false;
+            for _ in 0..20 * 60 {
+                g.player = Point(ring - 0.1, START.1);
+                let Some(enemy) = g.enemies.list.first() else {
+                    break;
+                };
+                g.swing_at(enemy.at);
+                g.update(1. / 60., Point::default());
+                let mut all = g.enemies.list.iter();
+                assert!(all.all(|e| e.at.distance(START) >= ring), "{kind:?}");
+                wounded |= g.hurt > 0.;
+            }
+            // Bare hands hold off a slime anywhere.
+            assert_eq!(wounded, kind != EnemyKind::Slime, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn an_enemy_in_front_takes_the_swing_from_a_machine_or_a_tree() {
+        use EnemyKind::Boar;
+        let at = Point(23.2, 0.);
+        let between = Point(23.5, 0.1);
+        for tool in [None, Some(Item::Pickaxe)] {
+            let mut g = fighter(tool, &[(Boar, 1.2, 0.)]);
+            g.factory.place(MachineKind::Bench, Point(24., 0.));
+            g.player = Point(22.5, 0.);
+            g.swing_at(between);
+            assert_eq!(g.swing.as_ref().unwrap().target, None, "{tool:?}");
+            g.update(IMPACT, Point::default());
+            assert!(g.enemies.list[0].hurt > 0.);
+            assert_eq!(g.factory.machines[0].hits, 0);
+            // Not when it stands behind the bench, or out of reach, or beside the cursor.
+            let bench = Some(Target::Machine(0));
+            assert_eq!(g.target_at(Point(24.2, 0.1)), bench);
+            g.enemies.list[0].at = Point(23.5, 0.55);
+            assert_eq!(g.target_at(between), bench);
+            g.player = Point(24., -1.5);
+            g.enemies.list[0].at = Point(22.9, 0.3);
+            assert!(g.player.distance(g.enemies.list[0].at) > REACH);
+            assert_eq!(g.target_at(Point(23.4, 0.1)), bench);
+        }
+        let mut g = fighter(Some(Item::Axe), &[(Boar, 1.2, 0.)]);
+        g.put(SourceKind::Tree, 23, 0);
+        assert_eq!(g.target_at(at), None);
+        // The crown above it is the tree's.
+        assert_eq!(g.target_at(Point(23.2, 1.)), Some(Target::Source(0)));
+    }
+
+    #[test]
+    fn what_is_picked_up_never_lands_in_a_hand_that_has_just_been_emptied() {
+        // Only the one that fits what is held does something.
+        let use_up = |g: &mut Game| {
+            g.wear();
+            g.eat();
+        };
+        for item in [Item::HideCap, Item::Mushroom] {
+            let mut g = fighter(Some(item), &[(EnemyKind::Boar, 1., 0.)]);
+            g.hunger = 50.;
+            use_up(&mut g);
+            g.drop(Item::Bone, g.player);
+            g.update(0.1, Point::default());
+            assert_eq!(g.hotbar.count(Item::Bone), 1);
+            assert_eq!(g.hotbar.held(), None, "{item:?}");
+            assert!(g.threatens(EAST));
+            // More of it stays in the hand.
+            let mut g = fighter(Some(item), &[]);
+            g.hotbar.add(item, 1);
+            g.hunger = 50.;
+            use_up(&mut g);
+            assert_eq!(g.hotbar.held(), Some(item));
+            assert!(!g.events.contains(&Event::Equipped));
+        }
     }
 
     #[test]

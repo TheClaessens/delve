@@ -17,7 +17,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::{self, JoinHandle};
 
 const NAME: &str = "save.ron";
-const HEADER: &str = "// Delve save 2";
+const HEADER: &str = "// Delve save 3";
 const EVERY: f32 = 30.;
 
 pub struct SavePlugin {
@@ -366,7 +366,7 @@ mod tests {
         game.worn.body = Some(Item::HideVest);
         let text = encode(&game).unwrap();
         assert_eq!(decode(text.as_bytes()).unwrap().worn, game.worn);
-        // A save from before there was gear has nothing worn.
+        // A place that the save lacks has nothing worn.
         let older: Vec<&str> = text.lines().filter(|l| !l.contains("body:")).collect();
         let loaded = decode(older.join("\n").as_bytes()).unwrap();
         assert_eq!(loaded.worn.head, game.worn.head);
@@ -416,31 +416,20 @@ mod tests {
     }
 
     #[test]
-    fn a_save_from_before_the_enemies_is_a_peaceful_game_in_good_health() {
-        let mut game = busy();
-        game.enemies.wild = true;
-        game.update(1., Point::default());
-        game.worn.head = Some(Item::HideCap);
-        (game.hurt, game.safe, game.shoved) = (3., 0.5, Point(1., 0.));
-        let text = encode(&game).unwrap();
-        // Each field of the game starts with four spaces, and what is in it with more.
-        let mut new = false;
-        let older = text.lines().filter(|line| {
-            if line.starts_with("    ") && line.as_bytes()[4].is_ascii_lowercase() {
-                let name = line.trim_start().split(':').next().unwrap();
-                new = ["enemies", "worn", "hurt", "safe", "shoved"].contains(&name);
-            }
-            !new || *line == ")"
-        });
-        let older: Vec<&str> = older.collect();
-        assert!(older.len() + 20 < text.lines().count());
-        let mut loaded = decode(older.join("\n").as_bytes()).unwrap();
-        assert_eq!(loaded.enemies, default());
-        assert_eq!((loaded.worn, loaded.hurt, loaded.safe), default());
-        assert_eq!(loaded.hotbar, game.hotbar);
-        assert_eq!(loaded.sources.len(), game.sources.len());
-        loaded.update(60., Point::default());
-        assert!(loaded.enemies.list.is_empty() && loaded.is_sound());
+    fn a_save_from_before_the_enemies_makes_way_for_a_wild_game() {
+        let folder = folder("before-enemies");
+        let text = encode(&busy()).unwrap();
+        let (_, body) = text.split_once('\n').unwrap();
+        let older = format!("// Delve save 2\n{body}");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(NAME), &older).unwrap();
+        let (game, file) = open(&folder, false);
+        assert!(file.is_some() && game.enemies.wild && game.factory.machines.is_empty());
+        assert_eq!(
+            fs::read_to_string(folder.join("save-1.ron")).unwrap(),
+            older
+        );
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -454,7 +443,7 @@ mod tests {
         };
         let cases = [
             good[..good.len() / 2].into(),
-            good.replacen(HEADER, "// Delve save 3", 1),
+            good.replacen(HEADER, "// Delve save 999", 1),
             good.replacen("item: Axe", "item: Bow", 1),
             // One hotbar slot too few.
             good.replacen("None, None, None, None)", "None, None, None)", 1),

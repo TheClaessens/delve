@@ -229,9 +229,25 @@ impl Enemy {
         p.on_map() && p.distance(START) >= self.ring() && p.distance(self.home) <= leash
     }
 
-    // Whether the player is somewhere it can follow, and this close to it.
+    // Whether the player is somewhere it can follow, and this close to it. From the edge of its
+    // ring it still reaches a little inside, so that nobody hits it from there for free.
     fn can_hunt(&self, player: Point, sight: f32) -> bool {
-        self.allows(player, CHASE) && self.at.distance(player) <= sight
+        let edge = self.ring() - self.kind.spec().reach;
+        player.on_map()
+            && player.distance(START) >= edge
+            && player.distance(self.home) <= CHASE
+            && self.at.distance(player) <= sight
+    }
+
+    // Whether the player is close enough to attack. It comes closer than its full reach when it can.
+    fn can_strike(&self, player: Point) -> bool {
+        let reach = self.kind.spec().reach;
+        let part = if self.allows(player, CHASE) {
+            CLOSE
+        } else {
+            1.
+        };
+        self.at.distance(player) <= reach * part
     }
 
     fn notices(&self, around_it: &Around) -> bool {
@@ -313,12 +329,12 @@ impl Enemy {
                 }
             }
             Mind::Hunt { time } => {
-                if !self.can_hunt(player, spec.sight * LOST) || time <= 0. {
-                    self.provoked = false;
-                    self.go(self.home)
-                } else if self.at.distance(player) <= spec.reach * CLOSE {
+                if self.can_strike(player) {
                     self.face(player);
                     Mind::WindUp { time: spec.wind_up }
+                } else if !self.can_hunt(player, spec.sight * LOST) || time <= 0. {
+                    self.provoked = false;
+                    self.go(self.home)
                 } else if self.walk(player, spec.speed, around_it.clear) {
                     Mind::Hunt { time: PATIENCE }
                 } else {

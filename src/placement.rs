@@ -15,6 +15,8 @@ pub struct Drag {
     backward: bool,
     path: Vec<Point>,
     preview: Vec<Entity>,
+    // Whether the preview shows that the path would be refused.
+    blocked: bool,
 }
 
 // The machine drawn at this point, if a belt can start there.
@@ -92,9 +94,14 @@ impl Drag {
         Route(points)
     }
 
-    // Whether no machine that can still be reached would accept this path.
-    fn blocked(&self, game: &Game, goals: &[Point]) -> bool {
-        goals.iter().all(|&goal| {
+    // The machine that the path has reached, or all that it can still reach.
+    fn targets(&self) -> Vec<Point> {
+        self.reached().map_or(self.goals.clone(), |goal| vec![goal])
+    }
+
+    // Whether none of them would accept this path. Enemies and loot can change that at any time.
+    fn is_blocked(&self, game: &Game) -> bool {
+        self.targets().iter().all(|&goal| {
             let ends = [self.path[0], goal];
             self.path.iter().any(|&p| !game.allows_belt(p, ends))
         })
@@ -104,8 +111,9 @@ impl Drag {
         self.clear(commands);
         let route = self.route();
         let reached = self.reached();
-        let goals = reached.map_or(self.goals.clone(), |goal| vec![goal]);
-        let color = if self.blocked(game, &goals) {
+        let goals = self.targets();
+        self.blocked = self.is_blocked(game);
+        let color = if self.blocked {
             Color::srgba(1., 0.28, 0.22, 0.9)
         } else if reached.is_some() {
             Color::srgba(0.55, 1., 0.65, 0.95)
@@ -302,6 +310,9 @@ pub fn pointer(
             extend(&mut drag.path, goal, &ends);
             drag.preview(&mut commands, &session.0, &factory);
         }
+    }
+    if drag.blocked != drag.is_blocked(&session.0) {
+        drag.preview(&mut commands, &session.0, &factory);
     }
     if !mouse.just_released(left) {
         return;
@@ -975,6 +986,64 @@ mod tests {
         step(&mut app, window, FEEDER, true);
         assert!(game(&app).swing.is_none());
         assert!(sprites(&mut app) > 0);
+    }
+
+    #[test]
+    fn a_press_on_an_enemy_in_front_of_a_machine_swings_and_starts_no_belt() {
+        let (mut app, window) = app();
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.install(FEEDER, MACHINE);
+        g.player = Point(FEEDER.0 - 1.5, FEEDER.1);
+        g.enemies
+            .add(catalog::EnemyKind::Boar, Point(FEEDER.0 - 0.8, FEEDER.1));
+        g.hotbar.slots[2] = Some(catalog::Stack {
+            item: Item::BronzeSword,
+            count: 1,
+        });
+        g.hotbar.equip(2);
+        let between = Point(FEEDER.0 - 0.5, FEEDER.1);
+        assert!(machine_at(game(&app), pos(between)).is_some());
+        step(&mut app, window, between, true);
+        assert!(game(&app).swing.is_some());
+        assert_eq!(sprites(&mut app), 0);
+        step(&mut app, window, between, false);
+        // Something that is not swung still starts a belt there.
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.swing = None;
+        g.hotbar.add(Item::Wood, 1);
+        g.hotbar.equip(3);
+        assert_eq!(g.hotbar.held(), Some(Item::Wood));
+        step(&mut app, window, between, true);
+        assert!(game(&app).swing.is_none() && sprites(&mut app) > 0);
+    }
+
+    #[test]
+    fn a_belt_preview_shows_an_enemy_that_walks_onto_it_and_off() {
+        let (mut app, window) = app();
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.install(FEEDER, MACHINE);
+        g.sources.clear();
+        g.drops.clear();
+        g.player = Point(0., -4.);
+        let to = Point(FEEDER.0 + 3., FEEDER.1);
+        step(&mut app, window, FEEDER, true);
+        step(&mut app, window, to, true);
+        let color = |app: &mut App| {
+            let world = app.world_mut();
+            let mut all = world.query_filtered::<&Sprite, Preview>();
+            let colors: Vec<Color> = all.iter(world).map(|s| s.color).collect();
+            assert!(colors.len() > 4 && colors.iter().all(|c| *c == colors[0]));
+            colors[0]
+        };
+        let free = color(&mut app);
+        let enemies = &mut app.world_mut().resource_mut::<Session>().0.enemies;
+        enemies.add(catalog::EnemyKind::Boar, Point(to.0 - 1., to.1));
+        step(&mut app, window, to, true);
+        assert_ne!(color(&mut app), free);
+        let enemies = &mut app.world_mut().resource_mut::<Session>().0.enemies;
+        enemies.list.clear();
+        step(&mut app, window, to, true);
+        assert_eq!(color(&mut app), free);
     }
 
     #[test]

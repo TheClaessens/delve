@@ -985,10 +985,10 @@ mod tests {
             digits.sort();
             digits
         };
-        assert_eq!(drawn(&mut stage, 1), [1; 7]);
+        assert_eq!(drawn(&mut stage, 1), [1; 8]);
         stage.app().world_mut().resource_mut::<Session>().0.player = Point(0., -20.);
         stage.frame(FRAME, vec![]);
-        assert_eq!(drawn(&mut stage, 888), [1, 1, 3, 3, 3, 3, 3]);
+        assert_eq!(drawn(&mut stage, 888), [1, 1, 3, 3, 3, 3, 3, 3]);
     }
 
     #[test]

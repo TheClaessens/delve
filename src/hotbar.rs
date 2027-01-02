@@ -156,15 +156,12 @@ mod tests {
 
     #[test]
     fn a_full_bar_takes_only_what_it_already_has() {
-        // No game has this many kinds yet.
-        let axe = Stack {
-            item: Item::Axe,
-            count: 1,
-        };
-        let mut hotbar = Hotbar {
-            slots: [Some(axe); SLOTS],
-            ..Hotbar::default()
-        };
+        let mut hotbar = Hotbar::default();
+        let others = Item::ALL.into_iter().filter(|i| *i != Item::Wood);
+        for item in others.take(SLOTS) {
+            assert!(hotbar.add(item, 1));
+        }
+        assert!(hotbar.slots.iter().all(Option::is_some) && hotbar.is_sound());
         assert!(!hotbar.has_room(Item::Wood) && !hotbar.add(Item::Wood, 1));
         assert_eq!(hotbar.count(Item::Wood), 0);
         hotbar.slots[3] = Some(Stack {
