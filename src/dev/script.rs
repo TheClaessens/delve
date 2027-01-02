@@ -714,6 +714,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_holds_an_attack_and_healing() {
+        run(
+            "empty\nplayer 20,0\ngoblin 22,0\nhurt 3\n---\nuntil goblin attacking\n\
+             expect goblin within 1.7\npress Escape\nexpect paused\nwait 20\n\
+             expect goblin attacking\nexpect hurt 3\npress Escape\nwait 0.7\nexpect hurt 5",
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn enemies_are_counted_by_kind_and_named_in_a_failure() {
         let setup = "slime 8,0 9,0\nwolf 17,0\n---\n";
         run(&format!(

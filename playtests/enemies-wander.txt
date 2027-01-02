@@ -1,32 +1,31 @@
-# A walk past one of each enemy: slimes, a boar, a goblin, a wolf and a skeleton.
-# They wander around the place where they stand and leave you alone. Look at how each one moves,
-# turns to face its way, and passes in front of and behind you and the trees.
-clear 3,-3 24,5
-player 5,0
-slime 8,2 9,0
-boar 12,2
-goblin 15,1
-wolf 18,2
+# A look at one of each enemy: slimes, a boar, a goblin, a wolf and a skeleton. They wander
+# around the place where they stand, and the boar does nothing else until you hit it. On this walk
+# you stay out of their sight or too close to the start for them to follow. Go farther and they
+# hunt you.
+clear 3,-3 24,8
+player 5,-2.5
+slime 8,5 9,6
+boar 12,0
+goblin 16,3
+wolf 18,1
 skeleton 21,1
-tree 11,1 17,3
+tree 11,2 17,4
 ---
 expect enemies 6
 wait 2.5
 snap slimes
-walk 8,0
+walk 8,-2.5
 wait 2.5
 snap boar
-walk 11,0
-wait 2.5
-snap all
-walk 14,0
+walk 10.5,-2.5
 wait 2.5
 snap goblin
-walk 17,0
+walk 12.5,-2.5
 wait 2.5
-snap wolf
-walk 20,0
+snap all
 scroll -1 Control
 wait 4
-snap skeleton
+snap close
+wait 4
 expect enemies 6
+expect hurt 0

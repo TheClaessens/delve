@@ -103,7 +103,7 @@ pub struct Enemy {
     // Damage taken, up to the health of its kind.
     pub hurt: f32,
     // It was hit, and has not given up on the player since.
-    provoked: bool,
+    pub provoked: bool,
     pub facing: Facing,
     pub mind: Mind,
 }

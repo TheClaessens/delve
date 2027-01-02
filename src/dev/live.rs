@@ -58,11 +58,13 @@ pub fn restart(world: &mut World, game: Game) {
         .resource_mut::<NextState<GameState>>()
         .set_if_different(GameState::Playing);
     world.run_schedule(StateTransition);
-    // The bar and the meter have no transform, and neither do sounds that play from nowhere.
+    // The bar and the meters have no transform, and neither do sounds that play from nowhere.
     type Placed = Or<(
         With<Transform>,
         With<hud::Bar>,
         With<hud::Hunger>,
+        With<hud::Hearts>,
+        With<hud::Curtain>,
         With<crafting::Panel>,
         With<crafting::Strip>,
         With<AudioPlayer>,
@@ -483,6 +485,10 @@ mod tests {
         let world = stage.app().world_mut();
         let mut meters = world.query_filtered::<(), With<hud::Hunger>>();
         assert_eq!(meters.iter(world).count(), 1);
+        let mut hearts = world.query_filtered::<(), With<hud::Hearts>>();
+        assert_eq!(hearts.iter(world).count(), 1);
+        let mut curtains = world.query_filtered::<(), With<hud::Curtain>>();
+        assert_eq!(curtains.iter(world).count(), 1);
     }
 
     #[test]

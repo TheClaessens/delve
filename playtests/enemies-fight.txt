@@ -18,6 +18,7 @@ snap healthy
 # One slime at a time.
 point slime
 until slime within 1.4
+expect cursor crosshair
 click slime
 wait 0.6
 walk 9.5,0.5

@@ -30,7 +30,7 @@ use bevy::sprite::Anchor;
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use catalog::{Item, Work};
 use factory::{Belt, Route};
-use simulation::{EDGE, Event, Game, IMPACT, Point, SWING, Target, Workplace};
+use simulation::{EDGE, Event, Game, IMPACT, Point, SAFE, SWING, Target, Workplace};
 
 const TILE: f32 = 48.;
 // The lower rail shifts the horizontal tread two source pixels above center.
@@ -166,7 +166,7 @@ fn install(app: &mut App, game: Game) {
                 animate_belt,
                 machines::panels,
                 machines::counts,
-                (hud::show, hud::hunger),
+                (hud::show, hud::hunger, hud::hearts, hud::curtain),
                 (crafting::show, crafting::refresh).chain(),
             )
                 .chain(),
@@ -360,6 +360,17 @@ fn wield(
     }
 }
 
+// The worker flashes red from a hit and blinks while nothing else hurts.
+fn stung(g: &Game) -> Color {
+    if g.hurt > 0. && g.safe > SAFE - 0.15 {
+        Color::linear_rgb(5., 0.5, 0.5)
+    } else if (g.safe * 7.).fract() > 0.5 {
+        Color::WHITE.with_alpha(0.35)
+    } else {
+        Color::WHITE
+    }
+}
+
 fn draw(
     session: Res<Session>,
     time: Res<Time>,
@@ -378,7 +389,9 @@ fn draw(
     let aim = swing.map_or(Vec2::ZERO, |s| pos(s.aim) - pos(s.from));
     let swung = swing.map_or(0., |s| s.elapsed / SWING);
     let mut left = false;
+    let color = stung(g);
     for (mut t, mut sprite) in &mut worker {
+        sprite.color = color;
         let mut p = pos(g.player) + swing::lunge(swung, aim);
         if walk != Vec2::ZERO {
             p.y += (time.elapsed_secs() * 14.).sin().abs() * 4.;
@@ -398,6 +411,7 @@ fn draw(
     let hits = swing.is_some_and(simulation::Swing::hits);
     let (angle, offset) = swing::tool_pose(swung, aim, left, hits);
     for (mut t, mut sprite, mut visible) in &mut tool {
+        sprite.color = color;
         sprite.flip_x = !left;
         // Just above the worker, and still below trees a row further south.
         t.translation = offset.extend(0.05);

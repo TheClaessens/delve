@@ -2,7 +2,7 @@ use super::*;
 use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use hotbar::{ROW, SLOTS};
-use simulation::STARVING;
+use simulation::{MAX_HURT, SAFE, STARVING, WAKING};
 
 const SLOT: f32 = 60.;
 const GAP: f32 = 8.;
@@ -24,6 +24,19 @@ const METER_LIFT: f32 = 4.;
 const METER_PADDING: f32 = 4.;
 // With this many left, they jump to warn.
 const FEW: f32 = 2.;
+// The hearts beside it, above the right end of the bar.
+const HEARTS: usize = 5;
+const HEART_HEALTH: f32 = MAX_HURT / HEARTS as f32;
+// The whole heart in its tile. The half one is a tile further.
+const HEART: Rect = Rect {
+    min: Vec2::new(451., 3.),
+    max: Vec2::new(461., 13.),
+};
+const HEART_GAP: f32 = 4.;
+const HEARTS_WIDTH: f32 =
+    HEARTS as f32 * (10. * PIP_SCALE + HEART_GAP) - HEART_GAP + 2. * (METER_PADDING + GROW);
+// Seconds that they jump after a hit.
+const JOLT: f32 = 0.35;
 // Where the meter above the bar starts, and how high it is.
 pub const METER_BOTTOM: f32 = BAR_HEIGHT + METER_LIFT;
 pub const METER_HEIGHT: f32 = 11. * PIP_SCALE + 2. * (METER_PADDING + GROW);
@@ -87,6 +100,13 @@ pub struct Bar;
 pub struct Hunger;
 #[derive(Component)]
 pub struct Pip(usize);
+#[derive(Component)]
+pub struct Hearts;
+#[derive(Component)]
+pub struct Heart(usize);
+// Covers the view after a fall, until the player has woken up.
+#[derive(Component)]
+pub struct Curtain;
 #[derive(Component, Default, Clone)]
 pub struct Slot(pub usize);
 #[derive(Component, Default, Clone)]
@@ -168,6 +188,56 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                 ));
             }
         });
+    commands
+        .spawn((
+            Hearts,
+            Node {
+                justify_self: JustifySelf::Center,
+                align_self: AlignSelf::End,
+                // From the middle to the end of the bar.
+                left: px((BAR_WIDTH - HEARTS_WIDTH) / 2.),
+                margin: UiRect::bottom(px(METER_BOTTOM)),
+                padding: px(METER_PADDING).all(),
+                border: px(GROW).all(),
+                width: px(HEARTS_WIDTH),
+                height: px(METER_HEIGHT),
+                column_gap: px(HEART_GAP),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(rgb(FACE)),
+            BorderColor::all(rgb(FRAME)),
+        ))
+        .with_children(|c| {
+            for i in 0..HEARTS {
+                c.spawn((
+                    Heart(i),
+                    ImageNode {
+                        image: assets.load("delve.png"),
+                        rect: Some(HEART),
+                        ..default()
+                    },
+                    Node {
+                        width: px(HEART.width() * PIP_SCALE),
+                        height: px(HEART.height() * PIP_SCALE),
+                        ..default()
+                    },
+                ));
+            }
+        });
+    commands.spawn((
+        Curtain,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        // Over the bar and under the pause menu.
+        ZIndex(1),
+        Pickable::IGNORE,
+    ));
     commands.spawn_scene(bsn! {
         Bar
         Node {
@@ -217,6 +287,63 @@ pub fn hunger(
             0.
         };
         at.set_if_neq(UiTransform::from_translation(Val2::px(0., jump)));
+    }
+}
+
+// Hearts go out from the right by halves. All of them jump after a hit, and the last one keeps
+// doing so. A player who is alive has at least half a heart.
+pub fn hearts(
+    session: Res<Session>,
+    time: Res<Time>,
+    mut frames: Query<&mut BorderColor, With<Hearts>>,
+    mut hearts: Query<(&Heart, &mut ImageNode, &mut UiTransform)>,
+) {
+    let g = &session.0;
+    let health = (MAX_HURT - g.hurt).floor().max(1.);
+    // After a fall there is no hit to show.
+    let struck = g.hurt > 0. && g.safe > SAFE - JOLT;
+    let t = time.elapsed_secs();
+    for mut frame in &mut frames {
+        let color = if struck { 0xe43b44 } else { FRAME };
+        frame.set_if_neq(BorderColor::all(rgb(color)));
+    }
+    for (heart, mut image, mut at) in &mut hearts {
+        let halves = health - heart.0 as f32 * HEART_HEALTH;
+        let half = halves > 0. && halves < HEART_HEALTH;
+        let art = if half {
+            Rect {
+                min: HEART.min + Vec2::X * 16.,
+                max: HEART.max + Vec2::X * 16.,
+            }
+        } else {
+            HEART
+        };
+        let color = if halves > 0. {
+            Color::WHITE
+        } else {
+            Color::srgb(0.25, 0.2, 0.25)
+        };
+        if image.rect != Some(art) || image.color != color {
+            (image.rect, image.color) = (Some(art), color);
+        }
+        let jump = if struck {
+            -6. * ((SAFE - g.safe) * 18. + heart.0 as f32).sin().abs()
+        } else if halves > 0. && health <= HEART_HEALTH {
+            -4. * (t * 7.).sin().max(0.)
+        } else {
+            0.
+        };
+        at.set_if_neq(UiTransform::from_translation(Val2::px(0., jump)));
+    }
+}
+
+// Dark at the moment of a fall, when the player is already back at the start.
+pub fn curtain(session: Res<Session>, mut curtains: Query<&mut BackgroundColor, With<Curtain>>) {
+    let waking = ((session.0.safe - SAFE) / (WAKING - SAFE)).clamp(0., 1.);
+    // Black for a moment before it lifts.
+    let dark = (waking * 1.4).min(1.);
+    for mut color in &mut curtains {
+        color.set_if_neq(BackgroundColor(rgb(0x181425).with_alpha(dark)));
     }
 }
 
@@ -668,6 +795,55 @@ pub mod tests {
         assert_eq!(meter.max.y, bar.min.y - METER_LIFT);
         assert_eq!(meter.min.y, 600. - HEIGHT);
         assert_eq!(meter.center().x, bar.center().x);
+    }
+
+    #[test]
+    fn hearts_go_out_by_halves_beside_the_hunger_meter() {
+        let (mut app, _) = app();
+        app.add_systems(Update, hearts);
+        // How many hearts are whole, half and dark.
+        let mut count = |hurt: f32| {
+            app.world_mut().resource_mut::<Session>().0.hurt = hurt;
+            app.update();
+            let world = app.world_mut();
+            let mut query = world.query::<(&Heart, &ImageNode)>();
+            let all: Vec<_> = query.iter(world).map(|(_, i)| i.clone()).collect();
+            let count = |lit: bool, whole: bool| {
+                let all = all.iter();
+                all.filter(|i| (i.color == Color::WHITE) == lit && (i.rect == Some(HEART)) == whole)
+                    .count()
+            };
+            assert_eq!(count(false, false), 0);
+            (count(true, true), count(true, false), count(false, true))
+        };
+        assert_eq!(count(0.), (5, 0, 0));
+        assert_eq!(count(1.), (4, 1, 0));
+        // Health that is still on its way back does not show.
+        assert_eq!(count(1.9), (4, 0, 1));
+        assert_eq!(count(7.), (1, 1, 3));
+        assert_eq!(count(9.9), (0, 1, 4));
+        let (bar, _) = rects(&mut app);
+        let world = app.world_mut();
+        let hearts = world.query_filtered::<Area, With<Hearts>>().single(world);
+        let hearts = rect(hearts.unwrap());
+        let hunger = world.query_filtered::<Area, With<Hunger>>().single(world);
+        let hunger = rect(hunger.unwrap());
+        assert_eq!((hearts.min.y, hearts.max.y), (hunger.min.y, hunger.max.y));
+        assert_eq!(hearts.max.x, bar.max.x);
+        assert!(hearts.min.x > hunger.max.x + GAP);
+    }
+
+    #[test]
+    fn the_view_is_dark_only_after_a_fall() {
+        let (mut app, _) = app();
+        app.add_systems(Update, curtain);
+        for (safe, dark) in [(0., 0.), (SAFE, 0.), (WAKING, 1.)] {
+            app.world_mut().resource_mut::<Session>().0.safe = safe;
+            app.update();
+            let world = app.world_mut();
+            let mut query = world.query_filtered::<&BackgroundColor, With<Curtain>>();
+            assert_eq!(query.single(world).unwrap().0.alpha(), dark);
+        }
     }
 
     #[test]
