@@ -29,6 +29,11 @@
 - Draw a variant of something layered as the layers themselves, not as a finished whole. The picture then also proves that the parts combine.
 - A cell is named by column, then row: `tile(sheet, x, y, h, size)`. The worker is column 0, row 10 of `assets/factory.png`.
 
+## Who draws
+- The creator has chosen a Codex `gpt-6.3-astra` agent at medium reasoning to draw new sprites, in its own worktree, from this note. The lead reviews the pictures.
+- Only the art agent writes `assets/delve.png` and its licence file. Fix the cell numbers first, so that code and art can proceed apart.
+
 ## Ship
+- In staged scenes, separate nearby processing machines vertically, or their stock counters overlap. See [[plans/machine-panel-overlap]].
 - Treat enlarged generations as studies. Resolve each pixel on the final grid. Append new cells to the right of `assets/delve.png`, preserving existing slots. Stew lives in `assets/stew.png`. Update the matching license inventory.
 - Compare at 1× and integer zoom, then use `./dev snap tiny-art` and `./dev video tiny-art`. Check grass, dark bar, counters, held poses and recipes where applicable. Add a shot for new art. See [[codebase/adding-content]].

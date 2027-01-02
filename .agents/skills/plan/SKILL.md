@@ -155,4 +155,6 @@ Do NOT edit `brain/index.md` — the auto-index hook maintains it automatically.
 
 Summarize the plan: list the phases, scope boundaries, applicable skills, and verification approach. Ask the user to review the plan files in `brain/plans/`.
 
-**Stop here.** Do not begin implementation. The user decides when and how to execute the plan.
+Then ask whether to build it now. So far the creator has wanted the plan built, with a video after each milestone, so offer that as the first option.
+
+**Do not begin implementation without that answer.** The user decides when and how to execute the plan. Building is done outside this skill.
