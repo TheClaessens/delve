@@ -23,3 +23,6 @@
 	27: bone helm
 	28: heart
 	29: half heart
+	30: worn hide cap
+	31: worn hide vest
+	32: worn bone helm
