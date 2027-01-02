@@ -4,7 +4,7 @@ A spike. All numbers are prototype choices.
 
 ## Completed
 - See `playtests/enemies.txt` for the whole and the other `enemies` scenarios for the parts. The rules are in [[codebase/simulation-and-rendering]], what the creator decided and what is open in [[codebase/project-direction]], and how to add to it in [[codebase/adding-content]]. The local videos are `captures/enemies/milestone-1.mp4` to `milestone-4.mp4` and `final.mp4`.
-- Milestone 5, gear drawn on the worker, was added afterwards and is open. It starts with studies the creator picks from.
+- Milestone 5, gear drawn on the worker, was added afterwards and is done. See `playtests/enemies-worn.txt`. The body shows faintly through the armour in the faint frames of the blink, which was judged acceptable, so the layers stayed.
 - Changed on the way: a wild world is full from its first step instead of filling up, light hits do not stagger, hunting enemies keep apart, and nothing solid is placed or grows back on an enemy.
 
 ## Context
@@ -16,7 +16,7 @@ A spike. All numbers are prototype choices.
 - A player without health wakes at the starting spot with full health and keeps everything.
 - Weapons live in the hotbar. Armour does not: it is worn in its own slots, as in Terraria.
 - No enemy appears close to the start. Weak kinds come first and stronger ones further out.
-- Worn gear on the worker: the creator picks the look from a picture of variants before it is built. The art agent draws the worn pieces.
+- Worn gear on the worker: outfits are put together from one cell per piece when drawn, never drawn whole. The creator saw three looks and liked the fitted and the bold one. The bold one is built, because it reads best at the game's size. The art agent draws the worn pieces.
 
 ## Scope
 - **Enemies** (`EnemyKind`, names are internal, not copy):
@@ -66,6 +66,7 @@ A spike. All numbers are prototype choices.
   - (d) A recolour of the worker's own pixels, with no new art. It cannot add a shape, so a helm and a cap differ only in colour.
   - (e) A drawn worker per outfit. Six cells now, and it doubles with every new piece.
   - (f) A second camera that renders the dressed worker to a texture. Most parts, for one small sprite.
+  - The creator's main concern is scale: a thousand pieces must not need a drawn character per outfit. That rules out (e). With (a), (b) or (c) the art grows by one cell per piece, and by pieces times frames if the worker is ever animated. Pieces that share a shape and differ in material could later share a cell and swap colours.
   - Chosen (a), for the least code and the closest fit to how the tool and food already hang on the worker. (b) is the fallback if the blink looks wrong on film. (d) stays a candidate for the look until the creator has seen the studies; if picked, it is built as (b) or (c).
 
 ## Applicable skills

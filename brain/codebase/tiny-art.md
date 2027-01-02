@@ -13,6 +13,14 @@
 - Sample the matching sheet. Useful light to dark ramps are steel `#C0CBDC #8B9BB4 #5A6988`, wood `#EAA56C #BD6C4A #763B36`, bronze `#FFD896 #FDBE53 #E38628` and leaf `#84C669 #479F4A`.
 - Test pairs by shape. Ore is jagged and the bar has a long bevel. Planks have square ends and a log has a round cut. A small version should keep the same distinction.
 
+## Worn gear
+- One cell per piece, next to its icon cell. The icon is drawn larger than the piece is on the body, so it cannot be reused.
+- Draw it over Factory worker (0,10), on the same grid, so that it fits with no offset. It faces as the worker does, and the game mirrors it.
+- It lies over the worker and cannot erase anything. Cover the hat or the clothes it replaces in full, outline included.
+- A head piece and a body piece never claim the same pixel, so any two go together.
+- Leave the hands free for the tool and food.
+- Check every combination with `./dev snap enemies-worn`.
+
 ## Brief for a new sprite
 > Draw [subject] beside [sheet and cell] for [world, hand or UI]. It must read differently from [closest lookalike] because [action]. Use [distinctive silhouette], [sampled ramp] and [anchor]. Work front-on in 16×16 hard pixels with heavy plum edges, a lit top and a darker face. Keep [overlay area] clear. Transparent background. Check at [smallest display size] against [neighbors].
 

@@ -19,6 +19,7 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 | Reflection | Saving the game |
 | `Sprite.color` above 1 | The white flash of a hit enemy and the glow before its attack |
 | Sprite children and anchors | The weapon in an enemy's hand, turned around its grip |
+| Sprite children | Worn gear: one child of the worker for each place on the body, in `src/worn.rs`. Position and visibility come from the parent, facing and colour are copied |
 | UI image nodes | Hearts, the slots for worn gear, and the dark view after a fall |
 | Asset hot reloading | Editing a sprite sheet while the game runs. The ground is built in and needs a restart. Development only |
 | FPS overlay, remote protocol | Frame times and live inspection. Development only |
@@ -30,6 +31,9 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 - **`AnimationPlayer` for enemies.** Their motion follows from what they do and how far along that is, which a clip would have to be kept in step with.
 - **A physics crate.** Bevy has no collisions of its own. Distances and `Game::clear` are enough, for enemies too.
 - **A random number crate.** `noise` over a saved counter gives the same game in a replay and after loading.
+- **An image composed per outfit, for worn gear.** The game would blend the pieces itself, and again whenever a sheet reloads. Its one gain is the blink after a hit: with layers, the worker's own clothes show faintly through the gear in the faint frames. Each lasts four frames and the outfit stays readable. Use this if it starts to bother.
+- **A sprite material for worn gear.** One sprite too, at the cost of a shader that finds cells in a second sheet.
+- **A second camera that renders the dressed worker to a texture.** Too many parts for one small sprite.
 - **Picking for enemies.** A swing hits all in an arc, so nobody has to click a small sprite that moves.
 - **Picking for the hotbar.** See [[codebase/simulation-and-rendering]].
 - **Picking for the world.** `placement::swing_aim` has rules that picking cannot express, such as a tree in front of a machine.
