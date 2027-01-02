@@ -21,6 +21,7 @@ mod sound;
 mod sources;
 mod swing;
 mod wind;
+mod worn;
 mod zoom;
 use bevy::app::PluginGroupBuilder;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -42,6 +43,7 @@ const MACHINE_SIZE: f32 = simulation::MACHINE_SPAN * TILE;
 // The middle of a machine's sprite, from the middle of its tile.
 const MACHINE_LIFT: Vec2 = Vec2::new(0., simulation::MACHINE_RISE * TILE);
 const TOOL_SIZE: f32 = 42.;
+const WORKER_SIZE: f32 = 54.;
 
 // The second field is there only in the game a player keeps.
 #[derive(Resource)]
@@ -139,6 +141,7 @@ fn install(app: &mut App, game: Game) {
             loot::plugin,
             enemy_sprites::plugin,
             swing::plugin,
+            worn::plugin,
         ))
         .insert_resource(Session(game, None))
         .insert_resource(ClearColor(Color::srgb_u8(43, 74, 68)))
@@ -213,8 +216,13 @@ fn setup(
         sources::spawn(&mut commands, i, source, &assets);
     }
     commands
-        .spawn((Worker, tile(&factory, 0, 10, 1, 54.), Transform::default()))
+        .spawn((
+            Worker,
+            tile(&factory, 0, 10, 1, WORKER_SIZE),
+            Transform::default(),
+        ))
         .with_children(|c| {
+            worn::spawn_layers(c);
             c.spawn((
                 HeldTool(Item::Axe),
                 held_sprite(Item::Axe, &assets),

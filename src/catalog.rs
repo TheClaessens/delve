@@ -47,8 +47,10 @@ pub enum Role {
     Tool,
     // What one hit of it takes from an enemy.
     Weapon(f32),
-    // Worn here, and how much less each hit then takes from the player.
-    Gear(Place, f32),
+    // Worn here, how much less each hit then takes from the player, and the cell of
+    // `assets/delve.png` that lies over the worker. The cell is all that a new piece needs to
+    // show in every outfit.
+    Gear(Place, f32, u32),
     Machine(MachineKind),
 }
 
@@ -121,9 +123,9 @@ impl Item {
             Item::Roast => ("roast", Role::Food(60.)),
             Item::BoneClub => ("bone-club", Role::Weapon(2.)),
             Item::RustySword => ("rusty-sword", Role::Weapon(3.)),
-            Item::HideCap => ("hide-cap", Role::Gear(Place::Head, 0.5)),
-            Item::HideVest => ("hide-vest", Role::Gear(Place::Body, 1.)),
-            Item::BoneHelm => ("bone-helm", Role::Gear(Place::Head, 1.)),
+            Item::HideCap => ("hide-cap", Role::Gear(Place::Head, 0.5, 30)),
+            Item::HideVest => ("hide-vest", Role::Gear(Place::Body, 1., 31)),
+            Item::BoneHelm => ("bone-helm", Role::Gear(Place::Head, 1., 32)),
         }
     }
 
@@ -160,7 +162,15 @@ impl Item {
     // Where it is worn and how much less a hit takes then.
     pub fn gear(self) -> Option<(Place, f32)> {
         match self.role() {
-            Role::Gear(place, protection) => Some((place, protection)),
+            Role::Gear(place, protection, _) => Some((place, protection)),
+            _ => None,
+        }
+    }
+
+    // The cell that shows it on the worker.
+    pub fn worn_cell(self) -> Option<u32> {
+        match self.role() {
+            Role::Gear(_, _, cell) => Some(cell),
             _ => None,
         }
     }
