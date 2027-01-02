@@ -1,0 +1,423 @@
+// The enemies and what goes on in their heads. They appear out of the player's sight and wander
+// around the place where they did. Like the factory they advance in fixed steps, and all chance
+// comes from `noise` over a counter that is saved, so the same game always goes the same way.
+use crate::catalog::EnemyKind;
+use crate::simulation::{Point, START, noise};
+use bevy::reflect::{Reflect, std_traits::ReflectDefault};
+
+pub const STEP: f32 = 1. / 64.;
+// A kind appears within this many tiles outward from its ring, so each has its own surroundings.
+const BAND: f32 = 12.;
+// An enemy appears at least this far from the player, which is out of view at the usual zoom.
+pub const UNSEEN: f32 = 14.;
+// It stays this close to where it appeared,
+pub const LEASH: f32 = 5.;
+// and picks the next spot to wander to within this many tiles of it, along each axis.
+const ROAM: u32 = 3;
+// A wandering enemy takes its time: this part of its speed.
+const STROLL: f32 = 0.5;
+// Seconds between two walks: at least this, and up to so much more.
+const IDLE: (f32, f32) = (1., 3.);
+// Seconds until the next one appears: this in an empty world, and this much more in a full one.
+const REFILL: (f32, f32) = (1., 9.);
+// Tiles looked at for one that appears. Without luck the next turn tries again.
+const TRIES: usize = 24;
+// Sets this use of `noise` apart from the others.
+const SALT: i32 = 7919;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub enum Facing {
+    // As the art is drawn.
+    #[default]
+    Right,
+    Left,
+}
+
+// What an enemy is doing, and the seconds left for it.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Default)]
+pub enum Mind {
+    Idle { time: f32 },
+    // It gives up when the time is over, so nothing in the way holds it forever.
+    Roam { to: Point, time: f32 },
+}
+
+impl Default for Mind {
+    fn default() -> Self {
+        Mind::Idle { time: 0. }
+    }
+}
+
+impl Mind {
+    fn is_sound(self) -> bool {
+        let fine = |t: f32| t >= 0. && t.is_finite();
+        match self {
+            Mind::Idle { time } => fine(time),
+            Mind::Roam { to, time } => to.on_map() && fine(time),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Default)]
+pub struct Enemy {
+    // Given out once, so the drawing can follow one enemy.
+    pub id: u32,
+    pub kind: EnemyKind,
+    pub at: Point,
+    // Where it appeared.
+    pub home: Point,
+    // Damage taken, up to the health of its kind.
+    pub hurt: f32,
+    pub facing: Facing,
+    pub mind: Mind,
+}
+
+// What the enemies can see of the rest of the game.
+pub struct Around<'a> {
+    pub player: Point,
+    // Whether somebody can stand here, by the same test as for the player.
+    pub clear: &'a dyn Fn(Point) -> bool,
+    // Whether nothing at all is on this tile.
+    pub vacant: &'a dyn Fn(Point) -> bool,
+}
+
+// A zero default is a peaceful world.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Default)]
+pub struct Enemies {
+    // In the order they appeared.
+    pub list: Vec<Enemy>,
+    // The id of the next enemy.
+    next_id: u32,
+    // How often chance decided something.
+    rolled: u32,
+    remainder: f32,
+    // Seconds until the next one may appear.
+    wait: f32,
+    // Whether enemies appear by themselves.
+    pub wild: bool,
+}
+
+fn roll(rolled: &mut u32) -> u32 {
+    *rolled = rolled.wrapping_add(1);
+    noise(*rolled as i32, SALT)
+}
+
+// From 0 up to 1.
+fn chance(rolled: &mut u32) -> f32 {
+    (roll(rolled) % 1024) as f32 / 1024.
+}
+
+// A whole number from `-most` to `most`.
+fn around(rolled: &mut u32, most: u32) -> f32 {
+    (roll(rolled) % (2 * most + 1)) as f32 - most as f32
+}
+
+impl Enemy {
+    // Whether it may go here, apart from what stands in the way. One that a scenario put inside
+    // its ring comes no closer to the start than that.
+    fn allows(&self, p: Point) -> bool {
+        let ring = self.kind.spec().ring.min(self.home.distance(START));
+        p.on_map() && p.distance(START) >= ring && p.distance(self.home) <= LEASH
+    }
+
+    // One step toward a spot, along whatever is in the way. Returns whether it got somewhere.
+    fn walk(&mut self, to: Point, speed: f32, clear: &dyn Fn(Point) -> bool) -> bool {
+        let from = self.at;
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let distance = dx.hypot(dy);
+        if distance == 0. {
+            return false;
+        }
+        // Almost straight up or down keeps the facing.
+        if dx.abs() > distance / 4. {
+            self.facing = if dx < 0. { Facing::Left } else { Facing::Right };
+        }
+        let length = (speed * STEP).min(distance);
+        let part = length / distance;
+        for next in [(dx * part, 0.), (0., dy * part)] {
+            let next = Point(self.at.0 + next.0, self.at.1 + next.1);
+            if self.allows(next) && clear(next) {
+                self.at = next;
+            }
+        }
+        self.at.distance(from) > length / 2.
+    }
+
+    fn step(&mut self, around_it: &Around, rolled: &mut u32) {
+        self.mind = match self.mind {
+            Mind::Idle { time } if time > STEP => Mind::Idle { time: time - STEP },
+            Mind::Idle { .. } => self.wander(around_it, rolled),
+            Mind::Roam { to, time } => {
+                let speed = self.kind.spec().speed * STROLL;
+                let going = self.walk(to, speed, around_it.clear);
+                if going && time > STEP && self.at.distance(to) > 0.01 {
+                    Mind::Roam {
+                        to,
+                        time: time - STEP,
+                    }
+                } else {
+                    Mind::Idle {
+                        time: IDLE.0 + IDLE.1 * chance(rolled),
+                    }
+                }
+            }
+        };
+    }
+
+    // Picks somewhere to go, or waits a little longer when that is no place to be.
+    fn wander(&self, around_it: &Around, rolled: &mut u32) -> Mind {
+        let [x, y] = [self.home.0, self.home.1].map(|home| home + around(rolled, ROAM));
+        let to = Point(x, y);
+        let distance = self.at.distance(to);
+        if distance < 1. || !self.allows(to) || !(around_it.clear)(to) {
+            return Mind::Idle { time: 0.25 };
+        }
+        Mind::Roam {
+            to,
+            // With some to spare for a way around something.
+            time: 1. + 1.5 * distance / (self.kind.spec().speed * STROLL),
+        }
+    }
+}
+
+impl Enemies {
+    // Puts one here, in any world.
+    pub fn add(&mut self, kind: EnemyKind, at: Point) {
+        self.list.push(Enemy {
+            id: self.next_id,
+            kind,
+            at,
+            home: at,
+            ..Enemy::default()
+        });
+        self.next_id = self.next_id.wrapping_add(1);
+    }
+
+    pub fn count(&self, kind: EnemyKind) -> usize {
+        self.list.iter().filter(|e| e.kind == kind).count()
+    }
+
+    pub fn advance(&mut self, dt: f32, around_them: &Around) {
+        self.remainder += dt;
+        while self.remainder >= STEP {
+            self.remainder -= STEP;
+            if self.wild {
+                self.refill(around_them);
+            }
+            for enemy in &mut self.list {
+                enemy.step(around_them, &mut self.rolled);
+            }
+        }
+    }
+
+    // Lets one appear now and then while some kind has fewer than it may have.
+    fn refill(&mut self, around_them: &Around) {
+        self.wait = (self.wait - STEP).max(0.);
+        if self.wait > 0. {
+            return;
+        }
+        let lacking = |k: &EnemyKind| self.count(*k) < k.spec().cap;
+        let lacking: Vec<EnemyKind> = EnemyKind::ALL.into_iter().filter(lacking).collect();
+        if !lacking.is_empty() {
+            let kind = lacking[roll(&mut self.rolled) as usize % lacking.len()];
+            if let Some(at) = self.find_spot(kind, around_them) {
+                self.add(kind, at);
+            }
+        }
+        let most: usize = EnemyKind::ALL.iter().map(|k| k.spec().cap).sum();
+        let full = (self.list.len() as f32 / most as f32).min(1.);
+        self.wait = REFILL.0 + REFILL.1 * full;
+    }
+
+    // A free tile in the ring of this kind, out of the player's sight.
+    fn find_spot(&mut self, kind: EnemyKind, around_them: &Around) -> Option<Point> {
+        let ring = kind.spec().ring;
+        let mut tiles = std::iter::repeat_with(|| {
+            let [x, y] = [0; 2].map(|_| around(&mut self.rolled, crate::simulation::EDGE as u32));
+            Point(x, y)
+        });
+        tiles.by_ref().take(TRIES).find(|&p| {
+            (ring..ring + BAND).contains(&p.distance(START))
+                && p.distance(around_them.player) >= UNSEEN
+                && (around_them.vacant)(p)
+        })
+    }
+
+    // See `Game::is_sound`.
+    pub fn is_sound(&self) -> bool {
+        // `advance` would take very long to work off a large remainder.
+        (0. ..1.).contains(&self.remainder)
+            && (0. ..=REFILL.0 + REFILL.1).contains(&self.wait)
+            && self.list.iter().enumerate().all(|(i, e)| {
+                e.id < self.next_id
+                    && self.list[..i].iter().all(|o| o.id != e.id)
+                    && e.at.on_map()
+                    && e.home.on_map()
+                    && (0. ..e.kind.spec().health).contains(&e.hurt)
+                    && e.mind.is_sound()
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::MachineKind;
+    use crate::simulation::{EDGE, Game, kitted_game};
+
+    const STILL: Point = Point(0., 0.);
+
+    // One of each kind in a wild game, on free tiles in its ring.
+    fn populated() -> Game {
+        let mut g = Game::new();
+        for kind in EnemyKind::ALL {
+            let tiles = (0..=EDGE).map(|x| Point(x as f32, 0.));
+            let fits = |p: &Point| p.distance(START) >= kind.spec().ring && g.is_vacant(*p);
+            let at = tiles.into_iter().find(fits).unwrap();
+            g.enemies.add(kind, at);
+        }
+        g
+    }
+
+    #[test]
+    fn one_long_frame_and_many_short_ones_give_the_same_world() {
+        // Half a step more, so that rounding of the short frames cannot cost a step.
+        let more = STEP / 2.;
+        for start in [Game::new, populated] {
+            let (mut long, mut short, mut uneven) = (start(), start(), start());
+            long.update(10., STILL);
+            for _ in 0..600 {
+                short.update(1. / 60., STILL);
+            }
+            for frame in 0..100 {
+                uneven.update([0.15, 0.05][frame % 2], STILL);
+            }
+            for g in [&mut long, &mut short, &mut uneven] {
+                g.update(more, STILL);
+                g.enemies.remainder = 0.;
+            }
+            assert!(long.enemies.list.len() > 2);
+            assert_eq!(long.enemies, short.enemies);
+            assert_eq!(long.enemies, uneven.enemies);
+        }
+    }
+
+    #[test]
+    fn nothing_appears_in_a_peaceful_game() {
+        for mut g in [Game::default(), kitted_game()] {
+            g.update(120., STILL);
+            assert!(g.enemies.list.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_wild_world_fills_slowly_in_rings_and_out_of_sight() {
+        let mut g = Game::new();
+        let player = Point(6., 4.);
+        g.player = player;
+        let mut known = 0;
+        for second in 0..400 {
+            g.update(1., STILL);
+            // Spread over time.
+            assert!(g.enemies.list.len() <= known + 1, "{second}");
+            for e in &g.enemies.list[known..] {
+                let from_start = e.home.distance(START);
+                assert!(from_start >= e.kind.spec().ring, "{e:?}");
+                assert!(from_start < e.kind.spec().ring + BAND, "{e:?}");
+                assert!(e.home.distance(player) >= UNSEEN, "{e:?}");
+                assert!(g.is_vacant(e.home), "{e:?}");
+            }
+            known = g.enemies.list.len();
+            for kind in EnemyKind::ALL {
+                assert!(g.enemies.count(kind) <= kind.spec().cap, "{kind:?}");
+            }
+        }
+        for kind in EnemyKind::ALL {
+            assert_eq!(g.enemies.count(kind), kind.spec().cap, "{kind:?}");
+        }
+        assert!(g.events.is_empty());
+        // One that is gone is replaced, under an id of its own.
+        let gone = g.enemies.list.remove(0);
+        g.update(60., STILL);
+        assert_eq!(g.enemies.count(gone.kind), gone.kind.spec().cap);
+        assert!(g.enemies.list.iter().all(|e| e.id != gone.id));
+    }
+
+    #[test]
+    fn enemies_wander_near_home_around_what_is_solid() {
+        let mut g = populated();
+        // One in the corner of the map and one between a machine and the trees.
+        g.sources.retain(|s| s.at.distance(Point(20., 20.)) > 2.);
+        g.factory.place(MachineKind::Mill, Point(20., 20.));
+        g.enemies.add(EnemyKind::Wolf, Point(21., 20.));
+        g.sources.retain(|s| s.at != Point(26., -26.));
+        g.enemies.add(EnemyKind::Slime, Point(26., -26.));
+        let placed = g.enemies.list.len();
+        let mut travelled = vec![0_f32; placed];
+        for _ in 0..180 * 64 {
+            let before: Vec<Point> = g.enemies.list.iter().map(|e| e.at).collect();
+            g.update(STEP, STILL);
+            for (i, e) in g.enemies.list.iter().enumerate() {
+                assert!(e.at.on_map() && g.clear(e.at), "{e:?}");
+                assert!(e.at.distance(e.home) <= LEASH, "{e:?}");
+                assert!(e.at.distance(START) >= e.kind.spec().ring, "{e:?}");
+                if let Some(&from) = before.get(i)
+                    && i < placed
+                {
+                    travelled[i] += e.at.distance(from);
+                }
+            }
+        }
+        assert!(travelled.iter().all(|&d| d > 3.), "{travelled:?}");
+        assert!(g.is_sound());
+    }
+
+    #[test]
+    fn an_enemy_faces_the_way_it_walks() {
+        let clear = |_: Point| true;
+        let mut e = Enemy {
+            at: Point(20., 0.),
+            home: Point(20., 0.),
+            ..Enemy::default()
+        };
+        for (to, facing) in [
+            (Point(18., 0.), Facing::Left),
+            (Point(20., 3.), Facing::Left),
+            (Point(23., 0.), Facing::Right),
+        ] {
+            e.at = e.home;
+            assert!(e.walk(to, 1., &clear));
+            assert_eq!(e.facing, facing);
+        }
+    }
+
+    #[test]
+    fn no_step_is_long_enough_to_skip_a_collision() {
+        for kind in EnemyKind::ALL {
+            assert!(kind.spec().speed * STEP <= 0.15, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn enemies_that_cannot_be_are_noticed() {
+        assert!(populated().is_sound());
+        let broken: [fn(&mut Enemies); 9] = [
+            |e| e.list[0].at = Point(f32::NAN, 0.),
+            |e| e.list[0].home = Point(0., 99.),
+            |e| e.list[0].hurt = e.list[0].kind.spec().health,
+            |e| e.list[0].hurt = -1.,
+            |e| e.list[1].id = e.list[0].id,
+            |e| e.list[0].id = e.next_id,
+            |e| e.list[0].mind = Mind::Idle { time: f32::NAN },
+            |e| e.remainder = 1e9,
+            |e| e.wait = f32::INFINITY,
+        ];
+        for (i, spoil) in broken.iter().enumerate() {
+            let mut g = populated();
+            spoil(&mut g.enemies);
+            assert!(!g.is_sound(), "case {i}");
+        }
+    }
+}

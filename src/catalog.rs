@@ -422,6 +422,119 @@ fn ingredients(recipes: &[Recipe]) -> impl Iterator<Item = Item> {
         .map(|(_, item)| item)
 }
 
+// Something that lives on the map and is no friend of the player.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub enum EnemyKind {
+    #[default]
+    Slime,
+    Boar,
+    Goblin,
+    Wolf,
+    Skeleton,
+}
+
+// Prototype numbers. Distances are in tiles and speeds in tiles per second.
+pub struct EnemySpec {
+    // The name in scenarios.
+    #[cfg(any(test, debug_assertions))]
+    pub name: &'static str,
+    pub health: f32,
+    // What one hit of it takes from the player.
+    pub damage: f32,
+    // How far it hits.
+    pub reach: f32,
+    // At full speed, which a wandering one does not use.
+    pub speed: f32,
+    // From how far it notices the player.
+    pub sight: f32,
+    // It neither appears nor walks closer to the start than this.
+    pub ring: f32,
+    // Most alive at once.
+    pub cap: usize,
+}
+
+impl EnemyKind {
+    pub const ALL: [EnemyKind; 5] = [
+        EnemyKind::Slime,
+        EnemyKind::Boar,
+        EnemyKind::Goblin,
+        EnemyKind::Wolf,
+        EnemyKind::Skeleton,
+    ];
+
+    pub const fn spec(self) -> &'static EnemySpec {
+        match self {
+            EnemyKind::Slime => &EnemySpec {
+                #[cfg(any(test, debug_assertions))]
+                name: "slime",
+                health: 3.,
+                damage: 1.,
+                reach: 0.8,
+                speed: 1.8,
+                sight: 4.,
+                ring: 7.,
+                cap: 7,
+            },
+            EnemyKind::Boar => &EnemySpec {
+                #[cfg(any(test, debug_assertions))]
+                name: "boar",
+                health: 6.,
+                damage: 2.,
+                reach: 0.9,
+                speed: 3.6,
+                sight: 6.,
+                ring: 10.,
+                cap: 5,
+            },
+            EnemyKind::Goblin => &EnemySpec {
+                #[cfg(any(test, debug_assertions))]
+                name: "goblin",
+                health: 6.,
+                damage: 2.,
+                reach: 1.7,
+                speed: 3.,
+                sight: 6.,
+                ring: 13.,
+                cap: 5,
+            },
+            EnemyKind::Wolf => &EnemySpec {
+                #[cfg(any(test, debug_assertions))]
+                name: "wolf",
+                health: 5.,
+                damage: 2.,
+                reach: 0.9,
+                speed: 4.2,
+                sight: 9.,
+                ring: 16.,
+                cap: 5,
+            },
+            EnemyKind::Skeleton => &EnemySpec {
+                #[cfg(any(test, debug_assertions))]
+                name: "skeleton",
+                health: 8.,
+                damage: 3.,
+                reach: 1.2,
+                speed: 2.,
+                sight: 6.,
+                ring: 19.,
+                cap: 5,
+            },
+        }
+    }
+}
+
+// Checked while compiling: every enemy can do something, and the stronger ones live farther out.
+const _: () = {
+    let mut i = 0;
+    while i < EnemyKind::ALL.len() {
+        let spec = EnemyKind::ALL[i].spec();
+        assert!(spec.health > 0. && spec.damage > 0. && spec.speed > 0. && spec.cap > 0);
+        assert!(spec.reach > 0. && spec.sight > spec.reach);
+        assert!(i == 0 || spec.ring > EnemyKind::ALL[i - 1].spec().ring);
+        i += 1;
+    }
+};
+
 // Some of one item.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Default)]
@@ -446,6 +559,7 @@ mod tests {
         assert_eq!(Item::ALL.len(), kinds::<Item>());
         assert_eq!(SourceKind::ALL.len(), kinds::<SourceKind>());
         assert_eq!(MachineKind::ALL.len(), kinds::<MachineKind>());
+        assert_eq!(EnemyKind::ALL.len(), kinds::<EnemyKind>());
     }
 
     // Walks the tables from what bare hands can gather to all that follows from it, so that no
@@ -530,6 +644,11 @@ mod tests {
                 kind.spec().work == Work::Crafts,
                 &format!("{kind:?}"),
             );
+        }
+        // A scenario line starts with the name of an enemy, a source or an item.
+        for name in EnemyKind::ALL.map(|k| k.spec().name) {
+            assert!(!names.contains(name), "{name}");
+            assert!(SourceKind::ALL.iter().all(|k| k.spec().name != name));
         }
         for kind in SourceKind::ALL {
             let spec = kind.spec();

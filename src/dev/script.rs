@@ -1,11 +1,11 @@
 // Plays the steps below the `---` line of a scenario. playtests/README.md documents them.
 use super::film::Film;
 use super::input::{Input, key};
-use super::scenario::{Line, item, machine, number, point, source};
+use super::scenario::{Line, enemy, item, machine, number, point, source};
 use super::stage::{FRAME, Stage};
 use super::*;
 use bevy::input::mouse::MouseScrollUnit;
-use catalog::MachineKind;
+use catalog::{EnemyKind, MachineKind};
 use factory::Machine;
 use pause::{Control, GameState, ScreenSettings};
 use sound::Volume;
@@ -105,10 +105,15 @@ pub fn play_all(scenarios: &[Scenario]) -> Vec<Outcome> {
 // One line with everything a script can check.
 pub fn describe(g: &Game) -> String {
     let Point(x, y) = g.player;
+    let enemies = g.enemies.list.iter().map(|e| {
+        let Point(x, y) = e.at;
+        format!("; {} at {x:.1},{y:.1}", e.kind.spec().name)
+    });
     format!(
-        "player {x:.2},{y:.2}; hunger {:.0}; {}",
+        "player {x:.2},{y:.2}; hunger {:.0}; {}{}",
         g.hunger,
-        belongings(g)
+        belongings(g),
+        enemies.collect::<String>()
     )
 }
 
@@ -137,11 +142,15 @@ fn belongings(g: &Game) -> String {
         }
         text + "; "
     });
+    let enemies = EnemyKind::ALL.map(|k| (g.enemies.count(k), k.spec().name));
+    let enemies = enemies.iter().filter(|e| e.0 > 0);
+    let enemies = enemies.map(|(count, name)| format!("; {count} {name}"));
     format!(
-        "hotbar {}; holding {held}; {}loot {}",
+        "hotbar {}; holding {held}; {}loot {}{}",
         bar.join(", "),
         machines.collect::<String>(),
         g.drops.len(),
+        enemies.collect::<String>(),
     )
 }
 
@@ -199,6 +208,8 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
         ["holding", what] => g.hotbar.held() == Some(item(what)?),
         ["hunger", n] => (g.hunger - number::<f32>(n)?).abs() < 1.,
         ["loot", n] => g.drops.len() == number::<usize>(n)?,
+        ["enemies", n] => g.enemies.list.len() == number::<usize>(n)?,
+        [name, n] if let Some(kind) = enemy(name) => g.enemies.count(kind) == number::<usize>(n)?,
         ["player", at] => {
             let at = point(at)?;
             (at.0 - g.player.0).abs() < 0.1 && (at.1 - g.player.1).abs() < 0.1
@@ -671,6 +682,23 @@ mod tests {
         run.step("press Escape").unwrap();
         run.frame(vec![Input::Focus(false)]);
         run.step("expect paused").unwrap();
+    }
+
+    #[test]
+    fn enemies_are_counted_by_kind_and_named_in_a_failure() {
+        let setup = "slime 8,0 9,0\nwolf 17,0\n---\n";
+        run(&format!(
+            "{setup}wait 1\nexpect enemies 3\nexpect slime 2\nexpect wolf 1\nexpect boar 0"
+        ))
+        .unwrap();
+        let error = run(&format!("{setup}expect enemies 2")).unwrap_err();
+        for part in [
+            "loot 0; 2 slime; 1 wolf",
+            "slime at 9.0,0.0",
+            "wolf at 17.0",
+        ] {
+            assert!(error.contains(part), "{error}");
+        }
     }
 
     #[test]

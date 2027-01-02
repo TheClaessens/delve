@@ -1,9 +1,12 @@
 use crate::catalog::{HAND_RECIPES, Item, MachineKind, Recipe, SourceKind, Stack, Work};
+use crate::enemies::{Around, Enemies};
 use crate::factory::{Factory, Machine, Route, whole_rounds};
 use crate::hotbar::{Hotbar, MOST};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
 pub const EDGE: i32 = 26;
+// Where a new game begins. The world gets more dangerous away from here.
+pub const START: Point = Point(0., -2.);
 pub const REACH: f32 = 1.65;
 // The player's centre stays this far from machines and belts, on one axis at least.
 pub const SOLID_GAP: f32 = 0.8;
@@ -50,7 +53,7 @@ impl Point {
         (self.0 - other.0).hypot(self.1 - other.1)
     }
 
-    fn on_map(self) -> bool {
+    pub fn on_map(self) -> bool {
         self.0.abs() <= EDGE as f32 && self.1.abs() <= EDGE as f32
     }
 
@@ -200,6 +203,7 @@ pub struct Game {
     pub hotbar: Hotbar,
     pub swing: Option<Swing>,
     pub factory: Factory,
+    pub enemies: Enemies,
     // From 0 to `STARVING`.
     pub hunger: f32,
     // What happened since somebody last took this list.
@@ -234,9 +238,10 @@ fn is_wild(x: i32, y: i32) -> bool {
 impl Game {
     pub fn new() -> Self {
         let mut game = Self {
-            player: Point(0., -2.),
+            player: START,
             ..Self::default()
         };
+        game.enemies.wild = true;
         for (x, y) in [(-2, -2), (-5, 1), (-4, -3), (5, 2), (5, -2)] {
             game.put(SourceKind::Tree, x, y);
         }
@@ -296,6 +301,7 @@ impl Game {
         let time = |t: f32| t >= 0. && t.is_finite();
         self.player.on_map()
             && self.factory.is_sound()
+            && self.enemies.is_sound()
             && self
                 .sources
                 .iter()
@@ -361,8 +367,7 @@ impl Game {
             })
     }
 
-    // A tile on the map with nothing at all on it.
-    #[cfg(any(test, debug_assertions))]
+    // A tile on the map with nothing at all on it. Enemies do not count, as they move on.
     pub fn is_vacant(&self, p: Point) -> bool {
         self.free(p) && !self.factory.covers(p)
     }
@@ -835,6 +840,21 @@ impl Game {
         self.walk(dt, input);
         self.gather(dt);
         self.advance_swing(dt);
+        self.advance_enemies(dt);
+    }
+
+    fn advance_enemies(&mut self, dt: f32) {
+        // Taken out, so that they can look at the rest of the game while they change.
+        let mut enemies = std::mem::take(&mut self.enemies);
+        enemies.advance(
+            dt,
+            &Around {
+                player: self.player,
+                clear: &|p| self.clear(p),
+                vacant: &|p| self.is_vacant(p),
+            },
+        );
+        self.enemies = enemies;
     }
 
     // Pulls loot that is close to the player and picks up what arrives.
@@ -897,10 +917,12 @@ impl Game {
 pub use crate::factory::{FEEDER, MACHINE, test_route};
 
 // What most tests work with: a new game with two feeders and a mill in the bar, and tools and
-// machines on the ground. Without the finds by the start, so that the tiles there are free.
+// machines on the ground. Without the finds by the start, so that the tiles there are free, and
+// without enemies.
 #[cfg(test)]
 pub fn kitted_game() -> Game {
     let mut game = Game::new();
+    game.enemies.wild = false;
     let found = |s: &Source| {
         let mut finds = FIRST_FINDS.iter();
         finds.any(|&(kind, x, y)| s.kind == kind && s.at == Point(x as f32, y as f32))

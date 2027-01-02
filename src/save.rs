@@ -211,6 +211,7 @@ fn replace(folder: &Path, text: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::catalog::{Item, MachineKind, SourceKind, SourceSpec};
+    use crate::enemies::Mind;
     use crate::hotbar::{MOST, SLOTS};
     use crate::simulation::{FEEDER, MACHINE_HITS, Point, SWING, test_line};
 
@@ -304,6 +305,27 @@ mod tests {
         }
         assert_eq!(encode(&loaded).unwrap(), encode(&game).unwrap());
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn enemies_continue_exactly_where_they_were() {
+        let mut game = Game::new();
+        for _ in 0..40 * 47 {
+            game.update(1. / 47., Point::default());
+        }
+        // Some are on their way and some stand still.
+        let roams = |g: &Game| {
+            let mut all = g.enemies.list.iter();
+            all.any(|e| matches!(e.mind, Mind::Roam { .. }))
+        };
+        assert!(game.enemies.list.len() > 5 && roams(&game));
+        let mut loaded = decode(encode(&game).unwrap().as_bytes()).unwrap();
+        assert_eq!(loaded.enemies, game.enemies);
+        for frame in 0..3000 {
+            play(&mut game, frame);
+            play(&mut loaded, frame);
+        }
+        assert_eq!(encode(&loaded).unwrap(), encode(&game).unwrap());
     }
 
     #[test]

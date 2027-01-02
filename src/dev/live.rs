@@ -45,8 +45,9 @@ pub fn install(app: &mut App, scenario: Option<PathBuf>, captures: &Path) {
 }
 
 fn record_from(world: &mut World, scenario: Option<&Path>) {
+    // A scenario is peaceful unless it says otherwise, and a new game is not.
     let setup = scenario.and_then(|path| Scenario::read(path).ok());
-    let setup = setup.map_or("# A new game.".into(), |s| s.source);
+    let setup = setup.map_or("# A new game.\nwild".into(), |s| s.source);
     world.resource_mut::<Recorder>().begin(&setup);
 }
 

@@ -4,7 +4,7 @@ Each `.txt` file here describes a situation to start from. `./dev` lists them an
 
 The comment at the top of a file appears in the terminal when the scenario starts. Say there what the player should try and what should happen.
 
-A scenario begins as a normal new game, with empty hands, and its lines run from top to bottom. Positions are tiles, written `x,y` without a space. `0,0` is the center of the map, `x` grows to the right and `y` grows upward. The map ends at 26 tiles from the center. Text after `#` is a comment.
+A scenario begins as a normal new game, with empty hands but without enemies, and its lines run from top to bottom. Positions are tiles, written `x,y` without a space. `0,0` is the center of the map, `x` grows to the right and `y` grows upward. The map ends at 26 tiles from the center. Text after `#` is a comment.
 
 | Line | Effect |
 | --- | --- |
@@ -17,6 +17,8 @@ A scenario begins as a normal new game, with empty hands, and its lines run from
 | `hold axe` | Equips an item from the hotbar |
 | `drop axe 2,-2` | Puts an item on the ground |
 | `tree 1,-2 1,-3`, `rock 2,0`, `bronze-rock 3,0`, `mushroom 1,-4`, `branch 2,-4`, `pebble 3,-4` | Puts trees, rocks, mushrooms, branches or pebbles here |
+| `slime 8,0 9,1`, `boar 11,0`, `goblin 14,0`, `wolf 17,0`, `skeleton 20,0` | Puts enemies here, which wander around that tile. They never walk closer to `0,-2` than their kind does in a normal game (7, 10, 13, 16 and 19 tiles, `ring` in `src/catalog.rs`), or than where you put them |
+| `wild` | Lets enemies appear by themselves, as in a normal game. Add `run 60` to have some at the start |
 | `fell 5,2` | Fells trees, breaks rocks and gathers what lies around, which all comes back as usual |
 | `hunger 60` | Sets the hunger, from 0 for well fed to 100 for starving |
 | `load wood 12` | Puts a resource in the feeder that was placed last |
@@ -54,7 +56,7 @@ While such a game runs, saving a sprite sheet in `assets/` shows the new art at 
 
 ## Reading a running game
 
-`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the hotbar slots, the hunger, each machine with its stock, products and belt, and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
+`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the hotbar slots, the hunger, each machine with its stock, products and belt, each enemy, and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
 
 ## Recordings
 
@@ -64,7 +66,7 @@ A recording is a scenario with one `frame` step for each frame, so it works ever
 
 - `./dev snap captures/report-1.txt` shows the start and the end.
 - `./dev video captures/report-1.txt last 10` films the last ten seconds.
-- `./dev trace captures/report-1.txt` prints every change in the hotbar and the machines with its time. `at 20 28.5` at the end also saves pictures of those seconds.
+- `./dev trace captures/report-1.txt` prints every change in the hotbar, the machines and the number of enemies with its time. `at 20 28.5` at the end also saves pictures of those seconds.
 - `./dev test captures/report-1.txt` plays it again and fails if the game panics.
 
 The same build replays a recording exactly. Time stands still in the pause menu, so a video of a recording skips it. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.
@@ -105,6 +107,7 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 - `furnace belt 7` and `furnace cargo 3`: the length of the belt to a machine and what is on it
 - `hunger 60`, give or take 1
 - `loot 3`: the number of pieces on the ground
+- `enemies 5`, `slime 2`: the number of enemies, all together or of one kind
 - `player 3,-1`
 - `zoom 3`: the screen pixels for each pixel of the art. Scripts have no Retina screen, so the levels are 1 to 5, and a game starts at 3
 - `tree 5,2 standing`, `rock 2,0 felled`, `mushroom 1,-2 felled`

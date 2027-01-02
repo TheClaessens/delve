@@ -3,6 +3,7 @@ mod crafting;
 mod cursor;
 #[cfg(debug_assertions)]
 mod dev;
+mod enemies;
 mod factory;
 mod forage;
 mod gamepad;
