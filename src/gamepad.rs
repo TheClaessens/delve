@@ -337,6 +337,25 @@ mod tests {
         assert_eq!(open(&stage), None);
     }
 
+    #[test]
+    fn the_pad_wears_what_is_held_and_takes_it_off() {
+        let (mut stage, pad) = stage();
+        let game = &mut stage.app().world_mut().resource_mut::<Session>().0;
+        game.hotbar.slots = default();
+        game.hotbar.add(Item::HideCap, 1);
+        tap(&mut stage, pad, GamepadButton::RightTrigger);
+        assert_eq!(stage.game().hotbar.held(), Some(Item::HideCap));
+        point(&mut stage, pad, Point(0., 0.));
+        tap(&mut stage, pad, GamepadButton::South);
+        assert_eq!(stage.game().worn.head, Some(Item::HideCap));
+        assert_eq!(stage.game().hotbar.held(), None);
+        let slot = stage.worn_slot(catalog::Place::Head);
+        steer(&mut stage, pad, slot);
+        tap(&mut stage, pad, GamepadButton::South);
+        assert_eq!(stage.game().worn.head, None);
+        assert_eq!(stage.game().hotbar.count(Item::HideCap), 1);
+    }
+
     fn tilt(stage: &mut Stage, pad: Entity, [x, y]: [GamepadAxis; 2], to: Vec2) {
         let mut gamepad = stage.app().world_mut().get_mut::<Gamepad>(pad).unwrap();
         gamepad.analog_mut().set(x, to.x);

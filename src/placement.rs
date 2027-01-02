@@ -220,7 +220,7 @@ pub fn pointer(
         }
         return;
     }
-    // The world is hidden behind the bar and the crafting panel.
+    // The world is hidden behind the bar, the worn slots and the crafting panel.
     let covered = item_drag.over_bar || crafting.covers;
     let pressed = mouse.just_pressed(left) && !covered;
     // Equipping a machine ends a belt drag, and putting it away removes its ghost.
@@ -265,6 +265,7 @@ pub fn pointer(
         // Only the one that fits what is held does something.
         session.0.swing_at(aim);
         session.0.eat();
+        session.0.wear();
         return;
     }
     if !mouse.pressed(left) && !mouse.just_released(left) {
@@ -882,6 +883,85 @@ mod tests {
         step(&mut app, window, FEEDER, true);
         assert_eq!(game(&app).spots()[0], Some(FEEDER));
         assert!(game(&app).swing.is_none());
+    }
+
+    // The world position under the middle of a worn slot.
+    fn worn(app: &mut App, place: catalog::Place) -> Point {
+        let world = app.world_mut();
+        let mut slots = world.query::<(&hud::WornSlot, hud::Area)>();
+        let slot = slots.iter(world).find(|s| s.0.0 == place).unwrap();
+        let at = hud::rect(slot.1).center() - Vec2::new(400., 300.);
+        Point(at.x / TILE, -at.y / TILE)
+    }
+
+    #[test]
+    fn a_click_in_the_world_wears_the_held_piece_and_one_on_its_slot_takes_it_off() {
+        use catalog::Place::{Body, Head};
+        let (mut app, window) = app();
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.hotbar.slots = default();
+        for item in [Item::HideCap, Item::Axe, Item::HideVest] {
+            g.hotbar.add(item, 1);
+        }
+        let (head, body) = (worn(&mut app, Head), worn(&mut app, Body));
+        // A click on the empty slot wears nothing.
+        tap(&mut app, window, FEEDER, KeyCode::Digit1);
+        click(&mut app, window, head);
+        assert_eq!(game(&app).worn.head, None);
+        click(&mut app, window, FEEDER);
+        assert_eq!(game(&app).worn.head, Some(Item::HideCap));
+        assert_eq!(game(&app).hotbar.count(Item::HideCap), 0);
+        tap(&mut app, window, FEEDER, KeyCode::Digit3);
+        click(&mut app, window, FEEDER);
+        assert_eq!(game(&app).worn.body, Some(Item::HideVest));
+
+        // With an axe in hand every click in the world is a swing, and none of these is.
+        tap(&mut app, window, FEEDER, KeyCode::Digit2);
+        let gap = Point(head.0, (head.1 + body.1) / 2.);
+        for (at, left) in [
+            (gap, [Some(Item::HideCap), Some(Item::HideVest)]),
+            (body, [Some(Item::HideCap), None]),
+            (body, [Some(Item::HideCap), None]),
+            (head, [None, None]),
+        ] {
+            step(&mut app, window, at, true);
+            assert!(game(&app).swing.is_none());
+            step(&mut app, window, at, false);
+            let worn = game(&app).worn;
+            assert_eq!([worn.head, worn.body], left);
+        }
+        assert_eq!(game(&app).hotbar.held(), Some(Item::Axe));
+        for item in [Item::HideCap, Item::HideVest] {
+            assert_eq!(game(&app).hotbar.count(item), 1);
+        }
+        step(&mut app, window, FEEDER, true);
+        assert!(game(&app).swing.is_some());
+    }
+
+    #[test]
+    fn an_item_dropped_on_a_worn_slot_stays_in_its_place() {
+        use catalog::Place::{Body, Head};
+        let (mut app, window) = app();
+        let g = &mut app.world_mut().resource_mut::<Session>().0;
+        g.hotbar.slots = default();
+        for item in [Item::BoneHelm, Item::Axe] {
+            g.hotbar.add(item, 1);
+        }
+        g.worn.head = Some(Item::HideCap);
+        let (bar_before, worn_before) = (g.hotbar.clone(), g.worn);
+        for place in [Head, Body] {
+            let to = worn(&mut app, place);
+            for slot in [0, 1] {
+                step(&mut app, window, bar(slot), true);
+                step(&mut app, window, to, true);
+                assert!(app.world().resource::<hud::ItemDrag>().source().is_some());
+                step(&mut app, window, to, false);
+                step(&mut app, window, to, false);
+                let g = game(&app);
+                assert_eq!((&g.hotbar, g.worn), (&bar_before, worn_before));
+                assert!(g.swing.is_none());
+            }
+        }
     }
 
     #[test]

@@ -47,6 +47,8 @@ struct Trace {
 enum Spot {
     Tile(Point),
     Slot(usize),
+    // The slot for what is worn here.
+    Worn(Place),
     // The nearest enemy of this kind.
     Enemy(EnemyKind),
     // A control of the pause panel, and a value on its slider.
@@ -67,6 +69,8 @@ fn spot(text: &str) -> Result<Spot, String> {
             "mute" => Spot::Panel(Control::Mute, 0.),
             "fullscreen" => Spot::Panel(Control::Fullscreen, 0.),
             "craft" => Spot::CraftButton,
+            "head" => Spot::Worn(Place::Head),
+            "body" => Spot::Worn(Place::Body),
             _ => match text.split_once(':') {
                 Some(("volume", level)) => Spot::Panel(Control::Volume, number(level)?),
                 Some(("recipe", output)) => Spot::Recipe(item(output)?),
@@ -397,6 +401,7 @@ impl Run {
         match spot {
             Spot::Tile(at) => self.stage.screen(at),
             Spot::Slot(i) => Ok(self.stage.slot(i)),
+            Spot::Worn(place) => Ok(self.stage.worn_slot(place)),
             Spot::Enemy(kind) => {
                 let nearest = nearest(self.stage.game(), kind);
                 let at = nearest.ok_or("there is no such enemy")?.at;

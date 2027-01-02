@@ -954,7 +954,6 @@ impl Game {
 
     // Puts on one of the held gear. What was worn there goes to the bar, in place of the held
     // piece if that was the only one. Changes nothing when the bar has no room for it.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn wear(&mut self) {
         let Some((slot, item)) = self.hotbar.equipped.zip(self.hotbar.held()) else {
             return;
@@ -982,7 +981,6 @@ impl Game {
     }
 
     // Returns what is worn here to the bar. It stays on when the bar has no room.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn take_off(&mut self, place: Place) {
         if let Some(item) = self.worn.at(place)
             && self.hotbar.add(item, 1)

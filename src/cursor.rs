@@ -18,9 +18,12 @@ fn shape(
         return SystemCursorIcon::Grabbing;
     }
     if items.over_bar {
-        return match items.hovered().and_then(|i| game.hotbar.slots[i]) {
-            Some(_) => SystemCursorIcon::Grab,
-            None => SystemCursorIcon::Default,
+        let item = items.hovered().and_then(|i| game.hotbar.slots[i]);
+        let worn = items.hovered_worn().and_then(|place| game.worn.at(place));
+        return if item.is_some() || worn.is_some() {
+            SystemCursorIcon::Grab
+        } else {
+            SystemCursorIcon::Default
         };
     }
     if crafting.covers {

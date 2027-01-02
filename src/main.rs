@@ -166,7 +166,7 @@ fn install(app: &mut App, game: Game) {
                 animate_belt,
                 machines::panels,
                 machines::counts,
-                (hud::show, hud::hunger, hud::hearts, hud::curtain),
+                (hud::show, hud::gear, hud::hunger, hud::hearts, hud::curtain),
                 (crafting::show, crafting::refresh).chain(),
             )
                 .chain(),

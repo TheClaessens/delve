@@ -1,6 +1,7 @@
 use super::*;
 use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use catalog::Place;
 use hotbar::{ROW, SLOTS};
 use simulation::{MAX_HURT, SAFE, STARVING, WAKING};
 
@@ -42,9 +43,14 @@ pub const METER_BOTTOM: f32 = BAR_HEIGHT + METER_LIFT;
 pub const METER_HEIGHT: f32 = 11. * PIP_SCALE + 2. * (METER_PADDING + GROW);
 // The strip along the bottom that the bar and the meter cover.
 pub const HEIGHT: f32 = METER_BOTTOM + METER_HEIGHT;
-// Narrower windows would push the outer slots off screen, and in lower ones the bar would
-// cover the player.
-pub const MIN_WINDOW: Vec2 = Vec2::new(BAR_WIDTH + 2. * (MARGIN - GROW), 480.);
+// The slots for what is worn, to the right of the bar and as high. This includes the gap between
+// the two, so that no click falls through it.
+const GEAR_WIDTH: f32 = GAP + SLOT + 2. * GROW;
+// The darkened picture in an empty one.
+const GHOST: Color = Color::srgba(0.35, 0.3, 0.35, 0.6);
+// Narrower windows would push the worn slots off screen, as the bar stays in the middle, and in
+// lower ones the bar would cover the player.
+pub const MIN_WINDOW: Vec2 = Vec2::new(BAR_WIDTH + 2. * (GEAR_WIDTH + MARGIN - GROW), 480.);
 // Trackpad pixels per slot.
 const SCROLL_STEP: f32 = 40.;
 // Screen pixels a press may wobble and still count as a click.
@@ -70,7 +76,10 @@ pub struct ItemDrag {
     cancelled: bool,
     // The slot under the cursor.
     hit: Option<usize>,
-    // Includes the gaps, so a near miss never acts on the world behind the bar.
+    // The worn slot under the cursor.
+    worn: Option<Place>,
+    // The bar or the worn slots. Includes the gaps, so a near miss never acts on the world
+    // behind them.
     pub over_bar: bool,
 }
 
@@ -86,6 +95,10 @@ impl ItemDrag {
     // The slot under the cursor.
     pub fn hovered(&self) -> Option<usize> {
         self.hit
+    }
+
+    pub fn hovered_worn(&self) -> Option<Place> {
+        self.worn
     }
 
     // While true, the world ignores the cursor and the cancel buttons.
@@ -109,10 +122,25 @@ pub struct Heart(usize);
 pub struct Curtain;
 #[derive(Component, Default, Clone)]
 pub struct Slot(pub usize);
+// Holds the worn slots. They are no places of the hotbar, so they are no `Slot`.
+#[derive(Component)]
+pub struct Gear;
+#[derive(Component)]
+pub struct WornSlot(pub Place);
+// The picture in a worn slot, and the item it shows.
+#[derive(Component)]
+pub struct WornIcon(Place, Option<Item>);
+// How much less a hit takes, in numbers. Only there while something is worn.
+#[derive(Component)]
+pub struct Protection;
 #[derive(Component, Default, Clone)]
 pub struct Icon(Option<Item>);
 #[derive(Component, Default, Clone)]
 pub struct Amount;
+
+type NumberOnly = (With<Protection>, Without<WornIcon>);
+// What hides the world behind it.
+type Shielding = Or<(With<Bar>, With<Gear>)>;
 
 pub type Area = (&'static ComputedNode, &'static UiGlobalTransform);
 
@@ -225,6 +253,7 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                 ));
             }
         });
+    spawn_gear(&mut commands, &assets);
     commands.spawn((
         Curtain,
         Node {
@@ -253,6 +282,111 @@ pub fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
         }
         Children [ {(0..SLOTS).map(slot).collect::<Vec<_>>()} ]
     });
+}
+
+// The head above the body, and the number over them in the strip of the meters.
+fn spawn_gear(commands: &mut Commands, assets: &AssetServer) {
+    let frame = || (BackgroundColor(rgb(FACE)), BorderColor::all(rgb(FRAME)));
+    let gear = Node {
+        justify_self: JustifySelf::Center,
+        align_self: AlignSelf::End,
+        // From the middle to beside the bar.
+        left: px((BAR_WIDTH + GEAR_WIDTH) / 2.),
+        margin: UiRect::bottom(px(MARGIN - GROW)),
+        padding: UiRect {
+            left: px(GAP + GROW),
+            ..px(GROW).all()
+        },
+        width: px(GEAR_WIDTH),
+        flex_direction: FlexDirection::Column,
+        row_gap: px(GAP),
+        ..default()
+    };
+    commands.spawn((Gear, gear)).with_children(|c| {
+        for place in Place::ALL {
+            let slot = Node {
+                width: px(SLOT),
+                height: px(SLOT),
+                border: px(GROW).all(),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            };
+            c.spawn((WornSlot(place), slot, frame()))
+                .with_children(|c| {
+                    let (picture, node) = worn_picture(place, None, assets);
+                    let lift = UiTransform::from_translation(Val2::px(LIFT.x, LIFT.y));
+                    c.spawn((WornIcon(place, None), picture, node, lift));
+                });
+        }
+        let node = Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            right: px(0.),
+            bottom: px(METER_BOTTOM - MARGIN + GROW),
+            width: px(SLOT + 2. * GROW),
+            height: px(METER_HEIGHT),
+            border: px(GROW).all(),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        };
+        let font = TextFont {
+            font_size: px(18.).into(),
+            ..default()
+        };
+        c.spawn((Protection, node, frame()))
+            .with_child((Text::default(), font));
+    });
+}
+
+// What is worn in a place, or the ghost of the kind of piece that goes there.
+fn worn_picture(place: Place, item: Option<Item>, assets: &AssetServer) -> (ImageNode, Node) {
+    let usual = match place {
+        Place::Head => Item::HideCap,
+        Place::Body => Item::HideVest,
+    };
+    let (mut picture, size) = picture(item.unwrap_or(usual), assets);
+    if item.is_none() {
+        picture.color = GHOST;
+    }
+    let node = Node {
+        width: px(size),
+        height: px(size),
+        ..default()
+    };
+    (picture, node)
+}
+
+pub fn gear(
+    session: Res<Session>,
+    assets: Res<AssetServer>,
+    mut icons: Query<(&mut WornIcon, &mut ImageNode, &mut Node)>,
+    mut boxes: Query<(&mut Node, &Children), NumberOnly>,
+    mut texts: Query<&mut Text>,
+) {
+    let worn = session.0.worn;
+    for (mut icon, mut picture, mut node) in &mut icons {
+        let item = worn.at(icon.0);
+        if icon.1 != item {
+            icon.1 = item;
+            (*picture, *node) = worn_picture(icon.0, item, &assets);
+        }
+    }
+    let protection = worn.protection();
+    for (mut node, children) in &mut boxes {
+        let display = if protection > 0. {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        if let Ok(mut text) = texts.get_mut(children[0]) {
+            text.set_if_neq(Text(protection.to_string()));
+        }
+    }
 }
 
 // Mushrooms light up from the left, and the last one fades as hunger grows. Few of them jump,
@@ -498,8 +632,9 @@ pub fn equip(
     mouse: Res<ButtonInput<MouseButton>>,
     wheel: Res<AccumulatedMouseScroll>,
     windows: Query<&Window>,
-    bars: Query<Area, With<Bar>>,
+    bars: Query<Area, Shielding>,
     slots: Query<(&Slot, Area)>,
+    worn: Query<(&WornSlot, Area)>,
 ) {
     use KeyCode::*;
     let Ok(window) = windows.single() else { return };
@@ -507,6 +642,7 @@ pub fn equip(
     let under = |area| cursor.is_some_and(|p| rect(area).contains(p));
     let hit = slots.iter().find(|s| under(s.1)).map(|s| s.0.0);
     drag.hit = hit;
+    drag.worn = worn.iter().find(|s| under(s.1)).map(|s| s.0.0);
     drag.over_bar = bars.iter().any(under);
     drag.cancelled = false;
     if !window.focused {
@@ -542,6 +678,10 @@ pub fn equip(
             item: item_in(&session, slot),
             moved: false,
         });
+        // At the press, as nothing can be dragged from here.
+        if let Some(place) = drag.worn {
+            session.0.take_off(place);
+        }
     }
     if let Some(press) = &mut drag.press {
         press.moved |= cursor.is_none_or(|p| press.at.distance(p) > DRAG_START);
@@ -675,6 +815,12 @@ pub mod tests {
             (672., 490., Some(17), true),
             (400., 524., None, true),
             (400., 450., None, false),
+            // The worn slots, what is between them, and what is between them and the bar.
+            (746., 490., None, true),
+            (746., 524., None, true),
+            (710., 490., None, true),
+            (746., 450., None, false),
+            (785., 490., None, false),
         ] {
             let mut window = app.world_mut().get_mut::<Window>(window).unwrap();
             window.set_cursor_position(Some(Vec2::new(x, y)));
@@ -876,8 +1022,58 @@ pub mod tests {
         });
         app.update();
         let bar = rects(&mut app).0;
-        assert_eq!(bar.min, Vec2::new(MARGIN - GROW, MIN_WINDOW.y - BAR_HEIGHT));
-        assert_eq!(bar.max.x, MIN_WINDOW.x - MARGIN + GROW);
+        assert_eq!(bar.center().x, MIN_WINDOW.x / 2.);
+        assert_eq!(bar.min.y, MIN_WINDOW.y - BAR_HEIGHT);
+        let world = app.world_mut();
+        let gear = world.query_filtered::<Area, With<Gear>>().single(world);
+        let gear = rect(gear.unwrap());
+        assert_eq!(gear.max.x, MIN_WINDOW.x - MARGIN + GROW);
+        assert_eq!((gear.min.y, gear.max.y), (bar.min.y, bar.max.y));
+        assert_eq!(gear.min.x, bar.max.x);
+    }
+
+    #[test]
+    fn worn_slots_show_a_piece_or_its_ghost_and_the_protection() {
+        let (mut app, _) = app();
+        app.add_systems(Update, gear);
+        let mut shown = |head, body| {
+            app.world_mut().resource_mut::<Session>().0.worn = simulation::Worn { head, body };
+            app.update();
+            let world = app.world_mut();
+            let mut icons = world.query::<(&WornIcon, &ImageNode, Area)>();
+            let mut icons: Vec<_> = icons
+                .iter(world)
+                .map(|(icon, image, area)| {
+                    let column = image.rect.unwrap().min.x / 16.;
+                    (
+                        rect(area).center().y,
+                        column,
+                        image.color == Color::WHITE,
+                        icon.0,
+                    )
+                })
+                .collect();
+            icons.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!([icons[0].3, icons[1].3], Place::ALL);
+            let mut boxes = world.query_filtered::<(Area, &Children), With<Protection>>();
+            let (area, children) = boxes.single(world).unwrap();
+            let (strip, text) = (rect(area), children[0]);
+            let text = world.get::<Text>(text).unwrap().0.clone();
+            let text = (strip.height() > 0.).then(|| {
+                // In the strip that the camera keeps free.
+                assert_eq!(strip.min.y, 600. - HEIGHT);
+                text
+            });
+            ([icons[0].1, icons[1].1], [icons[0].2, icons[1].2], text)
+        };
+        let text = |t: &str| Some(t.to_string());
+        assert_eq!(shown(None, None), ([25., 26.], [false, false], None));
+        let (cap, helm) = (Some(Item::HideCap), Some(Item::BoneHelm));
+        let vest = Some(Item::HideVest);
+        assert_eq!(shown(cap, None), ([25., 26.], [true, false], text("0.5")));
+        assert_eq!(shown(cap, vest), ([25., 26.], [true, true], text("1.5")));
+        assert_eq!(shown(helm, vest), ([27., 26.], [true, true], text("2")));
+        assert_eq!(shown(None, None), ([25., 26.], [false, false], None));
     }
 
     #[test]

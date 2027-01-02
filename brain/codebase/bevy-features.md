@@ -31,6 +31,7 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 - **3D, PBR, glTF, Solari, atmosphere, meshlets, DLSS.** The game is flat pixel art.
 - **Web and mobile support.** The target is PC and Mac.
 - **A widget for the hunger meter.** `bevy_ui_widgets` has sliders and buttons, which take input, and no meter. The meter is a row of plain image nodes.
+- **`Button` for the slots of worn gear.** They stand beside the bar and take clicks as it does, from the cursor, so that one check keeps both from acting on the world.
 - **Feathers.** Its look is made for editors.
 - **`Popover`, `ListBox`, `Menu` and dialogs for the crafting panel.** It is docked and holds no selection, and menus and dialogs depend on focus, which is off.
 - **`ScrollArea`.** No list of recipes outgrows the smallest window yet. Add it when one does.

@@ -16,7 +16,7 @@ description: >-
 2. Run `./dev test <name>` while working. It needs no window or screen access and takes about a second.
 3. Run `./dev snap <name>` and look at the pictures it lists. Tests cannot judge overlap, alignment or readability.
 4. For movement and timing, run `./dev video <name>` and look at `video.png`, the overview of the video. Use `snap` steps for details, since the overview is small.
-   For an effect that is over in half a second, neither shows enough. Write a throwaway scenario in your scratch folder with `size 640,480` and `snap` steps one to three frames of 1/60 s apart, for each direction it can go, and run `./dev snap <path>`. Put the pictures in one sheet to compare them.
+   For an effect that is over in half a second, neither shows enough. Write a throwaway scenario in your scratch folder with `size 776,480` and `snap` steps one to three frames of 1/60 s apart, for each direction it can go, and run `./dev snap <path>`. Put the pictures in one sheet to compare them.
 5. Show the creator the picture or video that matters. For a pull request, `./dev video <name> gif` makes a file that GitHub plays in place.
 
 A script replaces the temporary input and screenshot systems that earlier work added to the game code.

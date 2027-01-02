@@ -64,6 +64,7 @@ pub fn restart(world: &mut World, game: Game) {
         With<hud::Bar>,
         With<hud::Hunger>,
         With<hud::Hearts>,
+        With<hud::Gear>,
         With<hud::Curtain>,
         With<crafting::Panel>,
         With<crafting::Strip>,

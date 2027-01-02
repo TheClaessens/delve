@@ -85,6 +85,7 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 | `press E`, `press D 1.5` | Taps a key, or holds it for some seconds. Keys: `W A S D E C`, `1` to `9`, `Up Down Left Right`, `Escape`, `F11`, and the zoom keys `-`, `=` and `+`, which type that character |
 | `point 5,-2`, `point slot:3`, `point boar` | Moves the cursor to a tile, a hotbar slot or the nearest enemy of a kind, for `click` and `drag` too |
 | `click recipe:axe`, `click craft` | Works the crafting panel: the product of a recipe, and the button beside the bar |
+| `click head`, `click body` | Works the slots for what is worn, which takes a piece off |
 | `click play`, `drag volume:1 volume:0.3` | Works the pause menu: `play`, `mute`, `fullscreen` and a volume from 0 to 1 |
 | `click`, `click 5,-2` | Clicks where the cursor is, or points first. `right-click` works only where the cursor is |
 | `drag -3,0 0,0 0,2 3,2` | Presses at the first spot and releases at the last |
