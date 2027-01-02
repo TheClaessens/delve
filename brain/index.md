@@ -7,10 +7,23 @@
 - [[codebase/index]]
 - [[codebase/project-direction]]
 - [[codebase/simulation-and-rendering]]
+- [[codebase/tiny-art]]
 
 ## Plans
+- [[plans/01-tiny-art/overview]]
+- [[plans/01-tiny-art/phase-1-direction]]
+- [[plans/01-tiny-art/phase-10-comparison]]
+- [[plans/01-tiny-art/phase-2-baseline]]
+- [[plans/01-tiny-art/phase-3-rocks]]
+- [[plans/01-tiny-art/phase-4-finds]]
+- [[plans/01-tiny-art/phase-5-materials]]
+- [[plans/01-tiny-art/phase-6-furnace]]
+- [[plans/01-tiny-art/phase-7-stations]]
+- [[plans/01-tiny-art/phase-8-sword]]
+- [[plans/01-tiny-art/phase-9-stew]]
 - [[plans/conveyor-playtest]]
 - [[plans/index]]
+- [[plans/machine-panel-overlap]]
 
 ## Principles
 - [[principles]]

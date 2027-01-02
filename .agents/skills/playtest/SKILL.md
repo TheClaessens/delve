@@ -21,6 +21,13 @@ description: >-
 
 A script replaces the temporary input and screenshot systems that earlier work added to the game code.
 
+## Compare a visual change
+
+1. Before editing, run the same scenario through `test`, `snap` and `video`. For sprite changes start with `tiny-art`. Check the first frame and hold each subject in view long enough to recognize it.
+2. Save the script and its captures in a separate baseline folder under `captures/`. Reruns reuse the output names. Keep the same frame size, zoom sequence and timing for both takes.
+3. Check matched snapshots and frame counts before joining the movies. If identical runs differ, locate the changed pixels. Overlapping machine counters can obscure each other even when the simulation agrees. If you restage the scene, record both takes again.
+4. Inspect the exported comparison at action frames and at the end. For small sprites, include an integer-scale close-up so details survive playback at reduced size.
+
 ## Look into something the creator saw
 
 1. If they just played or the game crashed, copy `captures/latest.txt` to your scratch folder before anything else, because their next start replaces it. Only otherwise ask for a report name. `B` saves reports as `captures/report-<n>.txt`, with a picture. Recordings of another build may play differently.

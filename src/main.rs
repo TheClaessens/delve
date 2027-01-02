@@ -607,18 +607,50 @@ mod tests {
         shown: None,
     };
 
-    #[test]
-    fn scrolling_treads_only_sample_the_two_arrow_colors() {
+    fn sheet(bytes: &[u8]) -> Image {
         use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
-        let atlas = Image::from_buffer(
-            include_bytes!("../assets/factory.png"),
+        Image::from_buffer(
+            bytes,
             ImageType::Extension("png"),
             CompressedImageFormats::NONE,
             true,
             ImageSampler::nearest(),
             default(),
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn custom_tiles_use_whole_pixels_from_the_tiny_palette() {
+        let decode = |bytes: &[u8]| sheet(bytes).try_into_dynamic().unwrap().into_rgba8();
+        let town = decode(include_bytes!("../assets/town.png"));
+        let factory = decode(include_bytes!("../assets/factory.png"));
+        let palette: std::collections::HashSet<_> = town
+            .pixels()
+            .chain(factory.pixels())
+            .filter(|pixel| pixel[3] == 255)
+            .copied()
+            .collect();
+        let strip = decode(include_bytes!("../assets/delve.png"));
+        let stew = decode(include_bytes!("../assets/stew.png"));
+        assert_eq!(stew.dimensions(), (16, 16));
+        assert_eq!(strip.height(), 16);
+        assert!(strip.width() >= 12 * 16 && strip.width().is_multiple_of(16));
+        for (name, image) in [("delve", strip), ("stew", stew)] {
+            let mut used = vec![false; (image.width() / 16) as usize];
+            for (x, y, pixel) in image.enumerate_pixels() {
+                if pixel[3] != 0 {
+                    assert!(palette.contains(pixel), "{name} ({x},{y}) {pixel:?}");
+                    used[(x / 16) as usize] = true;
+                }
+            }
+            assert!(used.iter().all(|&visible| visible), "empty tile in {name}");
+        }
+    }
+
+    #[test]
+    fn scrolling_treads_only_sample_the_two_arrow_colors() {
+        let atlas = sheet(include_bytes!("../assets/factory.png"));
         // Sample a known tread and chevron from the middle horizontal tile.
         let colors = [
             atlas.get_color_at(32, 67).unwrap(),
