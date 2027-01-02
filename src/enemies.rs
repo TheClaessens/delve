@@ -2,14 +2,18 @@
 // around the place where they did. Like the factory they advance in fixed steps, and all chance
 // comes from `noise` over a counter that is saved, so the same game always goes the same way.
 use crate::catalog::{EnemyKind, Item};
-use crate::simulation::{Point, REACH, START, noise};
+use crate::simulation::{EDGE, Point, REACH, START, noise};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
 pub const STEP: f32 = 1. / 64.;
 // A kind appears within this many tiles outward from its ring, so each has its own surroundings.
 const BAND: f32 = 12.;
-// An enemy appears at least this far from the player, which is out of view at the usual zoom.
-pub const UNSEEN: f32 = 14.;
+// At the start of a world all of them are there, at least this far from the player.
+const AWAY: f32 = 14.;
+// Later an enemy appears only outside what this much to each side of the middle of the view would
+// show: a window of 1920 by 1080 at the usual zoom, and a tile more for its picture. The rules do
+// not know the camera. Further out the whole map fits in a window, and no distance is enough.
+pub const VIEW: Point = Point(21., 12.25);
 // It stays this close to where it appeared while it wanders,
 pub const LEASH: f32 = 5.;
 // though one that hunts goes this far,
@@ -27,9 +31,15 @@ const REFILL: (f32, f32) = (1., 9.);
 const ARC: f32 = 0.5;
 // An enemy this close is hit wherever the swing goes.
 const TOUCHING: f32 = 0.35;
-// Seconds that a hit enemy does nothing, and how far it is pushed in that time.
+// A hit staggers an enemy when it takes at least this part of its full health. A lighter one hurts
+// and no more, or quick clicks with bare hands would hold off anything.
+const STAGGER: f32 = 0.3;
+// Seconds that a staggered enemy does nothing, and how far it is pushed in that time.
 pub const STUN: f32 = 0.35;
 const PUSH: f32 = 0.8;
+// Two that are after the player keep this far apart, and make way for each other at this speed.
+const APART: f32 = 0.7;
+const MAKE_WAY: f32 = 1.5;
 // It starts an attack within this part of its reach, so that one step back is not enough.
 const CLOSE: f32 = 0.75;
 // Seconds that an attack takes once it has landed or missed.
@@ -176,6 +186,16 @@ fn in_arc(from: Point, toward: Point, at: Point) -> bool {
     distance <= TOUCHING || distance <= REACH && length > 0. && along >= ARC * distance * length
 }
 
+// Whether the player could see this spot from here. The view stops at the edge of the map, so it
+// shows more of the other side there.
+pub fn in_view(player: Point, at: Point) -> bool {
+    let sees = |player: f32, at: f32, half: f32| {
+        let most = (EDGE as f32 + 1.5 - half).max(0.);
+        (at - player.clamp(-most, most)).abs() < half
+    };
+    sees(player.0, at.0, VIEW.0) && sees(player.1, at.1, VIEW.1)
+}
+
 impl Enemy {
     pub fn is_slain(&self) -> bool {
         self.hurt >= self.kind.spec().health
@@ -187,16 +207,20 @@ impl Enemy {
         self.kind.spec().ring.min(self.home.distance(START))
     }
 
-    // How far it may be from home now. One that is on its way back gets no farther.
-    fn leash(&self) -> f32 {
-        let leash = match self.mind {
-            Mind::Idle { .. } | Mind::Roam { .. } => LEASH,
+    fn is_after_player(&self) -> bool {
+        match self.mind {
+            Mind::Idle { .. } | Mind::Roam { .. } => false,
             Mind::Hunt { .. }
             | Mind::WindUp { .. }
             | Mind::Strike { .. }
             | Mind::Rest { .. }
-            | Mind::Stunned { .. } => CHASE,
-        };
+            | Mind::Stunned { .. } => true,
+        }
+    }
+
+    // How far it may be from home now. One that is on its way back gets no farther.
+    fn leash(&self) -> f32 {
+        let leash = if self.is_after_player() { CHASE } else { LEASH };
         leash.max(self.at.distance(self.home))
     }
 
@@ -391,8 +415,13 @@ impl Enemies {
         self.list.iter().any(|e| in_arc(from, toward, e.at))
     }
 
-    // Hurts all that a swing reaches and pushes them back. Returns them as they are now. Those
-    // that are slain are gone from the list.
+    // Whether something solid on this tile would hold one of them.
+    pub fn touch(&self, tile: Point) -> bool {
+        self.list.iter().any(|e| e.at.overlaps(tile))
+    }
+
+    // Hurts all that a swing reaches, and pushes back those that it staggers. Returns them as they
+    // are now. Those that are slain are gone from the list.
     pub fn hit(&mut self, from: Point, toward: Point, damage: f32) -> Vec<Enemy> {
         let mut hit = Vec::new();
         self.list.retain_mut(|e| {
@@ -406,10 +435,14 @@ impl Enemies {
             if length == 0. {
                 (away, length) = (toward, toward.0.hypot(toward.1).max(1e-3));
             }
-            e.mind = Mind::Stunned {
-                away: Point(away.0 / length, away.1 / length),
-                time: STUN,
-            };
+            if damage >= STAGGER * e.kind.spec().health {
+                e.mind = Mind::Stunned {
+                    away: Point(away.0 / length, away.1 / length),
+                    time: STUN,
+                };
+            } else if !e.is_after_player() {
+                e.mind = Mind::Hunt { time: PATIENCE };
+            }
             hit.push(e.clone());
             !e.is_slain()
         });
@@ -445,11 +478,53 @@ impl Enemies {
     // One step of `STEP` seconds. Returns the attacks that land in it.
     pub fn advance(&mut self, around_them: &Around) -> Vec<Blow> {
         if self.wild {
+            if self.next_id == 0 {
+                self.settle(around_them);
+            }
             self.refill(around_them);
         }
         let rolled = &mut self.rolled;
         let all = self.list.iter_mut();
-        all.filter_map(|e| e.step(around_them, rolled)).collect()
+        let blows = all.filter_map(|e| e.step(around_them, rolled)).collect();
+        self.make_way(around_them.clear);
+        blows
+    }
+
+    // Moves those that are after the player out of each other.
+    fn make_way(&mut self, clear: &dyn Fn(Point) -> bool) {
+        for i in 1..self.list.len() {
+            let (before, after) = self.list.split_at_mut(i);
+            let a = &mut after[0];
+            for b in before.iter_mut().filter(|b| b.is_after_player()) {
+                let (dx, dy) = (a.at.0 - b.at.0, a.at.1 - b.at.1);
+                let distance = dx.hypot(dy);
+                if distance >= APART || !a.is_after_player() {
+                    continue;
+                }
+                // Each pair on the same spot parts in a direction of its own.
+                let (dx, dy) = if distance > 0.01 {
+                    (dx / distance, dy / distance)
+                } else {
+                    let turn = part(noise(a.id as i32, b.id as i32)) * std::f32::consts::TAU;
+                    (turn.cos(), turn.sin())
+                };
+                let length = (MAKE_WAY * STEP).min((APART - distance) / 2.);
+                a.shift(Point(dx * length, dy * length), clear);
+                b.shift(Point(-dx * length, -dy * length), clear);
+            }
+        }
+    }
+
+    // The world is full from its first step.
+    fn settle(&mut self, around_them: &Around) {
+        let far = |p: Point| p.distance(around_them.player) >= AWAY;
+        for kind in EnemyKind::ALL {
+            for _ in 0..kind.spec().cap {
+                if let Some(at) = self.find_spot(kind, around_them.vacant, &far) {
+                    self.add(kind, at);
+                }
+            }
+        }
     }
 
     // Lets one appear now and then while some kind has fewer than it may have.
@@ -462,7 +537,8 @@ impl Enemies {
         let lacking: Vec<EnemyKind> = EnemyKind::ALL.into_iter().filter(lacking).collect();
         if !lacking.is_empty() {
             let kind = lacking[roll(&mut self.rolled) as usize % lacking.len()];
-            if let Some(at) = self.find_spot(kind, around_them) {
+            let unseen = |p: Point| !in_view(around_them.player, p);
+            if let Some(at) = self.find_spot(kind, around_them.vacant, &unseen) {
                 self.add(kind, at);
             }
         }
@@ -471,18 +547,22 @@ impl Enemies {
         self.wait = REFILL.0 + REFILL.1 * full;
     }
 
-    // A free tile in the ring of this kind, out of the player's sight.
-    fn find_spot(&mut self, kind: EnemyKind, around_them: &Around) -> Option<Point> {
+    // A free tile in the ring of this kind that also passes this test.
+    fn find_spot(
+        &mut self,
+        kind: EnemyKind,
+        vacant: &dyn Fn(Point) -> bool,
+        fits: &dyn Fn(Point) -> bool,
+    ) -> Option<Point> {
         let ring = kind.spec().ring;
         let mut tiles = std::iter::repeat_with(|| {
-            let [x, y] = [0; 2].map(|_| around(&mut self.rolled, crate::simulation::EDGE as u32));
+            let [x, y] = [0; 2].map(|_| around(&mut self.rolled, EDGE as u32));
             Point(x, y)
         });
-        tiles.by_ref().take(TRIES).find(|&p| {
-            (ring..ring + BAND).contains(&p.distance(START))
-                && p.distance(around_them.player) >= UNSEEN
-                && (around_them.vacant)(p)
-        })
+        tiles
+            .by_ref()
+            .take(TRIES)
+            .find(|&p| (ring..ring + BAND).contains(&p.distance(START)) && fits(p) && vacant(p))
     }
 
     // See `Game::is_sound`.
@@ -505,7 +585,7 @@ impl Enemies {
 mod tests {
     use super::*;
     use crate::catalog::MachineKind;
-    use crate::simulation::{EDGE, Game, kitted_game};
+    use crate::simulation::{Game, kitted_game};
 
     const STILL: Point = Point(0., 0.);
 
@@ -553,8 +633,17 @@ mod tests {
     }
 
     #[test]
-    fn a_wild_world_fills_slowly_in_rings_and_out_of_sight() {
+    fn a_wild_world_starts_full_and_slowly_fills_up_again_out_of_sight() {
         let mut g = Game::new();
+        g.update(STEP, STILL);
+        let all: usize = EnemyKind::ALL.iter().map(|k| k.spec().cap).sum();
+        assert!(g.enemies.list.len() * 10 >= all * 8);
+        for e in &g.enemies.list {
+            assert!(e.home.distance(START) >= e.kind.spec().ring, "{e:?}");
+            assert!(e.home.distance(g.player) >= AWAY, "{e:?}");
+        }
+        // As after a great slaughter.
+        g.enemies.list.clear();
         let player = Point(6., 4.);
         g.player = player;
         let mut known = 0;
@@ -566,7 +655,7 @@ mod tests {
                 let from_start = e.home.distance(START);
                 assert!(from_start >= e.kind.spec().ring, "{e:?}");
                 assert!(from_start < e.kind.spec().ring + BAND, "{e:?}");
-                assert!(e.home.distance(player) >= UNSEEN, "{e:?}");
+                assert!(!in_view(player, e.home), "{e:?}");
                 assert!(g.is_vacant(e.home), "{e:?}");
             }
             known = g.enemies.list.len();

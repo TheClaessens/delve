@@ -416,6 +416,34 @@ mod tests {
     }
 
     #[test]
+    fn a_save_from_before_the_enemies_is_a_peaceful_game_in_good_health() {
+        let mut game = busy();
+        game.enemies.wild = true;
+        game.update(1., Point::default());
+        game.worn.head = Some(Item::HideCap);
+        (game.hurt, game.safe, game.shoved) = (3., 0.5, Point(1., 0.));
+        let text = encode(&game).unwrap();
+        // Each field of the game starts with four spaces, and what is in it with more.
+        let mut new = false;
+        let older = text.lines().filter(|line| {
+            if line.starts_with("    ") && line.as_bytes()[4].is_ascii_lowercase() {
+                let name = line.trim_start().split(':').next().unwrap();
+                new = ["enemies", "worn", "hurt", "safe", "shoved"].contains(&name);
+            }
+            !new || *line == ")"
+        });
+        let older: Vec<&str> = older.collect();
+        assert!(older.len() + 20 < text.lines().count());
+        let mut loaded = decode(older.join("\n").as_bytes()).unwrap();
+        assert_eq!(loaded.enemies, default());
+        assert_eq!((loaded.worn, loaded.hurt, loaded.safe), default());
+        assert_eq!(loaded.hotbar, game.hotbar);
+        assert_eq!(loaded.sources.len(), game.sources.len());
+        loaded.update(60., Point::default());
+        assert!(loaded.enemies.list.is_empty() && loaded.is_sound());
+    }
+
+    #[test]
     fn a_save_that_cannot_be_used_is_kept_and_a_new_game_starts() {
         let folder = folder("unusable");
         let good = encode(&busy()).unwrap();
@@ -457,6 +485,15 @@ mod tests {
             broken(|g| g.hurt = crate::simulation::MAX_HURT),
             broken(|g| g.safe = 1e9),
             broken(|g| g.worn.head = Some(Item::HideVest)),
+            broken(|g| {
+                g.enemies.add(EnemyKind::Wolf, Point(20., 0.));
+                g.enemies.list[0].hurt = 99.;
+            }),
+            broken(|g| g.enemies.add(EnemyKind::Wolf, Point(20., 0.))).replacen(
+                "kind: Wolf",
+                "kind: Bear",
+                1,
+            ),
             broken(|g| g.worn.body = Some(Item::Axe)),
             broken(|g| {
                 g.factory

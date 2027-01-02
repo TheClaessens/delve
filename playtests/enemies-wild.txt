@@ -1,9 +1,10 @@
 # Walk away from the start to meet what lives there: slimes first, and a skeleton only far out.
-# Enemies appear by themselves and out of your sight, and none comes close to the clearing.
+# The world is full of them from the start, and none comes close to the clearing. Those you kill
+# are replaced out of your sight.
 wild
-run 60
 ---
-expect enemies 16
+wait 0.1
+expect enemies 27
 wait 1
 scroll 1 Control
 wait 1

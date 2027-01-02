@@ -670,6 +670,29 @@ mod tests {
         }
     }
 
+    // The first loop is peaceful, so that a walk past an enemy cannot break it. A real new game is
+    // not, and the same walk in one goes past nothing that hurts.
+    #[test]
+    fn enemies_leave_the_first_loop_alone() {
+        let path = Scenario::path("first-loop");
+        let text = std::fs::read_to_string(path).unwrap();
+        let scenario = Scenario::parse("wild-loop", &text.replacen("---", "wild\n---", 1));
+        let mut run = Run::new(&scenario, None).unwrap();
+        run.stage.app().init_resource::<Heard>().add_systems(
+            Last,
+            |mut happened: MessageReader<Happened>, mut heard: ResMut<Heard>| {
+                heard.0.extend(happened.read().map(|h| h.0));
+            },
+        );
+        run.play(&scenario).unwrap();
+        let game = run.stage.game();
+        assert!(game.enemies.list.len() > 20);
+        assert_eq!(game.hotbar.held(), Some(Item::BronzeSword));
+        let heard = &run.stage.app_ref().world().resource::<Heard>().0;
+        let hits = heard.iter().filter(|e| matches!(e, Event::Wounded(_)));
+        assert_eq!(hits.count(), 0);
+    }
+
     #[test]
     fn failures_name_the_step_and_the_state() {
         for (script, expected) in [

@@ -413,6 +413,31 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_draws_the_hearts_and_the_worn_gear_once() {
+        let mut stage = stage(Some(Scenario::path("enemies-gear")));
+        let count = |stage: &mut Stage| {
+            let world = stage.app().world_mut();
+            let mut hud = world.query::<AnyOf<(&hud::Hearts, &hud::Gear, &hud::Curtain)>>();
+            let hud = hud.iter(world).count();
+            let slots = world.query::<&hud::WornSlot>().iter(world).count();
+            (hud, slots, sprites(stage))
+        };
+        let before = count(&mut stage);
+        assert_eq!((before.0, before.1), (3, 2));
+        let game = &mut stage.app().world_mut().resource_mut::<Session>().0;
+        game.worn.head = Some(Item::BoneHelm);
+        (game.hurt, game.safe) = (7., simulation::WAKING);
+        game.enemies.list.clear();
+        for _ in 0..3 {
+            stage.frame(FRAME, vec![]);
+        }
+        tap(&mut stage, KeyCode::Backspace);
+        assert_eq!(count(&mut stage), before);
+        let game = stage.game();
+        assert_eq!((game.worn.head, game.hurt), (None, 0.));
+    }
+
+    #[test]
     fn a_recorded_new_game_is_as_wild_as_the_game_itself() {
         let mut stage = stage(None);
         let folder = stage.world().resource::<Recorder>().folder.clone();

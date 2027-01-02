@@ -356,6 +356,24 @@ mod tests {
         assert_eq!(stage.game().hotbar.count(Item::HideCap), 1);
     }
 
+    #[test]
+    fn the_pad_swings_at_the_enemy_that_the_right_stick_points_at() {
+        let (mut stage, pad) = stage();
+        let game = &mut stage.app().world_mut().resource_mut::<Session>().0;
+        game.player = Point(20., 0.);
+        game.hotbar.slots = default();
+        game.hotbar.add(Item::BronzeSword, 1);
+        game.enemies.add(catalog::EnemyKind::Boar, Point(21., 0.));
+        tap(&mut stage, pad, GamepadButton::RightTrigger);
+        point(&mut stage, pad, Point(21., 0.));
+        // It has wandered off by now.
+        let game = &mut stage.app().world_mut().resource_mut::<Session>().0;
+        game.enemies.list[0].at = Point(21., 0.);
+        tap(&mut stage, pad, GamepadButton::South);
+        run(&mut stage, 20);
+        assert_eq!(stage.game().enemies.list[0].hurt, 4.);
+    }
+
     fn tilt(stage: &mut Stage, pad: Entity, [x, y]: [GamepadAxis; 2], to: Vec2) {
         let mut gamepad = stage.app().world_mut().get_mut::<Gamepad>(pad).unwrap();
         gamepad.analog_mut().set(x, to.x);

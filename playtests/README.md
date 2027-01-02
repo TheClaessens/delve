@@ -19,7 +19,7 @@ A scenario begins as a normal new game, with empty hands but without enemies, an
 | `drop axe 2,-2` | Puts an item on the ground |
 | `tree 1,-2 1,-3`, `rock 2,0`, `bronze-rock 3,0`, `mushroom 1,-4`, `branch 2,-4`, `pebble 3,-4` | Puts trees, rocks, mushrooms, branches or pebbles here |
 | `slime 8,0 9,1`, `boar 11,0`, `goblin 14,0`, `wolf 17,0`, `skeleton 20,0` | Puts enemies here, which wander around that tile and attack a player they see. A boar does so only after it was hit. They never walk closer to `0,-2` than their kind does in a normal game (7, 10, 13, 16 and 19 tiles, `ring` in `src/catalog.rs`), or than where you put them |
-| `wild` | Lets enemies appear by themselves, as in a normal game. Add `run 60` to have some at the start |
+| `wild` | Lets enemies appear by themselves, as in a normal game: a full world at the start, unless you put enemies here yourself, and then a new one now and then out of sight |
 | `fell 5,2` | Fells trees, breaks rocks and gathers what lies around, which all comes back as usual |
 | `hunger 60` | Sets the hunger, from 0 for well fed to 100 for starving |
 | `hurt 7` | Sets the damage that the player has taken, from 0 for healthy to just under 10 |

@@ -14,6 +14,8 @@ const FLASH: f32 = 0.12;
 const FADE: f32 = 0.3;
 // How fast it flies then, in pixels each second.
 const THROWN: f32 = 150.;
+// Seconds that a new one takes to grow to its size, for a view so wide that it shows that.
+const ARRIVE: f32 = 0.3;
 // Bright enough to turn all of the art but its outline white.
 const WHITE_HOT: Color = Color::linear_rgb(9., 9., 9.);
 
@@ -45,6 +47,8 @@ enum Weapon {
 struct Motion {
     // From 0 at rest to 1 in full stride. Without it, one that stops in mid-air would snap down.
     stride: f32,
+    // From 0 when it appears to 1 at its full size.
+    size: f32,
     // The damage that has been shown, and the seconds left of the flash for the last hit.
     hurt: f32,
     flash: f32,
@@ -106,12 +110,15 @@ fn spawn(
     sprites: Query<&EnemySprite>,
 ) {
     let drawn: HashSet<u32> = sprites.iter().map(|s| s.0).collect();
+    // Those that are there when the game is first drawn have been there.
+    let size = if drawn.is_empty() { 1. } else { 0. };
     let enemies = session.0.enemies.list.iter();
     for enemy in enemies.filter(|e| !drawn.contains(&e.id)) {
         let mut sprite = commands.spawn((
             EnemySprite(enemy.id),
             Motion {
                 hurt: enemy.hurt,
+                size,
                 ..default()
             },
             tile(&assets.load("delve.png"), look(enemy.kind).0, 0, 1, TILE),
@@ -198,6 +205,7 @@ fn show(
             Mind::Roam { .. } | Mind::Hunt { .. } => 1.,
         };
         motion.stride = motion.stride.move_towards(goal, SETTLE * time.delta_secs());
+        motion.size = (motion.size + time.delta_secs() / ARRIVE).min(1.);
         // Each moves in its own time.
         let (lift, scale) = pose(
             look(enemy.kind).1,
@@ -215,7 +223,8 @@ fn show(
         // Just under a worker on the same row.
         t.translation = zoom.snap(foot).extend(50.4 - enemy.at.1);
         // It crouches before it jumps.
-        t.scale = (scale * Vec2::new(1. + throw.back * 0.1, 1. - throw.back * 0.14)).extend(1.);
+        let crouch = Vec2::new(1. + throw.back * 0.1, 1. - throw.back * 0.14);
+        t.scale = (scale * crouch * motion.size).extend(1.);
         for child in held {
             let Ok((weapon, mut art, mut t)) = weapons.get_mut(child) else {
                 continue;

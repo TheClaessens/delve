@@ -61,7 +61,7 @@ pub struct Point(pub f32, pub f32);
 
 impl Point {
     // A tile-sized solid expanded by the player's foot collider.
-    fn overlaps(self, tile: Self) -> bool {
+    pub fn overlaps(self, tile: Self) -> bool {
         (self.0 - tile.0).abs() < SOLID_GAP && (self.1 - tile.1).abs() < SOLID_GAP
     }
 
@@ -405,6 +405,7 @@ impl Game {
 
     pub fn can_place(&self, p: Point) -> bool {
         self.free(p)
+            && !self.enemies.touch(p)
             && !self.factory.belts.iter().any(|b| b.route.0.contains(&p))
             && self.factory.machines.iter().all(|m| m.at.distance(p) >= 2.)
     }
@@ -434,6 +435,7 @@ impl Game {
     pub fn allows_belt(&self, p: Point, ends: [Point; 2]) -> bool {
         let f = &self.factory;
         self.free(p)
+            && !self.enemies.touch(p)
             && (ends.contains(&p) || f.machine_at(p).is_none())
             && !f.belts.iter().any(|b| {
                 let replaced = b
@@ -444,7 +446,8 @@ impl Game {
             })
     }
 
-    // A tile on the map with nothing at all on it. Enemies do not count, as they move on.
+    // A tile on the map with nothing at all on it. Enemies do not count, as they move on, but what
+    // is solid must also wait for them, or it would hold them for good.
     pub fn is_vacant(&self, p: Point) -> bool {
         self.free(p) && !self.factory.covers(p)
     }
@@ -1004,8 +1007,14 @@ impl Game {
         }
         self.hunger = (self.hunger + APPETITE * dt).min(STARVING);
         for source in &mut self.sources {
+            let gap = source.kind.spec().gap;
             if !source.stands()
-                && self.player.distance(source.at) >= source.kind.spec().gap
+                && self.player.distance(source.at) >= gap
+                && self
+                    .enemies
+                    .list
+                    .iter()
+                    .all(|e| e.at.distance(source.at) >= gap)
                 && !self.factory.covers(source.at)
                 && !self.drops.iter().any(|loot| loot.at.tile() == source.at)
             {
@@ -2206,7 +2215,8 @@ mod tests {
                 let mut g = fighter(held, &[(kind, 1., 0.)]);
                 let swings = (kind.spec().health / damage).ceil() as usize;
                 for swing in 1..=swings {
-                    // It was pushed away.
+                    // One of the two was pushed away.
+                    g.player = Point(22., 0.);
                     g.enemies.list[0].at = EAST;
                     let events = fight(&mut g, EAST);
                     let mut expected = vec![Event::Hurt(kind, EAST)];
@@ -2330,13 +2340,14 @@ mod tests {
 
     #[test]
     fn a_hit_enemy_is_pushed_back_but_not_into_what_is_solid() {
-        let mut g = fighter(None, &[(EnemyKind::Boar, 1., 0.)]);
+        let club = Some(Item::BoneClub);
+        let mut g = fighter(club, &[(EnemyKind::Boar, 1., 0.)]);
         g.swing_at(EAST);
         g.update(IMPACT, Point::default());
         rest(&mut g, STUN - 0.05);
         let Point(x, y) = g.enemies.list[0].at;
         assert!((23.6..24.).contains(&x) && y == 0., "{x},{y}");
-        let mut g = fighter(None, &[(EnemyKind::Boar, 1., 0.)]);
+        let mut g = fighter(club, &[(EnemyKind::Boar, 1., 0.)]);
         g.put(SourceKind::Rock, 24, 0);
         fight(&mut g, EAST);
         assert!(g.clear(g.enemies.list[0].at));
@@ -2698,6 +2709,119 @@ mod tests {
         assert!(fight(1).0 > 2.);
         assert_eq!(fight(1), fight(256));
         assert_eq!(fight(1), fight(32));
+    }
+
+    #[test]
+    fn nothing_solid_appears_on_an_enemy() {
+        // In the middle of the tile, and on the tile beside it with a foot over the line.
+        for at in [Point(24., 2.), Point(24.7, 2.7)] {
+            let boar = [(EnemyKind::Boar, at.0 - 22., at.1)];
+            let here = Point(24., 2.);
+            let mut g = fighter(None, &boar);
+            assert!(!g.set_up(MachineKind::Mill, here) && g.is_vacant(here));
+            g.enemies.list.clear();
+            assert!(g.set_up(MachineKind::Mill, here));
+
+            let mut g = fighter(None, &boar);
+            g.install(Point(21., 2.), Point(26., 2.));
+            let belt = || Route((21..=26).map(|x| Point(x as f32, 2.)).collect());
+            assert!(!g.connect(belt()) && g.factory.belts.is_empty());
+            g.enemies.list.clear();
+            assert!(g.connect(belt()));
+        }
+        for kind in SourceKind::ALL.into_iter().filter(|k| k.spec().gap > 0.) {
+            let mut g = fighter(None, &[(EnemyKind::Boar, 2., 2.)]);
+            g.put(kind, 24, 2);
+            g.sources[0].cooldown = 0.5;
+            let boar = g.enemies.list[0].clone();
+            for _ in 0..100 {
+                g.enemies.list[0] = boar.clone();
+                g.update(0.1, Point::default());
+            }
+            assert!(!g.sources[0].stands(), "{kind:?}");
+            for _ in 0..1200 {
+                g.update(0.1, Point::default());
+                assert!(g.clear(g.enemies.list[0].at), "{kind:?}");
+            }
+            assert!(g.sources[0].stands(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn loot_under_an_enemy_can_be_picked_up() {
+        let mut g = fighter(None, &[(EnemyKind::Boar, 1., 0.)]);
+        g.drop(Item::Bone, EAST);
+        g.player = EAST;
+        g.update(0.1, Point::default());
+        assert_eq!(g.hotbar.count(Item::Bone), 1);
+        // Enemies are not solid, so a herd does not shut the player in.
+        for (x, y) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)] {
+            g.enemies.add(EnemyKind::Boar, Point(23. + x, y));
+        }
+        g.update(0.5, Point(-1., 0.));
+        assert!(g.player.0 < 21.);
+    }
+
+    // Stands still and swings at the one enemy as fast as it can. Returns the damage taken
+    // until one of the two is beaten.
+    fn only_click(held: Option<Item>, kind: EnemyKind) -> f32 {
+        let mut g = fighter(held, &[(kind, 1.5, 0.)]);
+        // Nothing heals.
+        g.hunger = NOURISHED;
+        let mut taken = 0.;
+        for _ in 0..60 * 60 {
+            let Some(enemy) = g.enemies.list.first() else {
+                return taken;
+            };
+            g.swing_at(enemy.at);
+            g.update(1. / 60., Point::default());
+            if g.events.drain(..).any(|e| matches!(e, Event::Fell(_))) {
+                return MAX_HURT;
+            }
+            taken = g.hurt;
+        }
+        panic!("{held:?} {kind:?} never ends");
+    }
+
+    #[test]
+    fn only_a_weapon_that_is_heavy_enough_holds_an_enemy_off() {
+        use EnemyKind::*;
+        let (club, rusty, sword) = (Item::BoneClub, Item::RustySword, Item::BronzeSword);
+        for kind in EnemyKind::ALL {
+            assert_eq!(only_click(Some(sword), kind), 0., "{kind:?}");
+            assert_eq!(only_click(Some(rusty), kind), 0., "{kind:?}");
+            let by_club = only_click(Some(club), kind);
+            assert_eq!(by_club > 0., kind == Skeleton, "{kind:?}");
+            // The first enemy that a new player meets gives way to bare hands.
+            let by_hand = only_click(None, kind);
+            assert_eq!(by_hand > 0., kind != Slime, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn enemies_that_hunt_together_stand_apart() {
+        // From the same spot, and in a herd.
+        for count in [2, 5] {
+            let all = vec![(EnemyKind::Wolf, 3., 0.); count];
+            let mut g = fighter(None, &all);
+            g.hunger = NOURISHED;
+            g.put(SourceKind::Rock, 23, 1);
+            let mut closest = f32::MAX;
+            for frame in 0..8 * 60 {
+                g.update(1. / 60., Point::default());
+                (g.player, g.hurt) = (Point(22., 0.), 0.);
+                let calm = |e: &&Enemy| matches!(e.mind, Mind::Idle { .. } | Mind::Roam { .. });
+                let all = g.enemies.list.iter().filter(|e| !calm(e));
+                let list: Vec<&Enemy> = all.collect();
+                for (i, a) in list.iter().enumerate() {
+                    assert!(g.clear(a.at), "{a:?}");
+                    for b in list[..i].iter().filter(|_| frame > 120) {
+                        closest = closest.min(a.at.distance(b.at));
+                    }
+                }
+            }
+            assert!((0.3..2.).contains(&closest), "{count}: {closest}");
+        }
     }
 
     #[test]
