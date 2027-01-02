@@ -1,7 +1,7 @@
 use crate::catalog::{
     BARE_HANDS, EnemyKind, HAND_RECIPES, Item, MachineKind, Recipe, SourceKind, Stack, Work,
 };
-use crate::enemies::{Around, Enemies, Enemy};
+use crate::enemies::{Around, Enemies, Enemy, STEP as ENEMY_STEP};
 use crate::factory::{Factory, Machine, Route, whole_rounds};
 use crate::hotbar::{Hotbar, MOST};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
@@ -39,6 +39,18 @@ const MACHINE_TOOL: Item = Item::Pickaxe;
 // The sides of a machine's sprite in tiles, and how far its middle is above that of its tile.
 pub const MACHINE_SPAN: f32 = 4. / 3.;
 pub const MACHINE_RISE: f32 = 3. / 16.;
+// What the player can take, from 0 in good health.
+pub const MAX_HURT: f32 = 10.;
+// Health that comes back each second, while the player is less hungry than this.
+const HEALING: f32 = 1. / 6.;
+const NOURISHED: f32 = STARVING / 2.;
+// Seconds after a hit in which nothing else hurts.
+pub const SAFE: f32 = 0.8;
+// The same after a fall, of which what comes before `SAFE` is for waking up.
+pub const WAKING: f32 = SAFE + 0.9;
+// A hit pushes the player away for this many seconds, at this speed in tiles per second.
+const SHOVE: f32 = 0.15;
+const SHOVE_SPEED: f32 = 5.;
 pub const SWING: f32 = 0.38;
 pub const IMPACT: f32 = 0.15;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
@@ -180,6 +192,10 @@ pub enum Event {
     Hurt(EnemyKind, Point),
     // That was its last health.
     Slain(EnemyKind, Point),
+    // An enemy hurts the player, who is here.
+    Wounded(Point),
+    // That was the last health, and the player wakes at the start.
+    Fell(Point),
     // The tool hits the machine on this tile.
     Knocked(Point),
     // That was the last hit, and the machine comes apart.
@@ -214,6 +230,12 @@ pub struct Game {
     pub enemies: Enemies,
     // From 0 to `STARVING`.
     pub hunger: f32,
+    // Damage taken, from 0 and below `MAX_HURT`.
+    pub hurt: f32,
+    // Seconds left in which nothing hurts, up to `WAKING`.
+    pub safe: f32,
+    // Away from the last attack, with a length of one. Nothing after a fall.
+    pub shoved: Point,
     // What happened since somebody last took this list.
     #[reflect(ignore)]
     pub events: Vec<Event>,
@@ -322,6 +344,9 @@ impl Game {
                     && time(loot.speed)
             })
             && (0. ..=STARVING).contains(&self.hunger)
+            && (0. ..MAX_HURT).contains(&self.hurt)
+            && (0. ..=WAKING).contains(&self.safe)
+            && self.shoved.distance(Point::default()) < 1.1
             && self.swing.as_ref().is_none_or(|s| {
                 time(s.elapsed)
                     && s.aim.is_finite()
@@ -887,15 +912,72 @@ impl Game {
     fn advance_enemies(&mut self, dt: f32) {
         // Taken out, so that they can look at the rest of the game while they change.
         let mut enemies = std::mem::take(&mut self.enemies);
-        enemies.advance(
-            dt,
-            &Around {
+        enemies.pass(dt);
+        while enemies.is_due() {
+            // In the same steps, so that a slow frame holds as many hits as quick ones do.
+            self.recover();
+            let blows = enemies.advance(&Around {
                 player: self.player,
                 clear: &|p| self.clear(p),
                 vacant: &|p| self.is_vacant(p),
-            },
-        );
+            });
+            for blow in blows {
+                self.wound(blow.damage, blow.from);
+            }
+        }
         self.enemies = enemies;
+    }
+
+    // One step of what follows a hit: the push, a short time without another, and healing.
+    fn recover(&mut self) {
+        if self.safe > SAFE - SHOVE && self.shoved != Point::default() {
+            let length = SHOVE_SPEED * ENEMY_STEP;
+            self.shift(Point(self.shoved.0 * length, self.shoved.1 * length));
+        }
+        self.safe = (self.safe - ENEMY_STEP).max(0.);
+        if self.hunger < NOURISHED {
+            self.hurt = (self.hurt - HEALING * ENEMY_STEP).max(0.);
+        }
+    }
+
+    // Everything that hurts the player goes through here.
+    fn wound(&mut self, amount: f32, from: Point) {
+        if self.safe > 0. {
+            return;
+        }
+        self.hurt += amount;
+        self.safe = SAFE;
+        self.events.push(Event::Wounded(self.player));
+        let (dx, dy) = (self.player.0 - from.0, self.player.1 - from.1);
+        let length = dx.hypot(dy);
+        self.shoved = if length > 0. {
+            Point(dx / length, dy / length)
+        } else {
+            Point(0., -1.)
+        };
+        if self.hurt >= MAX_HURT {
+            self.fall();
+        }
+    }
+
+    // The player wakes at the start in good health and with everything they had.
+    fn fall(&mut self) {
+        self.events.push(Event::Fell(self.player));
+        self.player = self.bed();
+        self.hurt = 0.;
+        self.safe = WAKING;
+        self.shoved = Point::default();
+        self.swing = None;
+    }
+
+    // The start, or the nearest free tile to it when something was built there.
+    fn bed(&self) -> Point {
+        let tiles = (-EDGE..=EDGE).flat_map(|y| (-EDGE..=EDGE).map(move |x| (x, y)));
+        let tiles = tiles.map(|(x, y)| Point(x as f32, y as f32));
+        let clear = tiles.filter(|&p| self.clear(p));
+        clear
+            .min_by(|a, b| a.distance(START).total_cmp(&b.distance(START)))
+            .unwrap_or(START)
     }
 
     // Pulls loot that is close to the player and picks up what arrives.
@@ -939,17 +1021,22 @@ impl Game {
         // Substeps keep collisions solid on slow frames. Resolve axes separately to slide.
         let steps = (speed * dt / 0.15).ceil().max(1.);
         let scale = speed * dt / (steps * length);
-        let edge = EDGE as f32;
         for _ in 0..steps as usize {
-            let Point(x, y) = self.player;
-            let next = Point((x + input.0 * scale).clamp(-edge, edge), y);
-            if self.clear(next) {
-                self.player = next;
-            }
-            let next = Point(self.player.0, (y + input.1 * scale).clamp(-edge, edge));
-            if self.clear(next) {
-                self.player = next;
-            }
+            self.shift(Point(input.0 * scale, input.1 * scale));
+        }
+    }
+
+    // Moves the player this little, along each axis by itself to slide along what is solid.
+    fn shift(&mut self, by: Point) {
+        let edge = EDGE as f32;
+        let Point(x, y) = self.player;
+        let next = Point((x + by.0).clamp(-edge, edge), y);
+        if self.clear(next) {
+            self.player = next;
+        }
+        let next = Point(self.player.0, (y + by.1).clamp(-edge, edge));
+        if self.clear(next) {
+            self.player = next;
         }
     }
 }
@@ -1042,6 +1129,7 @@ impl Game {
 mod tests {
     use super::*;
     use crate::catalog::{SourceSpec, Stack};
+    use crate::enemies::{Mind, STRIKE, STUN};
     use crate::factory::{BELT_LEN, ROUTE, STEP, TICKS_PER_TILE};
     const END: usize = TICKS_PER_TILE * BELT_LEN;
     const LAST_CENTER: usize = END - TICKS_PER_TILE / 2;
@@ -2042,12 +2130,11 @@ mod tests {
     #[test]
     fn a_hit_enemy_is_pushed_back_but_not_into_what_is_solid() {
         let mut g = fighter(None, &[(EnemyKind::Boar, 1., 0.)]);
-        fight(&mut g, EAST);
-        let at = g.enemies.list[0].at;
-        assert!(
-            (1.5..2.).contains(&(at.0 - 22.)) && at.1.abs() < 0.2,
-            "{at:?}"
-        );
+        g.swing_at(EAST);
+        g.update(IMPACT, Point::default());
+        rest(&mut g, STUN - 0.05);
+        let Point(x, y) = g.enemies.list[0].at;
+        assert!((23.6..24.).contains(&x) && y == 0., "{x},{y}");
         let mut g = fighter(None, &[(EnemyKind::Boar, 1., 0.)]);
         g.put(SourceKind::Rock, 24, 0);
         fight(&mut g, EAST);
@@ -2067,6 +2154,207 @@ mod tests {
         assert!(!g.threatens(EAST));
         g.swing_at(EAST);
         assert!(g.swing.is_none());
+    }
+
+    // Lets the player stand or walk until the end of an attack, and says whether it hurt.
+    fn face_attack(g: &mut Game, walk: Point) -> bool {
+        let ready = |g: &Game| matches!(g.enemies.list[0].mind, Mind::WindUp { .. });
+        let mut frames = 0;
+        while !ready(g) {
+            rest(g, 1. / 60.);
+            frames += 1;
+            assert!(frames < 600, "{:?}", g.enemies.list[0]);
+        }
+        g.events.clear();
+        while ready(g) {
+            g.update(1. / 60., walk);
+        }
+        g.events.iter().any(|e| matches!(e, Event::Wounded(_)))
+    }
+
+    #[test]
+    fn a_player_who_stands_still_is_hit_at_the_pace_of_the_kind() {
+        for kind in EnemyKind::ALL {
+            let spec = kind.spec();
+            let mut g = fighter(None, &[(kind, 2., 0.)]);
+            g.enemies.hit(Point(23., 0.), Point(1., 0.), 0.);
+            let mut hits = vec![];
+            for frame in 0..1200 {
+                g.events.clear();
+                let before = g.hurt;
+                g.update(1. / 60., Point::default());
+                g.hunger = STARVING / 2.;
+                if g.events.iter().any(|e| matches!(e, Event::Fell(_))) {
+                    break;
+                }
+                if g.events.iter().any(|e| matches!(e, Event::Wounded(_))) {
+                    assert_eq!(g.hurt, before + spec.damage);
+                    hits.push(frame as f32 / 60.);
+                }
+            }
+            assert!(hits.len() > 2, "{kind:?}: {hits:?}");
+            let pace = spec.wind_up + STRIKE + spec.rest;
+            for pair in hits.windows(2) {
+                let gap = pair[1] - pair[0];
+                // It has to come after the player, who was pushed away.
+                assert!((pace - 0.05..pace + 1.5).contains(&gap), "{kind:?}: {gap}");
+            }
+        }
+    }
+
+    #[test]
+    fn who_steps_back_while_an_enemy_winds_up_is_missed() {
+        for kind in EnemyKind::ALL {
+            for (walk, hit) in [(Point(-1., 0.), false), (Point::default(), true)] {
+                let mut g = fighter(None, &[(kind, 2., 0.)]);
+                g.enemies.hit(Point(23., 0.), Point(1., 0.), 0.);
+                assert_eq!(face_attack(&mut g, walk), hit, "{kind:?}");
+                assert_eq!(g.hurt > 0., hit);
+            }
+        }
+    }
+
+    #[test]
+    fn a_spear_reaches_farther_than_a_slime() {
+        for (kind, hit) in [(EnemyKind::Goblin, true), (EnemyKind::Slime, false)] {
+            let mut g = fighter(None, &[(kind, 0.5, 0.)]);
+            while !matches!(g.enemies.list[0].mind, Mind::WindUp { .. }) {
+                g.update(1. / 60., Point::default());
+            }
+            g.player = Point(g.enemies.list[0].at.0 - 1.5, 0.);
+            rest(&mut g, 0.7);
+            assert_eq!(g.hurt > 0., hit, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_boar_leaves_the_player_alone_until_it_is_hit() {
+        let mut g = fighter(None, &[(EnemyKind::Boar, 1., 0.)]);
+        rest(&mut g, 20.);
+        assert_eq!(g.hurt, 0.);
+        g.player = Point(g.enemies.list[0].at.0 - 1., g.enemies.list[0].at.1);
+        let at = g.enemies.list[0].at;
+        assert_eq!(fight(&mut g, at).len(), 1);
+        rest(&mut g, 3.);
+        assert!(g.hurt > 0.);
+    }
+
+    #[test]
+    fn an_enemy_gives_up_on_a_player_who_gets_away_and_walks_home() {
+        let mut g = fighter(None, &[(EnemyKind::Wolf, -2., 0.)]);
+        let home = g.enemies.list[0].home;
+        let hunts = |g: &Game| matches!(g.enemies.list[0].mind, Mind::Hunt { .. });
+        g.update(0.1, Point::default());
+        assert!(hunts(&g));
+        // Away from home but still in sight, at a distance that it cannot close.
+        for _ in 0..600 {
+            g.player = Point(20., g.enemies.list[0].at.1 + 3.);
+            g.update(1. / 60., Point::default());
+            if !hunts(&g) {
+                break;
+            }
+        }
+        let far = g.enemies.list[0].at.distance(home);
+        assert!(!hunts(&g) && far > 5., "{far}");
+        rest(&mut g, 10.);
+        assert!(g.enemies.list[0].at.distance(home) < 5.);
+        assert_eq!(g.hurt, 0.);
+    }
+
+    #[test]
+    fn no_enemy_follows_the_player_to_the_start() {
+        for kind in EnemyKind::ALL {
+            let ring = kind.spec().ring;
+            let mut g = fighter(None, &[]);
+            g.enemies.add(kind, Point(ring + 2., -2.));
+            g.player = Point(ring + 1.5, -2.);
+            g.enemies.hit(Point(ring + 1.5, -2.), Point(1., 0.), 0.);
+            for frame in 0..1200 {
+                // In and out of the ring, and up and down along it.
+                let t = frame as f32 / 60.;
+                g.player = Point(ring + 1.5 * (t * 0.9).sin(), -2. + 2. * (t * 0.5).sin());
+                g.update(1. / 60., Point::default());
+                let at = g.enemies.list[0].at;
+                assert!(at.distance(START) >= ring, "{kind:?} {at:?}");
+            }
+            g.player = START;
+            g.hurt = 0.;
+            rest(&mut g, 20.);
+            assert_eq!(g.hurt, 0.);
+        }
+    }
+
+    #[test]
+    fn one_hit_protects_from_the_next_for_a_moment_and_pushes_away() {
+        let mut g = fighter(None, &[]);
+        let from = Point(21., 0.);
+        g.wound(2., from);
+        g.wound(2., from);
+        assert_eq!((g.hurt, g.safe), (2., SAFE));
+        rest(&mut g, SAFE + 0.05);
+        assert!((22.5..23.).contains(&g.player.0), "{:?}", g.player);
+        g.wound(2., from);
+        assert!((3.8..4.).contains(&g.hurt));
+        // Not into a tree.
+        g.put(SourceKind::Tree, 24, 0);
+        rest(&mut g, SAFE);
+        assert!(g.clear(g.player) && g.player.0 > 23.);
+    }
+
+    #[test]
+    fn health_comes_back_up_to_full_unless_the_player_is_hungry() {
+        let mut g = fighter(None, &[]);
+        g.hurt = 3.;
+        rest(&mut g, 6.);
+        assert!((g.hurt - 2.).abs() < 0.05, "{}", g.hurt);
+        rest(&mut g, 30.);
+        assert_eq!(g.hurt, 0.);
+        (g.hurt, g.hunger) = (3., STARVING / 2.);
+        rest(&mut g, 30.);
+        assert_eq!(g.hurt, 3.);
+    }
+
+    #[test]
+    fn a_player_who_falls_wakes_at_the_start_with_everything() {
+        let mut g = fighter(Some(Item::BronzeSword), &[(EnemyKind::Goblin, 1., 0.)]);
+        g.hotbar.add(Item::Wood, 7);
+        g.hunger = 30.;
+        g.hurt = MAX_HURT - 1.;
+        g.swing_at(EAST);
+        g.events.clear();
+        g.wound(3., EAST);
+        let at = Point(22., 0.);
+        assert_eq!(g.events, [Event::Wounded(at), Event::Fell(at)]);
+        assert_eq!((g.player, g.hurt, g.hunger), (START, 0., 30.));
+        assert!(g.swing.is_none() && g.is_sound());
+        assert_eq!(g.hotbar.held(), Some(Item::BronzeSword));
+        assert_eq!(g.hotbar.count(Item::Wood), 7);
+        rest(&mut g, 5.);
+        assert_eq!((g.player, g.hurt), (START, 0.));
+        // Beside what was built there meanwhile.
+        g.player = EAST;
+        assert!(g.set_up(MachineKind::Mill, START));
+        g.safe = 0.;
+        g.wound(MAX_HURT, at);
+        assert!(g.clear(g.player) && g.player.distance(START) < 1.5);
+    }
+
+    #[test]
+    fn a_fight_goes_the_same_in_long_frames_and_in_short_ones() {
+        let fight = |frames: usize| {
+            let mut g = fighter(
+                None,
+                &[(EnemyKind::Goblin, 2., 0.), (EnemyKind::Wolf, 3., 1.)],
+            );
+            g.hunger = 90.;
+            for _ in 0..frames {
+                g.update(4. / frames as f32, Point::default());
+            }
+            (g.hurt, g.player, g.enemies.list[0].at)
+        };
+        assert!(fight(1).0 > 2.);
+        assert_eq!(fight(1), fight(256));
+        assert_eq!(fight(1), fight(32));
     }
 
     #[test]

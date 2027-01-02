@@ -409,6 +409,8 @@ mod tests {
             broken(|g| g.factory.belts[0].to = 0),
             broken(|g| g.sources.truncate(1)),
             broken(|g| g.hunger = f32::NAN),
+            broken(|g| g.hurt = crate::simulation::MAX_HURT),
+            broken(|g| g.safe = 1e9),
             broken(|g| {
                 g.factory
                     .place(MachineKind::Stove, Point(FEEDER.0, FEEDER.1 + 1.))

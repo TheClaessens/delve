@@ -456,10 +456,15 @@ pub struct EnemySpec {
     pub damage: f32,
     // How far it hits.
     pub reach: f32,
+    // Seconds that it shows an attack before it lands, and that it rests afterwards.
+    pub wind_up: f32,
+    pub rest: f32,
     // At full speed, which a wandering one does not use.
     pub speed: f32,
     // From how far it notices the player.
     pub sight: f32,
+    // Whether it leaves the player alone until it is hit.
+    pub neutral: bool,
     // It neither appears nor walks closer to the start than this.
     pub ring: f32,
     // Most alive at once.
@@ -483,8 +488,11 @@ impl EnemyKind {
                 health: 3.,
                 damage: 1.,
                 reach: 0.8,
+                wind_up: 0.55,
+                rest: 0.9,
                 speed: 1.8,
                 sight: 4.,
+                neutral: false,
                 ring: 7.,
                 cap: 7,
             },
@@ -494,8 +502,11 @@ impl EnemyKind {
                 health: 6.,
                 damage: 2.,
                 reach: 0.9,
+                wind_up: 0.5,
+                rest: 0.8,
                 speed: 3.6,
                 sight: 6.,
+                neutral: true,
                 ring: 10.,
                 cap: 5,
             },
@@ -505,8 +516,11 @@ impl EnemyKind {
                 health: 6.,
                 damage: 2.,
                 reach: 1.7,
+                wind_up: 0.6,
+                rest: 0.8,
                 speed: 3.,
                 sight: 6.,
+                neutral: false,
                 ring: 13.,
                 cap: 5,
             },
@@ -516,8 +530,11 @@ impl EnemyKind {
                 health: 5.,
                 damage: 2.,
                 reach: 0.9,
+                wind_up: 0.45,
+                rest: 0.7,
                 speed: 4.2,
                 sight: 9.,
+                neutral: false,
                 ring: 16.,
                 cap: 5,
             },
@@ -527,8 +544,11 @@ impl EnemyKind {
                 health: 8.,
                 damage: 3.,
                 reach: 1.2,
+                wind_up: 0.6,
+                rest: 1.,
                 speed: 2.,
                 sight: 6.,
+                neutral: false,
                 ring: 19.,
                 cap: 5,
             },
@@ -543,6 +563,7 @@ const _: () = {
         let spec = EnemyKind::ALL[i].spec();
         assert!(spec.health > 0. && spec.damage > 0. && spec.speed > 0. && spec.cap > 0);
         assert!(spec.reach > 0. && spec.sight > spec.reach);
+        assert!(spec.wind_up > 0. && spec.rest > 0.);
         assert!(i == 0 || spec.ring > EnemyKind::ALL[i - 1].spec().ring);
         i += 1;
     }

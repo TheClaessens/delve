@@ -127,6 +127,9 @@ fn play(
             // A dull chop, and a low thump for the last one.
             Event::Hurt(..) => ("chop", 0.4, 0.7),
             Event::Slain(..) => ("place", 0.5, 0.75),
+            // Low and loud, so that it stands out from what the player does.
+            Event::Wounded(_) => ("collect", 0.7, 0.6),
+            Event::Fell(_) => ("place", 0.7, 0.45),
             // The miss sound is a whoosh, so it fits every swing.
             Event::Swung(_) => ("miss", 0.4, 1.),
             Event::PickedUp(_) => ("pickup", 0.7, 1.),
@@ -293,6 +296,8 @@ mod tests {
             (Event::Equipped, "equip"),
             (Event::Hurt(EnemyKind::Slime, at), "chop"),
             (Event::Slain(EnemyKind::Slime, at), "place"),
+            (Event::Wounded(at), "collect"),
+            (Event::Fell(at), "place"),
         ] {
             let before = sounds(&mut app).len();
             game(&mut app).events.push(event);

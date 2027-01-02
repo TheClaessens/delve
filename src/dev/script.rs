@@ -6,6 +6,7 @@ use super::stage::{FRAME, Stage};
 use super::*;
 use bevy::input::mouse::MouseScrollUnit;
 use catalog::{EnemyKind, MachineKind};
+use enemies::{Enemy, Mind};
 use factory::Machine;
 use pause::{Control, GameState, ScreenSettings};
 use sound::Volume;
@@ -46,6 +47,8 @@ struct Trace {
 enum Spot {
     Tile(Point),
     Slot(usize),
+    // The nearest enemy of this kind.
+    Enemy(EnemyKind),
     // A control of the pause panel, and a value on its slider.
     Panel(Control, f32),
     // The product button of a recipe in the crafting panel, and the button beside the bar.
@@ -67,7 +70,10 @@ fn spot(text: &str) -> Result<Spot, String> {
             _ => match text.split_once(':') {
                 Some(("volume", level)) => Spot::Panel(Control::Volume, number(level)?),
                 Some(("recipe", output)) => Spot::Recipe(item(output)?),
-                _ => Spot::Tile(point(text)?),
+                _ => match enemy(text) {
+                    Some(kind) => Spot::Enemy(kind),
+                    None => Spot::Tile(point(text)?),
+                },
             },
         }),
     }
@@ -112,8 +118,9 @@ pub fn describe(g: &Game) -> String {
         format!("; {} at {x:.1},{y:.1}, health {left}", spec.name)
     });
     format!(
-        "player {x:.2},{y:.2}; hunger {:.0}; {}{}",
+        "player {x:.2},{y:.2}; hunger {:.0}; hurt {:.1}; {}{}",
         g.hunger,
+        g.hurt,
         belongings(g),
         enemies.collect::<String>()
     )
@@ -154,6 +161,12 @@ fn belongings(g: &Game) -> String {
         g.drops.len(),
         enemies.collect::<String>(),
     )
+}
+
+fn nearest(g: &Game, kind: EnemyKind) -> Option<&Enemy> {
+    let all = g.enemies.list.iter().filter(|e| e.kind == kind);
+    let distance = |e: &&Enemy| e.at.distance(g.player);
+    all.min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
 // All that a machine has made and still keeps.
@@ -209,8 +222,17 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
         ["holding", "nothing"] => g.hotbar.held().is_none(),
         ["holding", what] => g.hotbar.held() == Some(item(what)?),
         ["hunger", n] => (g.hunger - number::<f32>(n)?).abs() < 1.,
+        ["hurt", n] => (g.hurt - number::<f32>(n)?).abs() < 0.5,
         ["loot", n] => g.drops.len() == number::<usize>(n)?,
         ["enemies", n] => g.enemies.list.len() == number::<usize>(n)?,
+        [name, "attacking"] if let Some(kind) = enemy(name) => {
+            let mut all = g.enemies.list.iter().filter(|e| e.kind == kind);
+            all.any(|e| matches!(e.mind, Mind::WindUp { .. }))
+        }
+        [name, "within", tiles] if let Some(kind) = enemy(name) => {
+            let tiles: f32 = number(tiles)?;
+            nearest(g, kind).is_some_and(|e| e.at.distance(g.player) <= tiles)
+        }
         [name, n] if let Some(kind) = enemy(name) => g.enemies.count(kind) == number::<usize>(n)?,
         ["player", at] => {
             let at = point(at)?;
@@ -362,6 +384,11 @@ impl Run {
         match spot {
             Spot::Tile(at) => self.stage.screen(at),
             Spot::Slot(i) => Ok(self.stage.slot(i)),
+            Spot::Enemy(kind) => {
+                let nearest = nearest(self.stage.game(), kind);
+                let at = nearest.ok_or("there is no such enemy")?.at;
+                self.stage.screen(at)
+            }
             Spot::Panel(control, along) => self.stage.control(control, along),
             Spot::Recipe(output) => self.stage.recipe(output),
             Spot::CraftButton => Ok(self.stage.craft_button()),

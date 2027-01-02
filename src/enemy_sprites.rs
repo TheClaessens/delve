@@ -139,8 +139,12 @@ fn show(
             Color::WHITE
         };
         let goal = match enemy.mind {
-            Mind::Idle { .. } | Mind::Stunned { .. } => 0.,
-            Mind::Roam { .. } => 1.,
+            Mind::Idle { .. }
+            | Mind::WindUp { .. }
+            | Mind::Strike { .. }
+            | Mind::Rest { .. }
+            | Mind::Stunned { .. } => 0.,
+            Mind::Roam { .. } | Mind::Hunt { .. } => 1.,
         };
         stride.0 = stride.0.move_towards(goal, SETTLE * time.delta_secs());
         // Each moves in its own time.

@@ -10,8 +10,10 @@ pub const STEP: f32 = 1. / 64.;
 const BAND: f32 = 12.;
 // An enemy appears at least this far from the player, which is out of view at the usual zoom.
 pub const UNSEEN: f32 = 14.;
-// It stays this close to where it appeared,
+// It stays this close to where it appeared while it wanders,
 pub const LEASH: f32 = 5.;
+// though one that hunts goes this far,
+const CHASE: f32 = 9.;
 // and picks the next spot to wander to within this many tiles of it, along each axis.
 const ROAM: u32 = 3;
 // A wandering enemy takes its time: this part of its speed.
@@ -28,6 +30,14 @@ const TOUCHING: f32 = 0.35;
 // Seconds that a hit enemy does nothing, and how far it is pushed in that time.
 pub const STUN: f32 = 0.35;
 const PUSH: f32 = 0.8;
+// It starts an attack within this part of its reach, so that one step back is not enough.
+const CLOSE: f32 = 0.75;
+// Seconds that an attack takes once it has landed or missed.
+pub const STRIKE: f32 = 0.2;
+// Seconds that it tries to get past what is in the way.
+const PATIENCE: f32 = 1.5;
+// It loses a player who is this many times as far away as it can see.
+const LOST: f32 = 1.5;
 // Tiles looked at for one that appears. Without luck the next turn tries again.
 const TRIES: usize = 24;
 // Sets this use of `noise` apart from the others.
@@ -48,6 +58,13 @@ pub enum Mind {
     Idle { time: f32 },
     // It gives up when the time is over, so nothing in the way holds it forever.
     Roam { to: Point, time: f32 },
+    // After the player, for this long if it gets no closer.
+    Hunt { time: f32 },
+    // About to attack, and shows it.
+    WindUp { time: f32 },
+    // The attack, at where the player was when it landed or missed.
+    Strike { to: Point, time: f32 },
+    Rest { time: f32 },
     // It was hit, and slides in this direction, which has a length of one.
     Stunned { away: Point, time: f32 },
 }
@@ -62,8 +79,11 @@ impl Mind {
     fn is_sound(self) -> bool {
         let fine = |t: f32| t >= 0. && t.is_finite();
         match self {
-            Mind::Idle { time } => fine(time),
-            Mind::Roam { to, time } => to.on_map() && fine(time),
+            Mind::Idle { time }
+            | Mind::Hunt { time }
+            | Mind::WindUp { time }
+            | Mind::Rest { time } => fine(time),
+            Mind::Roam { to, time } | Mind::Strike { to, time } => to.on_map() && fine(time),
             Mind::Stunned { away, time } => {
                 away.distance(Point(0., 0.)) < 1.1 && time <= STUN && fine(time)
             }
@@ -82,8 +102,17 @@ pub struct Enemy {
     pub home: Point,
     // Damage taken, up to the health of its kind.
     pub hurt: f32,
+    // It was hit, and has not given up on the player since.
+    provoked: bool,
     pub facing: Facing,
     pub mind: Mind,
+}
+
+// An attack that reached the player.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blow {
+    pub damage: f32,
+    pub from: Point,
 }
 
 // What the enemies can see of the rest of the game.
@@ -141,11 +170,48 @@ impl Enemy {
         self.hurt >= self.kind.spec().health
     }
 
-    // Whether it may go here, apart from what stands in the way. One that a scenario put inside
-    // its ring comes no closer to the start than that.
-    fn allows(&self, p: Point) -> bool {
-        let ring = self.kind.spec().ring.min(self.home.distance(START));
-        p.on_map() && p.distance(START) >= ring && p.distance(self.home) <= LEASH
+    // It comes no closer to the start than this. One that a scenario put inside the ring of its
+    // kind stays where it is from there.
+    fn ring(&self) -> f32 {
+        self.kind.spec().ring.min(self.home.distance(START))
+    }
+
+    // How far it may be from home now. One that is on its way back gets no farther.
+    fn leash(&self) -> f32 {
+        let leash = match self.mind {
+            Mind::Idle { .. } | Mind::Roam { .. } => LEASH,
+            Mind::Hunt { .. }
+            | Mind::WindUp { .. }
+            | Mind::Strike { .. }
+            | Mind::Rest { .. }
+            | Mind::Stunned { .. } => CHASE,
+        };
+        leash.max(self.at.distance(self.home))
+    }
+
+    // Whether it may go here, apart from what stands in the way.
+    fn allows(&self, p: Point, leash: f32) -> bool {
+        p.on_map() && p.distance(START) >= self.ring() && p.distance(self.home) <= leash
+    }
+
+    // Whether the player is somewhere it can follow, and this close to it.
+    fn can_hunt(&self, player: Point, sight: f32) -> bool {
+        self.allows(player, CHASE) && self.at.distance(player) <= sight
+    }
+
+    fn notices(&self, around_it: &Around) -> bool {
+        let spec = self.kind.spec();
+        (self.provoked || !spec.neutral)
+            && self.can_hunt(around_it.player, spec.sight)
+            && self.sees_way(around_it.player, CHASE, around_it.clear)
+    }
+
+    // Almost straight up or down keeps the facing.
+    fn face(&mut self, to: Point) {
+        let dx = to.0 - self.at.0;
+        if dx.abs() > self.at.distance(to) / 4. {
+            self.facing = if dx < 0. { Facing::Left } else { Facing::Right };
+        }
     }
 
     // One step toward a spot, along whatever is in the way. Returns whether it got somewhere.
@@ -156,10 +222,7 @@ impl Enemy {
         if distance == 0. {
             return false;
         }
-        // Almost straight up or down keeps the facing.
-        if dx.abs() > distance / 4. {
-            self.facing = if dx < 0. { Facing::Left } else { Facing::Right };
-        }
+        self.face(to);
         let length = (speed * STEP).min(distance);
         let part = length / distance;
         self.shift(Point(dx * part, dy * part), clear);
@@ -168,21 +231,28 @@ impl Enemy {
 
     // Goes this far, along each axis by itself so that it slides along what is in the way.
     fn shift(&mut self, by: Point, clear: &dyn Fn(Point) -> bool) {
+        let leash = self.leash();
         for next in [(by.0, 0.), (0., by.1)] {
             let next = Point(self.at.0 + next.0, self.at.1 + next.1);
-            if self.allows(next) && clear(next) {
+            if self.allows(next, leash) && clear(next) {
                 self.at = next;
             }
         }
     }
 
-    fn step(&mut self, around_it: &Around, rolled: &mut u32) {
+    // Returns an attack that lands.
+    fn step(&mut self, around_it: &Around, rolled: &mut u32) -> Option<Blow> {
+        let spec = self.kind.spec();
+        let player = around_it.player;
+        let mut blow = None;
         self.mind = match self.mind {
+            Mind::Idle { .. } | Mind::Roam { .. } if self.notices(around_it) => {
+                Mind::Hunt { time: PATIENCE }
+            }
             Mind::Idle { time } if time > STEP => Mind::Idle { time: time - STEP },
             Mind::Idle { .. } => self.wander(around_it, rolled),
             Mind::Roam { to, time } => {
-                let speed = self.kind.spec().speed * STROLL;
-                let going = self.walk(to, speed, around_it.clear);
+                let going = self.walk(to, spec.speed * STROLL, around_it.clear);
                 if going && time > STEP && self.at.distance(to) > 0.01 {
                     Mind::Roam {
                         to,
@@ -204,10 +274,60 @@ impl Enemy {
                         time: time - STEP,
                     }
                 } else {
-                    Mind::default()
+                    Mind::Hunt { time: PATIENCE }
                 }
             }
+            Mind::Hunt { time } => {
+                if !self.can_hunt(player, spec.sight * LOST) || time <= 0. {
+                    self.provoked = false;
+                    self.go(self.home)
+                } else if self.at.distance(player) <= spec.reach * CLOSE {
+                    self.face(player);
+                    Mind::WindUp { time: spec.wind_up }
+                } else if self.walk(player, spec.speed, around_it.clear) {
+                    Mind::Hunt { time: PATIENCE }
+                } else {
+                    Mind::Hunt {
+                        time: (time - STEP).max(0.),
+                    }
+                }
+            }
+            Mind::WindUp { time } => {
+                self.face(player);
+                if time > STEP {
+                    Mind::WindUp { time: time - STEP }
+                } else {
+                    // Stepping out of reach until now avoids it.
+                    if self.at.distance(player) <= spec.reach {
+                        blow = Some(Blow {
+                            damage: spec.damage,
+                            from: self.at,
+                        });
+                    }
+                    Mind::Strike {
+                        to: player,
+                        time: STRIKE,
+                    }
+                }
+            }
+            Mind::Strike { to, time } if time > STEP => Mind::Strike {
+                to,
+                time: time - STEP,
+            },
+            Mind::Strike { .. } => Mind::Rest { time: spec.rest },
+            Mind::Rest { time } if time > STEP => Mind::Rest { time: time - STEP },
+            Mind::Rest { .. } => Mind::Hunt { time: PATIENCE },
         };
+        blow
+    }
+
+    // Walks there at its ease, with time to spare in case something is put in the way.
+    fn go(&self, to: Point) -> Mind {
+        let speed = self.kind.spec().speed * STROLL;
+        Mind::Roam {
+            to,
+            time: 1. + 1.5 * self.at.distance(to) / speed,
+        }
     }
 
     // Picks somewhere to go that it can walk to in a straight line, or waits a little longer.
@@ -219,24 +339,21 @@ impl Enemy {
             let [x, y] = [center.0, center.1].map(|c| c + around(rolled, most));
             let to = Point(x, y);
             let distance = self.at.distance(to);
-            if distance > 0.5 && self.sees_way(to, around_it.clear) {
-                return Mind::Roam {
-                    to,
-                    // With some to spare, in case something is put in the way.
-                    time: 1. + 1.5 * distance / (self.kind.spec().speed * STROLL),
-                };
+            if distance > 0.5 && self.sees_way(to, self.leash(), around_it.clear) {
+                return self.go(to);
             }
         }
         Mind::Idle { time: 0.5 }
     }
 
-    fn sees_way(&self, to: Point, clear: &dyn Fn(Point) -> bool) -> bool {
+    // Whether it could walk there in a straight line.
+    fn sees_way(&self, to: Point, leash: f32, clear: &dyn Fn(Point) -> bool) -> bool {
         let Point(x, y) = self.at;
         let parts = (self.at.distance(to) / 0.2).ceil();
         (1..=parts as usize).all(|i| {
             let part = i as f32 / parts;
             let p = Point(x + (to.0 - x) * part, y + (to.1 - y) * part);
-            self.allows(p) && clear(p)
+            self.allows(p, leash) && clear(p)
         })
     }
 }
@@ -272,6 +389,7 @@ impl Enemies {
                 return true;
             }
             e.hurt += damage;
+            e.provoked = true;
             let mut away = Point(e.at.0 - from.0, e.at.1 - from.1);
             let mut length = away.0.hypot(away.1);
             if length == 0. {
@@ -287,17 +405,27 @@ impl Enemies {
         hit
     }
 
-    pub fn advance(&mut self, dt: f32, around_them: &Around) {
-        self.remainder += dt;
-        while self.remainder >= STEP {
+    // Whether the next step is due, after the time that has been added with `pass`.
+    pub fn is_due(&mut self) -> bool {
+        let due = self.remainder >= STEP;
+        if due {
             self.remainder -= STEP;
-            if self.wild {
-                self.refill(around_them);
-            }
-            for enemy in &mut self.list {
-                enemy.step(around_them, &mut self.rolled);
-            }
         }
+        due
+    }
+
+    pub fn pass(&mut self, dt: f32) {
+        self.remainder += dt;
+    }
+
+    // One step of `STEP` seconds. Returns the attacks that land in it.
+    pub fn advance(&mut self, around_them: &Around) -> Vec<Blow> {
+        if self.wild {
+            self.refill(around_them);
+        }
+        let rolled = &mut self.rolled;
+        let all = self.list.iter_mut();
+        all.filter_map(|e| e.step(around_them, rolled)).collect()
     }
 
     // Lets one appear now and then while some kind has fewer than it may have.
@@ -480,7 +608,7 @@ mod tests {
             let sides = [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)];
             let Point(x, y) = e.home;
             let open = sides.map(|(dx, dy)| Point(x + dx, y + dy));
-            let open = open.iter().any(|&p| e.allows(p) && g.clear(p));
+            let open = open.iter().any(|&p| e.allows(p, LEASH) && g.clear(p));
             assert!(!open || *far > 0.9, "{far} {e:?}");
         }
     }
@@ -514,7 +642,7 @@ mod tests {
     #[test]
     fn enemies_that_cannot_be_are_noticed() {
         assert!(populated().is_sound());
-        let broken: [fn(&mut Enemies); 10] = [
+        let broken: [fn(&mut Enemies); 12] = [
             |e| e.list[0].at = Point(f32::NAN, 0.),
             |e| e.list[0].home = Point(0., 99.),
             |e| e.list[0].hurt = e.list[0].kind.spec().health,
@@ -525,6 +653,13 @@ mod tests {
             |e| {
                 e.list[0].mind = Mind::Stunned {
                     away: Point(1e9, 0.),
+                    time: 0.1,
+                }
+            },
+            |e| e.list[0].mind = Mind::WindUp { time: -1. },
+            |e| {
+                e.list[0].mind = Mind::Strike {
+                    to: Point(0., f32::NAN),
                     time: 0.1,
                 }
             },

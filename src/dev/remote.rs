@@ -21,6 +21,8 @@ struct Summary {
     hotbar: Vec<Option<String>>,
     // From 0 to 100.
     hunger: f32,
+    // From 0 to 10.
+    hurt: f32,
     machines: Vec<MachineSummary>,
     enemies: Vec<EnemySummary>,
     paused: bool,
@@ -88,6 +90,7 @@ fn summarize(session: Res<Session>, clock: Res<Time<Virtual>>, mut summary: ResM
             .map(|s| s.map(|s| format!("{} {}", s.count, name(s.item))))
             .collect(),
         hunger: g.hunger,
+        hurt: g.hurt,
         machines: g
             .factory
             .machines

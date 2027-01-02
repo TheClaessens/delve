@@ -2,7 +2,7 @@
 // playtests/README.md documents the format.
 use super::*;
 use catalog::{EnemyKind, MachineKind, SourceKind};
-use simulation::STARVING;
+use simulation::{MAX_HURT, STARVING};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -260,6 +260,13 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
             }
             game.hunger = hunger;
         }
+        ["hurt", amount] => {
+            let hurt: f32 = number(amount)?;
+            if !(0. ..MAX_HURT).contains(&hurt) {
+                return Err("choose from 0 to less than 10".into());
+            }
+            game.hurt = hurt;
+        }
         ["fell", ref tiles @ ..] => {
             for tile in tiles {
                 let at = point(tile)?;
@@ -409,6 +416,7 @@ mod tests {
                 "only resources go on a belt",
             ),
             ("run -1", "between 0 and 600"),
+            ("hurt 10", "from 0 to less than 10"),
         ] {
             let error = build(text).err().unwrap();
             assert!(error.contains(expected), "{error}");
