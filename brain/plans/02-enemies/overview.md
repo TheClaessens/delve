@@ -4,6 +4,7 @@ A spike. All numbers are prototype choices.
 
 ## Completed
 - See `playtests/enemies.txt` for the whole and the other `enemies` scenarios for the parts. The rules are in [[codebase/simulation-and-rendering]], what the creator decided and what is open in [[codebase/project-direction]], and how to add to it in [[codebase/adding-content]]. The local videos are `captures/enemies/milestone-1.mp4` to `milestone-4.mp4` and `final.mp4`.
+- Milestone 5, gear drawn on the worker, was added afterwards and is open. It starts with studies the creator picks from.
 - Changed on the way: a wild world is full from its first step instead of filling up, light hits do not stagger, hunting enemies keep apart, and nothing solid is placed or grows back on an enemy.
 
 ## Context
@@ -15,6 +16,7 @@ A spike. All numbers are prototype choices.
 - A player without health wakes at the starting spot with full health and keeps everything.
 - Weapons live in the hotbar. Armour does not: it is worn in its own slots, as in Terraria.
 - No enemy appears close to the start. Weak kinds come first and stronger ones further out.
+- Worn gear on the worker: the creator picks the look from a picture of variants before it is built. The art agent draws the worn pieces.
 
 ## Scope
 - **Enemies** (`EnemyKind`, names are internal, not copy):
@@ -30,8 +32,8 @@ A spike. All numbers are prototype choices.
 - **Items:** bone, raw meat, hide and gel (materials, meat is also poor food), roast (stove: raw meat and wood), bone club (bench: bones and wood), rusty sword (drop only), hide cap and hide vest (bench: hide and gel), bone helm (drop only).
 - **Combat:** every swing hurts the enemies in an arc in front of the player. Damage depends on what is held: hands 1, tools 1, bone club 2, rusty sword 3, bronze sword 4. An enemy shows its attack before it lands, so the player can step away.
 - **Health:** a meter of five hearts beside hunger. It refills slowly while the player is not hungry.
-- **Worn gear:** a head slot and a body slot beside the bar.
-- **Out of scope:** bosses, ranged attacks, enemy pathfinding around walls, enemies that damage machines, armour drawn on the worker, sprite sheet animation, durability, new sound files (existing sounds at another pitch), day and night, any text or tutorial, save upgrades, a pull request. Work stays on the local branch `enemies` until the creator asks for more.
+- **Worn gear:** a head slot and a body slot beside the bar. Milestone 5 also draws the worn pieces on the worker.
+- **Out of scope:** bosses, ranged attacks, enemy pathfinding around walls, enemies that damage machines, sprite sheet animation, durability, new sound files (existing sounds at another pitch), day and night, any text or tutorial, save upgrades, a pull request. Work stays on the local branch `enemies` until the creator asks for more.
 
 ## Constraints
 - The rules stay free of Bevy, in a new `src/enemies.rs` beside `factory.rs`, called from `Game::update`. Drawing goes in `src/enemy_sprites.rs` and follows `loot.rs`: sprites are matched to ids each frame.
@@ -44,7 +46,7 @@ A spike. All numbers are prototype choices.
 - `simulation.rs`, `catalog.rs` and `main.rs` are shared by most phases, so the code phases run one after another.
 
 ### Sprite cells appended to `assets/delve.png`
-12 slime, 13 boar, 14 goblin, 15 wolf, 16 skeleton, 17 spear, 18 bone, 19 raw meat, 20 hide, 21 gel, 22 roast, 23 bone club, 24 rusty sword, 25 hide cap, 26 hide vest, 27 bone helm, 28 heart, 29 half heart.
+12 slime, 13 boar, 14 goblin, 15 wolf, 16 skeleton, 17 spear, 18 bone, 19 raw meat, 20 hide, 21 gel, 22 roast, 23 bone club, 24 rusty sword, 25 hide cap, 26 hide vest, 27 bone helm, 28 heart, 29 half heart. Milestone 5 adds 30 worn hide cap, 31 worn hide vest, 32 worn bone helm, each aligned to the worker's cell.
 
 ### Bevy first
 - Used: `Sprite.color` for the flash, per-frame `Transform` as for loot, UI image nodes for hearts and slots, messages through `Happened`.
@@ -56,6 +58,15 @@ A spike. All numbers are prototype choices.
 - **Wearing:** (a) drag to a slot, which means item dragging must learn places outside the hotbar. (b) a panel behind a key, as the crafting panel. (c) two slots always beside the bar; a click in the world with armour in hand puts it on, as eating works, and a click on a worn piece takes it off. Chosen (c): no new key, panel or Escape rule.
 - **Spawning:** (a) all placed by `Game::new`, so the world empties for good. (b) a population per kind, refilled out of sight in its ring. Chosen (b).
 - **Enemy bodies:** solid bodies could shut the player in. Chosen: enemies respect machines and sources but pass the player and each other.
+
+- **Gear on the worker:** the worker has one frame and is mirrored by the game, so a worn piece needs one cell, not a sheet of poses. The item icons are too tall to reuse.
+  - (a) A layer per place: child sprites of the worker, each a full cell with no offset. Bevy gives position and visibility from the parent. Facing and colour are copied, as for the tool. The body shows faintly through during the blink.
+  - (b) One composed picture: the game blends worker and pieces into a 16×16 image when the outfit changes. Facing, colour and the blink then work on one sprite. The game writes the blend and must redo it when a sheet reloads.
+  - (c) A sprite material on the worker that samples the pieces, as the trees do for wind. One sprite as in (b), at the cost of a shader with cell maths for a second sheet.
+  - (d) A recolour of the worker's own pixels, with no new art. It cannot add a shape, so a helm and a cap differ only in colour.
+  - (e) A drawn worker per outfit. Six cells now, and it doubles with every new piece.
+  - (f) A second camera that renders the dressed worker to a texture. Most parts, for one small sprite.
+  - Chosen (a), for the least code and the closest fit to how the tool and food already hang on the worker. (b) is the fallback if the blink looks wrong on film. (d) stays a candidate for the look until the creator has seen the studies; if picked, it is built as (b) or (c).
 
 ## Applicable skills
 - `playtest` for scenarios, pictures and videos. `review` before the last video. `brain` for the notes in phase 10.
@@ -86,6 +97,12 @@ Milestone 4, gear:
 
 Whole:
 - [[plans/02-enemies/phase-10-whole|10. The features together]]
+
+Milestone 5, gear on the worker:
+- [[plans/02-enemies/phase-11-studies|11. Studies of worn gear]], then the creator picks
+- [[plans/02-enemies/phase-12-worn-art|12. Worn cells on the sheet]]
+- [[plans/02-enemies/phase-13-worn-sprites|13. Draw what is worn]]
+- [[plans/02-enemies/phase-14-worn-whole|14. Worn gear in play]]
 
 ## Verification
 - `./dev check` before every commit.
