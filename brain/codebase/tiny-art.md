@@ -24,6 +24,11 @@
 ## Brief for a new sprite
 > Draw [subject] beside [sheet and cell] for [world, hand or UI]. It must read differently from [closest lookalike] because [action]. Use [distinctive silhouette], [sampled ramp] and [anchor]. Work front-on in 16×16 hard pixels with heavy plum edges, a lit top and a darker face. Keep [overlay area] clear. Transparent background. Check at [smallest display size] against [neighbors].
 
+## Study before the sheet
+- When the look is open, draw each variant as loose cells in `captures/`, which git ignores, and put them in one picture: a row per variant, on the grass colour, enlarged and at the size the game draws. The creator picks from that picture, and only then does the sheet change.
+- Draw a variant of something layered as the layers themselves, not as a finished whole. The picture then also proves that the parts combine.
+- A cell is named by column, then row: `tile(sheet, x, y, h, size)`. The worker is column 0, row 10 of `assets/factory.png`.
+
 ## Ship
 - Treat enlarged generations as studies. Resolve each pixel on the final grid. Append new cells to the right of `assets/delve.png`, preserving existing slots. Stew lives in `assets/stew.png`. Update the matching license inventory.
 - Compare at 1× and integer zoom, then use `./dev snap tiny-art` and `./dev video tiny-art`. Check grass, dark bar, counters, held poses and recipes where applicable. Add a shot for new art. See [[codebase/adding-content]].
