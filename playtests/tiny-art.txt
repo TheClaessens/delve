@@ -1,4 +1,5 @@
-# A walk from the gathering patch to the smithy. Compare custom art with Town and Factory.
+# A walk from the gathering patch to the smithy, and then to the enemies. Compare custom art with
+# Town and Factory.
 empty
 player 0,-1
 tree -4,0 -3,2 0,2 4,3 6,2 9,2 12,0 13,2
@@ -11,6 +12,22 @@ stove 3,1
 furnace 6,0
 bench 8,0
 anvil 10,0
+tree 20,2 25,1
+drop bone 17,-3
+drop raw-meat 18,-3
+drop hide 19,-3
+drop gel 20,-3
+drop roast 21,-3
+drop bone-club 22,-3
+drop rusty-sword 23,-3
+drop hide-cap 24,-3
+drop hide-vest 25,-3
+drop bone-helm 26,-3
+slime 17,2
+boar 19,2
+goblin 21,3
+wolf 23,3
+skeleton 24,2
 give pickaxe
 give bronze-sword
 give stew
@@ -89,3 +106,25 @@ snap swing
 wait 0.7
 click 9,-1
 wait 1
+# The weapons and the food of the enemies in the hand, and all they leave behind in the bar.
+point 11,-1
+click slot:14
+expect holding bone-club
+wait 0.6
+snap club
+click slot:15
+expect holding rusty-sword
+wait 0.6
+snap rusty-sword
+click slot:13
+expect holding roast
+wait 0.6
+snap roast
+# The same on grass, with the enemies behind it. They come closer once they see you.
+point 11,-1
+scroll 2 Control
+wait 1
+expect zoom 3
+walk 16,-1.5
+wait 0.3
+snap enemies
