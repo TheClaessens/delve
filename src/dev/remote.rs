@@ -19,6 +19,9 @@ struct Summary {
     holding: Option<String>,
     // One entry for each slot, such as `4 wood`.
     hotbar: Vec<Option<String>>,
+    // Worn there.
+    head: Option<String>,
+    body: Option<String>,
     // From 0 to 100.
     hunger: f32,
     // From 0 to 10.
@@ -89,6 +92,8 @@ fn summarize(session: Res<Session>, clock: Res<Time<Virtual>>, mut summary: ResM
         hotbar: slots
             .map(|s| s.map(|s| format!("{} {}", s.count, name(s.item))))
             .collect(),
+        head: g.worn.head.map(name),
+        body: g.worn.body.map(name),
         hunger: g.hunger,
         hurt: g.hurt,
         machines: g
@@ -178,7 +183,7 @@ mod tests {
             .port();
         let scenario = Scenario::parse(
             "test",
-            "empty\nfeeder -3,0\nmill 3,2\ngive wood 4\nhold wood\nload wood 30\nboar 12,0\n",
+            "empty\nfeeder -3,0\nmill 3,2\ngive wood 4\nhold wood\nload wood 30\nboar 12,0\nwear hide-vest\n",
         );
         let game = scenario.build().unwrap();
         let mut stage = Stage::with(game, false, "assets", |app| {
@@ -206,6 +211,7 @@ mod tests {
         for part in [
             r#""holding":"wood""#,
             r#""hotbar":["4 wood",null"#,
+            r#""body":"hide-vest""#,
             r#""at":[-3.0,0.0]"#,
             r#""name":"feeder""#,
             r#""stock":["30 wood"]"#,

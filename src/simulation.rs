@@ -1,5 +1,5 @@
 use crate::catalog::{
-    BARE_HANDS, EnemyKind, HAND_RECIPES, Item, MachineKind, Recipe, SourceKind, Stack, Work,
+    BARE_HANDS, EnemyKind, HAND_RECIPES, Item, MachineKind, Place, Recipe, SourceKind, Stack, Work,
 };
 use crate::enemies::{Around, Enemies, Enemy, STEP as ENEMY_STEP};
 use crate::factory::{Factory, Machine, Route, whole_rounds};
@@ -44,6 +44,8 @@ pub const MAX_HURT: f32 = 10.;
 // Health that comes back each second, while the player is less hungry than this.
 const HEALING: f32 = 1. / 6.;
 const NOURISHED: f32 = STARVING / 2.;
+// What a hit takes at least, whatever the player wears.
+const LEAST_HURT: f32 = 0.5;
 // Seconds after a hit in which nothing else hurts.
 pub const SAFE: f32 = 0.8;
 // The same after a fall, of which what comes before `SAFE` is for waking up.
@@ -179,6 +181,44 @@ impl Swing {
     }
 }
 
+// What the player wears. None of it is in the hotbar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[reflect(Default)]
+pub struct Worn {
+    pub head: Option<Item>,
+    pub body: Option<Item>,
+}
+
+impl Worn {
+    pub fn at(&self, place: Place) -> Option<Item> {
+        match place {
+            Place::Head => self.head,
+            Place::Body => self.body,
+        }
+    }
+
+    pub fn put(&mut self, place: Place, item: Option<Item>) {
+        match place {
+            Place::Head => self.head = item,
+            Place::Body => self.body = item,
+        }
+    }
+
+    // How much less a hit takes.
+    pub fn protection(&self) -> f32 {
+        let worn = Place::ALL.into_iter().filter_map(|place| self.at(place));
+        worn.filter_map(Item::gear).map(|(_, less)| less).sum()
+    }
+
+    // For a saved game: each piece is where it fits.
+    fn is_sound(&self) -> bool {
+        Place::ALL.into_iter().all(|place| {
+            let item = self.at(place);
+            item.is_none_or(|item| item.gear().is_some_and(|(fits, _)| fits == place))
+        })
+    }
+}
+
 // Something that happened, for sound and animation to react to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
@@ -209,6 +249,8 @@ pub enum Event {
     Loaded(Point),
     Collected(Point),
     Ate,
+    Wore(Item),
+    TookOff(Item),
     // Something was crafted at this place.
     Crafted(Point),
     Equipped,
@@ -225,6 +267,7 @@ pub struct Game {
     // The id of the next piece of loot.
     pub looted: u32,
     pub hotbar: Hotbar,
+    pub worn: Worn,
     pub swing: Option<Swing>,
     pub factory: Factory,
     pub enemies: Enemies,
@@ -357,6 +400,7 @@ impl Game {
                     })
             })
             && self.hotbar.is_sound()
+            && self.worn.is_sound()
     }
 
     pub fn can_place(&self, p: Point) -> bool {
@@ -908,6 +952,46 @@ impl Game {
         }
     }
 
+    // Puts on one of the held gear. What was worn there goes to the bar, in place of the held
+    // piece if that was the only one. Changes nothing when the bar has no room for it.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn wear(&mut self) {
+        let Some((slot, item)) = self.hotbar.equipped.zip(self.hotbar.held()) else {
+            return;
+        };
+        let Some((place, _)) = item.gear() else {
+            return;
+        };
+        let old = self.worn.at(place);
+        if old == Some(item) {
+            return;
+        }
+        let bar = &mut self.hotbar;
+        match old {
+            Some(old) if bar.count(item) == 1 && bar.count(old) == 0 => {
+                bar.slots[slot] = Some(Stack {
+                    item: old,
+                    count: 1,
+                });
+            }
+            Some(old) if !bar.add(old, 1) => return,
+            _ => bar.spend(item, 1),
+        }
+        self.worn.put(place, Some(item));
+        self.events.push(Event::Wore(item));
+    }
+
+    // Returns what is worn here to the bar. It stays on when the bar has no room.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn take_off(&mut self, place: Place) {
+        if let Some(item) = self.worn.at(place)
+            && self.hotbar.add(item, 1)
+        {
+            self.worn.put(place, None);
+            self.events.push(Event::TookOff(item));
+        }
+    }
+
     pub fn clear(&self, p: Point) -> bool {
         !self.factory.tiles().any(|tile| p.overlaps(tile))
             && self
@@ -967,12 +1051,12 @@ impl Game {
         }
     }
 
-    // Everything that hurts the player goes through here.
+    // Everything that hurts the player goes through here. What they wear takes a part of it.
     fn wound(&mut self, amount: f32, from: Point) {
         if self.safe > 0. {
             return;
         }
-        self.hurt += amount;
+        self.hurt += (amount - self.worn.protection()).max(LEAST_HURT);
         self.safe = SAFE;
         self.events.push(Event::Wounded(self.player));
         let (dx, dy) = (self.player.0 - from.0, self.player.1 - from.1);
@@ -1158,6 +1242,7 @@ mod tests {
     use crate::catalog::{SourceSpec, Stack};
     use crate::enemies::{Mind, STRIKE, STUN};
     use crate::factory::{BELT_LEN, ROUTE, STEP, TICKS_PER_TILE};
+    use crate::hotbar::SLOTS;
     const END: usize = TICKS_PER_TILE * BELT_LEN;
     const LAST_CENTER: usize = END - TICKS_PER_TILE / 2;
     const TREE: &SourceSpec = SourceKind::Tree.spec();
@@ -2419,6 +2504,146 @@ mod tests {
         assert!(g.clear(g.player) && g.player.0 > 23.);
     }
 
+    // A player with these in the bar, and the first of them in hand.
+    fn dresser(items: &[(Item, u32)]) -> Game {
+        let mut g = with(items);
+        g.equip(0);
+        g.events.clear();
+        g
+    }
+
+    // A bar with these first and no room for anything else.
+    fn full(items: &[(Item, u32)]) -> Game {
+        let others = Item::ALL.into_iter().filter(|i| i.gear().is_none());
+        let mut g = dresser(items);
+        for item in others.take(SLOTS - items.len()) {
+            g.hotbar.add(item, 1);
+        }
+        assert!(g.hotbar.slots.iter().all(Option::is_some) && g.is_sound());
+        g
+    }
+
+    #[test]
+    fn wearing_takes_one_held_piece_out_of_the_bar() {
+        let mut g = dresser(&[(Item::HideCap, 2), (Item::HideVest, 1), (Item::Axe, 1)]);
+        g.wear();
+        assert_eq!(g.worn.head, Some(Item::HideCap));
+        assert_eq!(g.hotbar.count(Item::HideCap), 1);
+        // The same piece again changes nothing.
+        g.wear();
+        assert_eq!(g.hotbar.count(Item::HideCap), 1);
+        assert_eq!(g.events, [Event::Wore(Item::HideCap)]);
+        g.hold(Item::HideVest);
+        g.wear();
+        let both = Worn {
+            head: Some(Item::HideCap),
+            body: Some(Item::HideVest),
+        };
+        assert_eq!((g.worn, g.hotbar.count(Item::HideVest)), (both, 0));
+        assert!(g.is_sound());
+        // Neither an axe nor an empty hand is worn.
+        g.events.clear();
+        g.hold(Item::Axe);
+        g.wear();
+        g.hotbar.unequip();
+        g.wear();
+        assert_eq!((g.worn, g.hotbar.count(Item::Axe)), (both, 1));
+        assert_eq!(g.events, []);
+    }
+
+    #[test]
+    fn a_worn_piece_makes_way_for_another_and_returns_to_the_bar() {
+        // The two change places, also in a full bar.
+        for mut g in [
+            dresser(&[(Item::BoneHelm, 1)]),
+            full(&[(Item::BoneHelm, 1)]),
+        ] {
+            g.worn.head = Some(Item::HideCap);
+            g.wear();
+            assert_eq!(g.worn.head, Some(Item::BoneHelm));
+            assert_eq!(g.hotbar.held(), Some(Item::HideCap));
+            assert_eq!(g.hotbar.count(Item::HideCap), 1);
+            assert_eq!(g.hotbar.count(Item::BoneHelm), 0);
+            assert!(g.is_sound());
+        }
+        // Or it joins the others of its kind, also in a full bar.
+        for helms in [1, 2] {
+            let mut g = full(&[(Item::BoneHelm, helms), (Item::HideCap, 3)]);
+            g.worn.head = Some(Item::HideCap);
+            g.wear();
+            assert_eq!(g.worn.head, Some(Item::BoneHelm));
+            assert_eq!(g.hotbar.count(Item::HideCap), 4);
+            assert_eq!(g.hotbar.count(Item::BoneHelm), helms - 1);
+            assert!(g.is_sound());
+        }
+        // Without room for it nothing changes, and nothing is lost.
+        let mut g = full(&[(Item::BoneHelm, 2)]);
+        g.worn.head = Some(Item::HideCap);
+        let before = g.hotbar.clone();
+        g.wear();
+        assert_eq!((g.worn.head, &g.hotbar), (Some(Item::HideCap), &before));
+        assert_eq!(g.events, []);
+        g.hotbar.slots[17] = None;
+        g.wear();
+        assert_eq!(g.worn.head, Some(Item::BoneHelm));
+        assert_eq!(g.hotbar.slots[17].map(|s| s.item), Some(Item::HideCap));
+        assert_eq!(g.hotbar.count(Item::BoneHelm), 1);
+    }
+
+    #[test]
+    fn taking_off_needs_room_in_the_bar() {
+        let mut g = full(&[(Item::HideCap, 1)]);
+        g.worn.body = Some(Item::HideVest);
+        let before = g.hotbar.clone();
+        g.take_off(Place::Body);
+        g.take_off(Place::Head);
+        assert_eq!((g.worn.body, &g.hotbar), (Some(Item::HideVest), &before));
+        assert_eq!(g.events, []);
+        g.hotbar.slots[9] = None;
+        g.take_off(Place::Body);
+        assert_eq!(
+            (g.worn, g.hotbar.count(Item::HideVest)),
+            (Worn::default(), 1)
+        );
+        // On its own stack there is always room.
+        g.worn.head = Some(Item::HideCap);
+        g.take_off(Place::Head);
+        assert_eq!(
+            (g.worn, g.hotbar.count(Item::HideCap)),
+            (Worn::default(), 2)
+        );
+        assert_eq!(
+            g.events,
+            [
+                Event::TookOff(Item::HideVest),
+                Event::TookOff(Item::HideCap)
+            ]
+        );
+    }
+
+    #[test]
+    fn each_worn_piece_lowers_a_hit_that_always_hurts_a_little() {
+        let hit = |head, body, damage| {
+            let mut g = fighter(None, &[]);
+            g.worn = Worn { head, body };
+            g.wound(damage, EAST);
+            g.hurt
+        };
+        let (cap, helm) = (Some(Item::HideCap), Some(Item::BoneHelm));
+        let vest = Some(Item::HideVest);
+        for (head, body, left) in [
+            (None, None, 3.),
+            (cap, None, 2.5),
+            (helm, None, 2.),
+            (None, vest, 2.),
+            (cap, vest, 1.5),
+            (helm, vest, 1.),
+        ] {
+            assert_eq!(hit(head, body, 3.), left, "{head:?} {body:?}");
+        }
+        assert_eq!(hit(helm, vest, 1.), LEAST_HURT);
+    }
+
     #[test]
     fn health_comes_back_up_to_full_unless_the_player_is_hungry() {
         let mut g = fighter(None, &[]);
@@ -2436,6 +2661,7 @@ mod tests {
     fn a_player_who_falls_wakes_at_the_start_with_everything() {
         let mut g = fighter(Some(Item::BronzeSword), &[(EnemyKind::Goblin, 1., 0.)]);
         g.hotbar.add(Item::Wood, 7);
+        g.worn.body = Some(Item::HideVest);
         g.hunger = 30.;
         g.hurt = MAX_HURT - 1.;
         g.swing_at(EAST);
@@ -2447,13 +2673,14 @@ mod tests {
         assert!(g.swing.is_none() && g.is_sound());
         assert_eq!(g.hotbar.held(), Some(Item::BronzeSword));
         assert_eq!(g.hotbar.count(Item::Wood), 7);
+        assert_eq!(g.worn.body, Some(Item::HideVest));
         rest(&mut g, 5.);
         assert_eq!((g.player, g.hurt), (START, 0.));
         // Beside what was built there meanwhile.
         g.player = EAST;
         assert!(g.set_up(MachineKind::Mill, START));
         g.safe = 0.;
-        g.wound(MAX_HURT, at);
+        g.wound(2. * MAX_HURT, at);
         assert!(g.clear(g.player) && g.player.distance(START) < 1.5);
     }
 

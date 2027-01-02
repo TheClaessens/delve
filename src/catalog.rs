@@ -59,6 +59,10 @@ pub enum Place {
     Body,
 }
 
+impl Place {
+    pub const ALL: [Place; 2] = [Place::Head, Place::Body];
+}
+
 impl Item {
     #[cfg(any(test, debug_assertions))]
     pub const ALL: [Item; 26] = [
@@ -153,8 +157,7 @@ impl Item {
         }
     }
 
-    // Where it is worn and how much less a hit takes then. Nothing wears it yet.
-    #[cfg(test)]
+    // Where it is worn and how much less a hit takes then.
     pub fn gear(self) -> Option<(Place, f32)> {
         match self.role() {
             Role::Gear(place, protection) => Some((place, protection)),

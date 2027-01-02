@@ -142,6 +142,9 @@ fn play(
             Event::Collected(_) => ("collect", 0.3, 1.),
             Event::Ate => ("miss", 0.6, 1.),
             Event::Equipped => ("equip", 0.15, 1.),
+            // Fuller than a change of hands, and lower again when it comes off.
+            Event::Wore(_) => ("equip", 0.4, 0.8),
+            Event::TookOff(_) => ("equip", 0.4, 0.6),
         };
         // A slightly different pitch each time, so chopping does not sound mechanical.
         let wobble = noise(time.elapsed().as_millis() as i32, i as i32) % 13;
@@ -294,6 +297,8 @@ mod tests {
             (Event::Spilled(at), "load"),
             (Event::Collected(at), "collect"),
             (Event::Equipped, "equip"),
+            (Event::Wore(Item::HideCap), "equip"),
+            (Event::TookOff(Item::HideCap), "equip"),
             (Event::Hurt(EnemyKind::Slime, at), "chop"),
             (Event::Slain(EnemyKind::Slime, at), "place"),
             (Event::Wounded(at), "collect"),

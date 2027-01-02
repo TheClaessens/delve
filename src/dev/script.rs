@@ -5,7 +5,7 @@ use super::scenario::{Line, enemy, item, machine, number, point, source};
 use super::stage::{FRAME, Stage};
 use super::*;
 use bevy::input::mouse::MouseScrollUnit;
-use catalog::{EnemyKind, MachineKind};
+use catalog::{EnemyKind, MachineKind, Place};
 use enemies::{Enemy, Mind};
 use factory::Machine;
 use pause::{Control, GameState, ScreenSettings};
@@ -133,6 +133,13 @@ fn belongings(g: &Game) -> String {
         .map(|s| format!("{} {}", s.count, s.item.name()))
         .collect();
     let held = g.hotbar.held().map_or("nothing", Item::name);
+    let worn = Place::ALL.into_iter().filter_map(|place| g.worn.at(place));
+    let worn: Vec<&str> = worn.map(Item::name).collect();
+    let worn = if worn.is_empty() {
+        "nothing".into()
+    } else {
+        worn.join(" and ")
+    };
     let machines = g.factory.machines.iter().map(|m| {
         let Point(x, y) = m.at;
         let mut text = format!("{} at {},{}", m.kind.spec().item.name(), x + 0., y + 0.);
@@ -155,7 +162,7 @@ fn belongings(g: &Game) -> String {
     let enemies = enemies.iter().filter(|e| e.0 > 0);
     let enemies = enemies.map(|(count, name)| format!("; {count} {name}"));
     format!(
-        "hotbar {}; holding {held}; {}loot {}{}",
+        "hotbar {}; holding {held}; wearing {worn}; {}loot {}{}",
         bar.join(", "),
         machines.collect::<String>(),
         g.drops.len(),
@@ -221,6 +228,12 @@ fn holds(world: &World, words: &[&str]) -> Result<bool, String> {
         ["windowed"] => !full,
         ["holding", "nothing"] => g.hotbar.held().is_none(),
         ["holding", what] => g.hotbar.held() == Some(item(what)?),
+        ["worn", what] => {
+            let what = item(what)?;
+            Place::ALL.iter().any(|&p| g.worn.at(p) == Some(what))
+        }
+        ["head", "nothing"] => g.worn.head.is_none(),
+        ["body", "nothing"] => g.worn.body.is_none(),
         ["hunger", n] => (g.hunger - number::<f32>(n)?).abs() < 1.,
         ["hurt", n] => (g.hurt - number::<f32>(n)?).abs() < 0.5,
         ["loot", n] => g.drops.len() == number::<usize>(n)?,
@@ -737,6 +750,20 @@ mod tests {
             "wolf at 17.0",
         ] {
             assert!(error.contains(part), "{error}");
+        }
+    }
+
+    #[test]
+    fn what_is_worn_is_checked_and_named_in_a_failure() {
+        let setup = "wear hide-cap\nwear hide-vest\n---\n";
+        run(&format!(
+            "{setup}expect worn hide-cap\nexpect worn hide-vest\nexpect hide-cap 0"
+        ))
+        .unwrap();
+        run("---\nexpect head nothing\nexpect body nothing").unwrap();
+        for wrong in ["worn bone-helm", "head nothing", "body nothing"] {
+            let error = run(&format!("{setup}expect {wrong}")).unwrap_err();
+            assert!(error.contains("wearing hide-cap and hide-vest;"), "{error}");
         }
     }
 

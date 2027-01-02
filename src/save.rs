@@ -360,6 +360,20 @@ mod tests {
     }
 
     #[test]
+    fn what_is_worn_is_still_worn_after_loading() {
+        let mut game = Game::default();
+        game.worn.head = Some(Item::BoneHelm);
+        game.worn.body = Some(Item::HideVest);
+        let text = encode(&game).unwrap();
+        assert_eq!(decode(text.as_bytes()).unwrap().worn, game.worn);
+        // A save from before there was gear has nothing worn.
+        let older: Vec<&str> = text.lines().filter(|l| !l.contains("body:")).collect();
+        let loaded = decode(older.join("\n").as_bytes()).unwrap();
+        assert_eq!(loaded.worn.head, game.worn.head);
+        assert_eq!(loaded.worn.body, None);
+    }
+
+    #[test]
     fn a_bar_halfway_is_finished_after_loading() {
         let mut game = Game::default();
         assert!(game.set_up(MachineKind::Furnace, Point(3., 0.)));
@@ -442,6 +456,8 @@ mod tests {
             broken(|g| g.hunger = f32::NAN),
             broken(|g| g.hurt = crate::simulation::MAX_HURT),
             broken(|g| g.safe = 1e9),
+            broken(|g| g.worn.head = Some(Item::HideVest)),
+            broken(|g| g.worn.body = Some(Item::Axe)),
             broken(|g| {
                 g.factory
                     .place(MachineKind::Stove, Point(FEEDER.0, FEEDER.1 + 1.))

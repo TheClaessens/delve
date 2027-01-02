@@ -15,6 +15,7 @@ A scenario begins as a normal new game, with empty hands but without enemies, an
 | `belt mill 0,0 0,2` | Lays a belt from the feeder to this machine through these corners. Of several feeders or machines of a kind, it takes the one placed last. Without corners the belt is straight |
 | `give wood 20`, `give axe` | Adds items to the hotbar. The names are in `Item` in `src/catalog.rs`, such as `pickaxe`, `bronze-ore` and `bronze-bar` |
 | `hold axe` | Equips an item from the hotbar |
+| `wear hide-cap` | Puts on a piece of gear, whether or not the hotbar holds one, and leaves the hotbar as it is |
 | `drop axe 2,-2` | Puts an item on the ground |
 | `tree 1,-2 1,-3`, `rock 2,0`, `bronze-rock 3,0`, `mushroom 1,-4`, `branch 2,-4`, `pebble 3,-4` | Puts trees, rocks, mushrooms, branches or pebbles here |
 | `slime 8,0 9,1`, `boar 11,0`, `goblin 14,0`, `wolf 17,0`, `skeleton 20,0` | Puts enemies here, which wander around that tile and attack a player they see. A boar does so only after it was hit. They never walk closer to `0,-2` than their kind does in a normal game (7, 10, 13, 16 and 19 tiles, `ring` in `src/catalog.rs`), or than where you put them |
@@ -57,7 +58,7 @@ While such a game runs, saving a sprite sheet in `assets/` shows the new art at 
 
 ## Reading a running game
 
-`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the hotbar slots, the hunger and the damage taken, each machine with its stock, products and belt, each enemy with the damage it has and what it is doing, and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
+`./dev play <name> remote`, or `./dev play remote` for a fresh game, also starts a [Bevy Remote Protocol](https://docs.rs/bevy_remote) server on port 15702 of this computer. While it runs, `./dev ask` prints the state as JSON: the player's tile, the held item, the hotbar slots, what is worn, the hunger and the damage taken, each machine with its stock, products and belt, each enemy with the damage it has and what it is doing, and whether the game is paused. `./dev ask <method> [params]` sends any other request, such as `./dev ask rpc.discover`. Those can also change the game, which its recording does not show.
 
 ## Recordings
 
@@ -67,7 +68,7 @@ A recording is a scenario with one `frame` step for each frame, so it works ever
 
 - `./dev snap captures/report-1.txt` shows the start and the end.
 - `./dev video captures/report-1.txt last 10` films the last ten seconds.
-- `./dev trace captures/report-1.txt` prints every change in the hotbar, the machines and the number of enemies with its time. `at 20 28.5` at the end also saves pictures of those seconds.
+- `./dev trace captures/report-1.txt` prints every change in the hotbar, what is worn, the machines and the number of enemies with its time. `at 20 28.5` at the end also saves pictures of those seconds.
 - `./dev test captures/report-1.txt` plays it again and fails if the game panics.
 
 The same build replays a recording exactly. Time stands still in the pause menu, so a video of a recording skips it. After a change to the rules of the game, the same input can lead somewhere else. To keep a bug from coming back, write a short script for it instead of keeping the recording.
@@ -103,6 +104,7 @@ Scripts use the same keys, mouse and window as a player, at a fixed 60 frames pe
 
 - `wood 3`, and the same for the other items: the count in the hotbar
 - `holding axe`, `holding nothing`
+- `worn hide-cap`, `head nothing`, `body nothing`: what the player wears
 - about any machine: `mill at 3,2`, `feeder at nowhere`, `mill working`, `stove idle`, `mill ready 2` for its products, and `feeder wood 4` or `stove mushroom 3` for what waits in it
 - With two feeders, `feeder at` is true for either one, and `feeder wood` counts both together
 - `furnace belt 7` and `furnace cargo 3`: the length of the belt to a machine and what is on it

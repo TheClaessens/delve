@@ -245,6 +245,11 @@ fn apply(game: &mut Game, line: &str) -> Result<(), String> {
                 .ok_or("the hotbar does not have this item")?;
             game.hotbar.equip(slot);
         }
+        ["wear", what] => {
+            let what = item(what)?;
+            let (place, _) = what.gear().ok_or("nobody can wear this")?;
+            game.worn.put(place, Some(what));
+        }
         ["drop", what, at] => {
             let (x, y) = grid(at)?;
             let at = Point(x as f32, y as f32);
@@ -407,6 +412,7 @@ mod tests {
                 "needs a corner between",
             ),
             ("hold wood", "does not have this item"),
+            ("wear axe", "nobody can wear this"),
             ("fell 0,0", "nothing to fell stands at 0,0"),
             ("player 5,2", "inside something solid"),
             ("wolf 5,2", "something is in the way at 5,2"),
