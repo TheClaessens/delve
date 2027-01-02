@@ -2,6 +2,10 @@
 
 A spike. All numbers are prototype choices.
 
+## Completed
+- See `playtests/enemies.txt` for the whole and the other `enemies` scenarios for the parts. The rules are in [[codebase/simulation-and-rendering]], what the creator decided and what is open in [[codebase/project-direction]], and how to add to it in [[codebase/adding-content]]. The local videos are `captures/enemies/milestone-1.mp4` to `milestone-4.mp4` and `final.mp4`.
+- Changed on the way: a wild world is full from its first step instead of filling up, light hits do not stagger, hunting enemies keep apart, and nothing solid is placed or grows back on an enemy.
+
 ## Context
 - The world holds only things that stand still. The bronze sword at the end of the first loop hits nothing, and the player has hunger but no health.
 - The direction links exploration, survival and automation. Enemies give exploration a risk, survival a second stat, and the sword a purpose.

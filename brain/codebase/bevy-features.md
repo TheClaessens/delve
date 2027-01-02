@@ -16,13 +16,21 @@ Delve uses Bevy 0.20 with its `2d`, `ui` and `audio` profiles. This is the revie
 | System cursors | A cursor that shows what a click will do |
 | States, widgets, settings | Pausing, with volume and fullscreen kept between sessions |
 | Button widget, `InteractionDisabled`, BSN scenes | The crafting panel and its button beside the bar |
-| Reflection | Saving the factory |
+| Reflection | Saving the game |
+| `Sprite.color` above 1 | The white flash of a hit enemy and the glow before its attack |
+| Sprite children and anchors | The weapon in an enemy's hand, turned around its grip |
+| UI image nodes | Hearts, the slots for worn gear, and the dark view after a fall |
 | Asset hot reloading | Editing a sprite sheet while the game runs. The ground is built in and needs a restart. Development only |
 | FPS overlay, remote protocol | Frame times and live inspection. Development only |
 
 ## Does not fit
 
 - **Fixed timestep.** The production line already advances in fixed steps and walking in substeps, and recordings depend on the current frame times.
+- **`Time<Fixed>` and `Timer` for enemies.** The rules run without Bevy. They count their own steps and seconds, which are saved and replayed.
+- **`AnimationPlayer` for enemies.** Their motion follows from what they do and how far along that is, which a clip would have to be kept in step with.
+- **A physics crate.** Bevy has no collisions of its own. Distances and `Game::clear` are enough, for enemies too.
+- **A random number crate.** `noise` over a saved counter gives the same game in a replay and after loading.
+- **Picking for enemies.** A swing hits all in an arc, so nobody has to click a small sprite that moves.
 - **Picking for the hotbar.** See [[codebase/simulation-and-rendering]].
 - **Picking for the world.** `placement::swing_aim` has rules that picking cannot express, such as a tree in front of a machine.
 - **Bevy's screenshot and video recording.** `src/dev/film.rs` films without a window and gives the same frames every time.
