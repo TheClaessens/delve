@@ -138,7 +138,7 @@ fn blade_point(item: Item) -> Vec2 {
         // The outer corner. The pickaxe swings as if it had the shape of the axe.
         Item::Axe | Item::Pickaxe => Vec2::new(16., 32.),
         // The tip, straight above the grip.
-        Item::BronzeSword => Vec2::new(0., 36.),
+        Item::BronzeSword | Item::RustySword | Item::BoneClub => Vec2::new(0., 36.),
         Item::Feeder
         | Item::Mill
         | Item::Stove
@@ -151,7 +151,15 @@ fn blade_point(item: Item) -> Vec2 {
         | Item::BronzeOre
         | Item::BronzeBar
         | Item::Mushroom
-        | Item::Stew => Vec2::ZERO,
+        | Item::Stew
+        | Item::Bone
+        | Item::RawMeat
+        | Item::Hide
+        | Item::Gel
+        | Item::Roast
+        | Item::HideCap
+        | Item::HideVest
+        | Item::BoneHelm => Vec2::ZERO,
     }
 }
 

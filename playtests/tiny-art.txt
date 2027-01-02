@@ -19,6 +19,16 @@ give bronze-bar 2
 give bronze-ore 3
 give stone 2
 give wood 3
+give bone
+give raw-meat
+give hide
+give gel
+give roast
+give bone-club
+give rusty-sword
+give hide-cap
+give hide-vest
+give bone-helm
 hunger 60
 ---
 point -3,0

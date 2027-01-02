@@ -1,7 +1,7 @@
 // The enemies and what goes on in their heads. They appear out of the player's sight and wander
 // around the place where they did. Like the factory they advance in fixed steps, and all chance
 // comes from `noise` over a counter that is saved, so the same game always goes the same way.
-use crate::catalog::EnemyKind;
+use crate::catalog::{EnemyKind, Item};
 use crate::simulation::{Point, REACH, START, noise};
 use bevy::reflect::{Reflect, std_traits::ReflectDefault};
 
@@ -40,8 +40,9 @@ const PATIENCE: f32 = 1.5;
 const LOST: f32 = 1.5;
 // Tiles looked at for one that appears. Without luck the next turn tries again.
 const TRIES: usize = 24;
-// Sets this use of `noise` apart from the others.
+// These set the uses of `noise` here apart from the others, and from each other.
 const SALT: i32 = 7919;
+const LOOT_SALT: i32 = 6101;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub enum Facing {
@@ -134,6 +135,8 @@ pub struct Enemies {
     next_id: u32,
     // How often chance decided something.
     rolled: u32,
+    // The same for loot, by itself so that the order of the kills alone decides what they give.
+    loot_rolled: u32,
     remainder: f32,
     // Seconds until the next one may appear.
     wait: f32,
@@ -142,13 +145,21 @@ pub struct Enemies {
 }
 
 fn roll(rolled: &mut u32) -> u32 {
+    salted_roll(rolled, SALT)
+}
+
+fn salted_roll(rolled: &mut u32, salt: i32) -> u32 {
     *rolled = rolled.wrapping_add(1);
-    noise(*rolled as i32, SALT)
+    noise(*rolled as i32, salt)
 }
 
 // From 0 up to 1.
+fn part(n: u32) -> f32 {
+    (n % 1024) as f32 / 1024.
+}
+
 fn chance(rolled: &mut u32) -> f32 {
-    (roll(rolled) % 1024) as f32 / 1024.
+    part(roll(rolled))
 }
 
 // A whole number from `-most` to `most`.
@@ -405,6 +416,19 @@ impl Enemies {
         hit
     }
 
+    // What a slain one of this kind leaves behind, piece by piece.
+    pub fn loot(&mut self, kind: EnemyKind) -> Vec<Item> {
+        let mut roll = || salted_roll(&mut self.loot_rolled, LOOT_SALT);
+        let mut pieces = Vec::new();
+        for drop in kind.spec().drops {
+            if part(roll()) < drop.chance {
+                let count = drop.min + roll() % (drop.max - drop.min + 1);
+                pieces.extend((0..count).map(|_| drop.item));
+            }
+        }
+        pieces
+    }
+
     // Whether the next step is due, after the time that has been added with `pass`.
     pub fn is_due(&mut self) -> bool {
         let due = self.remainder >= STEP;
@@ -610,6 +634,43 @@ mod tests {
             let open = sides.map(|(dx, dy)| Point(x + dx, y + dy));
             let open = open.iter().any(|&p| e.allows(p, LEASH) && g.clear(p));
             assert!(!open || *far > 0.9, "{far} {e:?}");
+        }
+    }
+
+    #[test]
+    fn over_many_kills_each_drop_comes_close_to_its_chance() {
+        const KILLS: usize = 4000;
+        // One kind after the other, and all in turn.
+        for in_turn in [false, true] {
+            let mut enemies = Enemies::default();
+            let mut found = [const { Vec::new() }; EnemyKind::ALL.len()];
+            for i in 0..KILLS * EnemyKind::ALL.len() {
+                let kind = if in_turn {
+                    i % EnemyKind::ALL.len()
+                } else {
+                    i / KILLS
+                };
+                found[kind].push(enemies.loot(EnemyKind::ALL[kind]));
+            }
+            for (kind, found) in EnemyKind::ALL.into_iter().zip(&found) {
+                for drop in kind.spec().drops {
+                    let count = |loot: &Vec<Item>| loot.iter().filter(|i| **i == drop.item).count();
+                    let counts: Vec<usize> = found.iter().map(count).collect();
+                    let share =
+                        |n: usize| counts.iter().filter(|c| **c == n).count() as f32 / KILLS as f32;
+                    let of = format!("{kind:?} {:?} {in_turn}", drop.item);
+                    assert!(
+                        (1. - share(0) - drop.chance).abs() < 0.03,
+                        "{of} {}",
+                        share(0)
+                    );
+                    let each = drop.chance / (drop.max - drop.min + 1) as f32;
+                    for n in drop.min..=drop.max {
+                        assert!((share(n as usize) - each).abs() < 0.03, "{of} {n}");
+                    }
+                    assert!(counts.iter().all(|c| *c <= drop.max as usize), "{of}");
+                }
+            }
         }
     }
 

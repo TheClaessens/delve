@@ -621,6 +621,33 @@ impl Game {
     // All that follows from the end of an enemy, which is gone from the list by now.
     fn slay(&mut self, enemy: &Enemy) {
         self.events.push(Event::Slain(enemy.kind, enemy.at));
+        let pieces = self.enemies.loot(enemy.kind);
+        self.leave(&pieces, enemy.at);
+    }
+
+    // Throws the loot of an enemy to its tile, so that it blocks no other. They are of different
+    // kinds, and lie in rows of two as far apart as the tile allows, from the far side on.
+    fn leave(&mut self, pieces: &[Item], from: Point) {
+        const APART: f32 = 0.43;
+        let tile = from.tile();
+        let (dx, dy) = (from.0 - self.player.0, from.1 - self.player.1);
+        let (ax, ay) = if dx.abs() >= dy.abs() {
+            (1_f32.copysign(dx), 0.)
+        } else {
+            (0., 1_f32.copysign(dy))
+        };
+        let back = 2. * APART / (pieces.len().div_ceil(2).max(2) - 1) as f32;
+        let edge = EDGE as f32;
+        for (i, &item) in pieces.iter().enumerate() {
+            let alone = i % 2 == 0 && i + 1 == pieces.len();
+            let across = if alone { 0. } else { [APART, -APART][i % 2] };
+            let ahead = APART - (i / 2) as f32 * back;
+            let at = Point(
+                (tile.0 + ax * ahead - ay * across).clamp(-edge, edge),
+                (tile.1 + ay * ahead + ax * across).clamp(-edge, edge),
+            );
+            self.throw(item, 1, from, at, TOSS + i as f32 * 0.06);
+        }
     }
 
     fn strike(&mut self, i: usize) {
@@ -1389,6 +1416,14 @@ mod tests {
         g.equip(2);
         g.eat();
         assert_eq!((g.hunger, g.hotbar.held()), (10., None));
+        // Raw meat is worse than a mushroom and a roast better than a stew.
+        for (food, left) in [(Item::RawMeat, 64.), (Item::Roast, 10.)] {
+            g.hunger = 70.;
+            g.hotbar.add(food, 1);
+            g.hold(food);
+            g.eat();
+            assert_eq!((g.hunger, g.hotbar.held()), (left, None), "{food:?}");
+        }
         g.equip(1);
         g.events.clear();
         g.hunger = PECKISH - 1.;
@@ -1445,6 +1480,24 @@ mod tests {
         g.interact();
         assert_eq!(g.hotbar.count(Item::Stew), 2);
         assert_eq!(g.events, [Event::Collected(at)]);
+    }
+
+    #[test]
+    fn the_stove_makes_stew_before_it_roasts_meat() {
+        let mut g = kitchen();
+        g.hotbar.add(Item::RawMeat, 1);
+        g.hotbar.add(Item::Mushroom, 1);
+        g.hotbar.add(Item::Wood, 3);
+        g.interact();
+        // One wood for each of them, and one is left over.
+        assert_eq!(g.hotbar.count(Item::Wood), 1);
+        for food in [Item::Stew, Item::Roast] {
+            assert_eq!(g.machine(MachineKind::Stove).working, Some(food));
+            g.update(COOK + 0.1, Point::default());
+            assert_eq!(g.machine(MachineKind::Stove).ready.count(food), 1);
+        }
+        g.interact();
+        assert_eq!(g.hotbar.count(Item::Roast), 1);
     }
 
     #[test]
@@ -2062,6 +2115,8 @@ mod tests {
             (None, 1.),
             (Some(Item::Axe), 1.),
             (Some(Item::Pickaxe), 1.),
+            (Some(Item::BoneClub), 2.),
+            (Some(Item::RustySword), 3.),
             (Some(Item::BronzeSword), 4.),
         ] {
             for kind in EnemyKind::ALL {
@@ -2080,6 +2135,69 @@ mod tests {
                 assert!(g.enemies.list.is_empty(), "{held:?} {kind:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_slain_enemy_throws_its_loot_onto_its_own_tile() {
+        // Near a tile's corner, and in the corner of the map.
+        for (player, at) in [
+            (Point(22., 0.), Point(23.4, 0.45)),
+            (Point(24.6, 26.), Point(26., 26.)),
+        ] {
+            let mut g = fighter(Some(Item::BronzeSword), &[]);
+            g.player = player;
+            g.enemies.add(EnemyKind::Slime, at);
+            fight(&mut g, at);
+            assert_eq!(lying(&g), [(Item::Gel, 1)]);
+            assert_eq!(g.drops[0].from, at);
+            // The way a log does: not through the air into the bar, but for the player to get.
+            rest(&mut g, 2.);
+            let lies = g.drops[0].at;
+            assert!(lies.on_map() && lies.tile() == at.tile(), "{lies:?}");
+            assert!(!g.can_place(at.tile()) && g.is_sound());
+            g.player = lies;
+            rest(&mut g, 0.1);
+            assert_eq!(g.hotbar.count(Item::Gel), 1);
+        }
+    }
+
+    #[test]
+    fn the_loot_of_an_enemy_lies_apart_on_one_tile() {
+        let at = Point(23.3, 0.4);
+        for player in [(22., 0.), (24., 1.), (23.3, 1.5), (23.2, -1.), (23.3, 0.4)] {
+            for count in 1..=6 {
+                let mut g = fighter(None, &[]);
+                g.player = Point(player.0, player.1);
+                g.leave(&vec![Item::Bone; count], at);
+                assert_eq!(g.drops.len(), count);
+                for (i, loot) in g.drops.iter().enumerate() {
+                    assert_eq!(loot.at.tile(), at.tile(), "{player:?} {count}");
+                    let apart = if count <= 4 { 0.8 } else { 0.4 };
+                    let mut before = g.drops[..i].iter();
+                    assert!(before.all(|o| o.at.distance(loot.at) > apart), "{count}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_bar_leaves_the_loot_of_an_enemy_on_the_ground() {
+        let mut g = fighter(Some(Item::BronzeSword), &[(EnemyKind::Slime, 1., 0.)]);
+        // All different, as in play.
+        let others = Item::ALL.into_iter().filter(|i| *i != Item::Gel);
+        for item in others {
+            g.hotbar.add(item, 1);
+        }
+        assert!(!g.hotbar.has_room(Item::Gel));
+        let bar = g.hotbar.clone();
+        fight(&mut g, EAST);
+        g.player = EAST;
+        rest(&mut g, 2.);
+        assert_eq!((lying(&g), &g.hotbar), (vec![(Item::Gel, 1)], &bar));
+        assert!(g.is_sound());
+        g.hotbar.slots[17] = None;
+        rest(&mut g, 2.);
+        assert_eq!((lying(&g), g.hotbar.count(Item::Gel)), (vec![], 1));
     }
 
     #[test]

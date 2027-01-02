@@ -366,6 +366,16 @@ fn tile_of(item: Item) -> (&'static str, u32, u32, f32) {
         Item::BronzeBar => ("delve.png", 4, 0, 40.),
         Item::Mushroom => ("town.png", 5, 2, 40.),
         Item::Stew => ("stew.png", 0, 0, 40.),
+        Item::Bone => ("delve.png", 18, 0, 40.),
+        Item::RawMeat => ("delve.png", 19, 0, 40.),
+        Item::Hide => ("delve.png", 20, 0, 40.),
+        Item::Gel => ("delve.png", 21, 0, 40.),
+        Item::Roast => ("delve.png", 22, 0, 40.),
+        Item::BoneClub => ("delve.png", 23, 0, 44.),
+        Item::RustySword => ("delve.png", 24, 0, 44.),
+        Item::HideCap => ("delve.png", 25, 0, 44.),
+        Item::HideVest => ("delve.png", 26, 0, 44.),
+        Item::BoneHelm => ("delve.png", 27, 0, 44.),
     }
 }
 
@@ -472,13 +482,8 @@ pub fn show(
             continue;
         };
         text.set_if_neq(Text(match hotbar.slots[slot.0] {
-            // One machine needs no number, and neither does a tool.
-            Some(stack)
-                if stack.item.is_resource()
-                    || stack.item.machine().is_some() && stack.count > 1 =>
-            {
-                stack.count.to_string()
-            }
+            // One machine needs no number, and neither does one tool or piece of gear.
+            Some(stack) if stack.item.is_resource() || stack.count > 1 => stack.count.to_string(),
             _ => String::new(),
         }));
     }

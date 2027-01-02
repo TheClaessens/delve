@@ -22,6 +22,8 @@ const CHOICE: f32 = 60.;
 // An ingredient is its icon at twice the size of its art, and the number needed.
 const COST_ICON: f32 = 32.;
 const COST: f32 = 56.;
+// More recipes than this continue in another column, so that the panel fits the smallest window.
+const ROWS: u16 = 3;
 
 #[derive(Resource, Default)]
 pub struct Crafting {
@@ -279,10 +281,23 @@ fn panel(commands: &mut Commands, game: &Game, workplace: Workplace, assets: &As
             children![(picture, square(size))],
         ));
     }
+    let list = commands
+        .spawn((
+            ChildOf(board),
+            Node {
+                display: Display::Grid,
+                grid_auto_flow: GridAutoFlow::Column,
+                grid_template_rows: RepeatedGridTrack::auto(ROWS),
+                row_gap: px(2. * PIXEL),
+                column_gap: px(4. * PIXEL),
+                ..default()
+            },
+        ))
+        .id();
     for recipe in game.recipes_at(workplace) {
         commands
             .spawn_scene(row(workplace, recipe, assets))
-            .insert(ChildOf(board));
+            .insert(ChildOf(list));
     }
 }
 
@@ -565,6 +580,26 @@ mod tests {
         assert_eq!(open(&run), Some(Workplace::Hands));
         then(&mut run, "press E");
         assert_eq!(open(&run), Some(Workplace::Hands));
+    }
+
+    #[test]
+    fn every_list_fits_the_smallest_window() {
+        for station in ["bench", "anvil"] {
+            let small = hud::MIN_WINDOW.ceil();
+            let mut run = run(&format!(
+                "empty\nplayer 0,0\n{station} 1,0\n---\nsize {},{}\npress E\nwait 0.1",
+                small.x, small.y
+            ));
+            let world = run.stage.app().world_mut();
+            let mut boards = world.query_filtered::<hud::Area, With<Board>>();
+            let board = hud::rect(boards.single(world).unwrap());
+            assert!(
+                board.min.y >= 0. && board.min.x >= 0.,
+                "{station} {board:?}"
+            );
+            assert!(board.max.y <= small.y - hud::HEIGHT, "{station} {board:?}");
+            assert!(board.max.x <= small.x, "{station} {board:?}");
+        }
     }
 
     #[test]

@@ -22,6 +22,16 @@ pub enum Item {
     BronzeBar,
     Mushroom,
     Stew,
+    Bone,
+    RawMeat,
+    Hide,
+    Gel,
+    Roast,
+    BoneClub,
+    RustySword,
+    HideCap,
+    HideVest,
+    BoneHelm,
 }
 
 // What one hit with bare hands takes from an enemy.
@@ -37,12 +47,21 @@ pub enum Role {
     Tool,
     // What one hit of it takes from an enemy.
     Weapon(f32),
+    // Worn here, and how much less each hit then takes from the player.
+    Gear(Place, f32),
     Machine(MachineKind),
+}
+
+// Where the player wears something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Head,
+    Body,
 }
 
 impl Item {
     #[cfg(any(test, debug_assertions))]
-    pub const ALL: [Item; 16] = [
+    pub const ALL: [Item; 26] = [
         Item::Feeder,
         Item::Mill,
         Item::Stove,
@@ -59,6 +78,16 @@ impl Item {
         Item::BronzeBar,
         Item::Mushroom,
         Item::Stew,
+        Item::Bone,
+        Item::RawMeat,
+        Item::Hide,
+        Item::Gel,
+        Item::Roast,
+        Item::BoneClub,
+        Item::RustySword,
+        Item::HideCap,
+        Item::HideVest,
+        Item::BoneHelm,
     ];
 
     // The name in scenarios and reports, and what it is for.
@@ -80,6 +109,17 @@ impl Item {
             Item::BronzeBar => ("bronze-bar", Role::Material),
             Item::Mushroom => ("mushroom", Role::Food(10.)),
             Item::Stew => ("stew", Role::Food(40.)),
+            Item::Bone => ("bone", Role::Material),
+            // Poor food, and better from the stove.
+            Item::RawMeat => ("raw-meat", Role::Food(6.)),
+            Item::Hide => ("hide", Role::Material),
+            Item::Gel => ("gel", Role::Material),
+            Item::Roast => ("roast", Role::Food(60.)),
+            Item::BoneClub => ("bone-club", Role::Weapon(2.)),
+            Item::RustySword => ("rusty-sword", Role::Weapon(3.)),
+            Item::HideCap => ("hide-cap", Role::Gear(Place::Head, 0.5)),
+            Item::HideVest => ("hide-vest", Role::Gear(Place::Body, 1.)),
+            Item::BoneHelm => ("bone-helm", Role::Gear(Place::Head, 1.)),
         }
     }
 
@@ -102,13 +142,22 @@ impl Item {
         match self.role() {
             Role::Tool => Some(1.),
             Role::Weapon(damage) => Some(damage),
-            Role::Material | Role::Food(_) | Role::Machine(_) => None,
+            Role::Material | Role::Food(_) | Role::Gear(..) | Role::Machine(_) => None,
         }
     }
 
     pub fn food(self) -> Option<f32> {
         match self.role() {
             Role::Food(amount) => Some(amount),
+            _ => None,
+        }
+    }
+
+    // Where it is worn and how much less a hit takes then. Nothing wears it yet.
+    #[cfg(test)]
+    pub fn gear(self) -> Option<(Place, f32)> {
+        match self.role() {
+            Role::Gear(place, protection) => Some((place, protection)),
             _ => None,
         }
     }
@@ -320,11 +369,18 @@ impl MachineKind {
             MachineKind::Stove => &MachineSpec {
                 item: Item::Stove,
                 work: Work::Processes { belt: false },
-                recipes: &[Recipe {
-                    inputs: &[(Item::Wood, 1), (Item::Mushroom, 1)],
-                    output: (Item::Stew, 1),
-                    seconds: 5.,
-                }],
+                recipes: &[
+                    Recipe {
+                        inputs: &[(Item::Wood, 1), (Item::Mushroom, 1)],
+                        output: (Item::Stew, 1),
+                        seconds: 5.,
+                    },
+                    Recipe {
+                        inputs: &[(Item::Wood, 1), (Item::RawMeat, 1)],
+                        output: (Item::Roast, 1),
+                        seconds: 5.,
+                    },
+                ],
             },
             MachineKind::Furnace => &MachineSpec {
                 item: Item::Furnace,
@@ -352,6 +408,21 @@ impl MachineKind {
                     Recipe {
                         inputs: &[(Item::BronzeBar, 5)],
                         output: (Item::Anvil, 1),
+                        seconds: 0.,
+                    },
+                    Recipe {
+                        inputs: &[(Item::Bone, 3), (Item::Wood, 1)],
+                        output: (Item::BoneClub, 1),
+                        seconds: 0.,
+                    },
+                    Recipe {
+                        inputs: &[(Item::Hide, 2), (Item::Gel, 1)],
+                        output: (Item::HideCap, 1),
+                        seconds: 0.,
+                    },
+                    Recipe {
+                        inputs: &[(Item::Hide, 4), (Item::Gel, 2)],
+                        output: (Item::HideVest, 1),
                         seconds: 0.,
                     },
                 ],
@@ -446,6 +517,25 @@ pub enum EnemyKind {
     Skeleton,
 }
 
+// What an enemy may leave behind. Each of its drops is rolled by itself.
+pub struct Drop {
+    pub item: Item,
+    // From 0 for never to 1 for always.
+    pub chance: f32,
+    // How many, each number as likely as the others.
+    pub min: u32,
+    pub max: u32,
+}
+
+const fn one(item: Item, chance: f32) -> Drop {
+    Drop {
+        item,
+        chance,
+        min: 1,
+        max: 1,
+    }
+}
+
 // Prototype numbers. Distances are in tiles and speeds in tiles per second.
 pub struct EnemySpec {
     // The name in scenarios.
@@ -469,6 +559,7 @@ pub struct EnemySpec {
     pub ring: f32,
     // Most alive at once.
     pub cap: usize,
+    pub drops: &'static [Drop],
 }
 
 impl EnemyKind {
@@ -495,6 +586,7 @@ impl EnemyKind {
                 neutral: false,
                 ring: 7.,
                 cap: 7,
+                drops: const { &[one(Item::Gel, 1.)] },
             },
             EnemyKind::Boar => &EnemySpec {
                 #[cfg(any(test, debug_assertions))]
@@ -509,6 +601,17 @@ impl EnemyKind {
                 neutral: true,
                 ring: 10.,
                 cap: 5,
+                drops: const {
+                    &[
+                        Drop {
+                            item: Item::RawMeat,
+                            chance: 1.,
+                            min: 1,
+                            max: 2,
+                        },
+                        one(Item::Hide, 0.35),
+                    ]
+                },
             },
             EnemyKind::Goblin => &EnemySpec {
                 #[cfg(any(test, debug_assertions))]
@@ -523,6 +626,13 @@ impl EnemyKind {
                 neutral: false,
                 ring: 13.,
                 cap: 5,
+                drops: const {
+                    &[
+                        one(Item::Mushroom, 0.5),
+                        one(Item::Hide, 0.4),
+                        one(Item::HideCap, 0.1),
+                    ]
+                },
             },
             EnemyKind::Wolf => &EnemySpec {
                 #[cfg(any(test, debug_assertions))]
@@ -537,6 +647,7 @@ impl EnemyKind {
                 neutral: false,
                 ring: 16.,
                 cap: 5,
+                drops: const { &[one(Item::RawMeat, 0.7), one(Item::Hide, 0.7)] },
             },
             EnemyKind::Skeleton => &EnemySpec {
                 #[cfg(any(test, debug_assertions))]
@@ -551,6 +662,18 @@ impl EnemyKind {
                 neutral: false,
                 ring: 19.,
                 cap: 5,
+                drops: const {
+                    &[
+                        Drop {
+                            item: Item::Bone,
+                            chance: 1.,
+                            min: 1,
+                            max: 2,
+                        },
+                        one(Item::RustySword, 0.12),
+                        one(Item::BoneHelm, 0.08),
+                    ]
+                },
             },
         }
     }
@@ -611,6 +734,9 @@ mod tests {
             let gathered = sources.flat_map(|s| s.drops).map(|d| d.0);
             let stations = MachineKind::ALL.map(MachineKind::spec).into_iter();
             let stations = stations.filter(|m| has(&m.item)).flat_map(|m| m.recipes);
+            // Bare hands hurt every enemy.
+            let loot = EnemyKind::ALL.iter().flat_map(|k| k.spec().drops);
+            let gathered = gathered.chain(loot.map(|d| d.item));
             let made = HAND_RECIPES.iter().chain(stations);
             let made = made.filter(|r| r.inputs.iter().all(|i| has(&i.0)));
             let found: Vec<Item> = gathered.chain(made.map(|r| r.output.0)).collect();
@@ -683,6 +809,23 @@ mod tests {
         for name in EnemyKind::ALL.map(|k| k.spec().name) {
             assert!(!names.contains(name), "{name}");
             assert!(SourceKind::ALL.iter().all(|k| k.spec().name != name));
+        }
+        for kind in EnemyKind::ALL {
+            let drops = kind.spec().drops;
+            assert!(!drops.is_empty(), "{kind:?}");
+            for drop in drops {
+                let of = format!("{kind:?} {:?}", drop.item);
+                assert!(drop.chance > 0. && drop.chance <= 1., "{of}");
+                assert!(drop.min >= 1 && drop.min <= drop.max, "{of}");
+            }
+        }
+        for item in Item::ALL {
+            let Some((_, protection)) = item.gear() else {
+                continue;
+            };
+            assert!(protection > 0., "{item:?}");
+            // It is there for its own sake: not swung, eaten or sent over a belt.
+            assert!(!item.swings() && item.food().is_none() && !item.is_resource());
         }
         for kind in SourceKind::ALL {
             let spec = kind.spec();

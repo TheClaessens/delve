@@ -210,7 +210,7 @@ fn replace(folder: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::{Item, MachineKind, SourceKind, SourceSpec};
+    use crate::catalog::{EnemyKind, Item, MachineKind, SourceKind, SourceSpec};
     use crate::enemies::Mind;
     use crate::hotbar::{MOST, SLOTS};
     use crate::simulation::{FEEDER, MACHINE_HITS, Point, SWING, test_line};
@@ -326,6 +326,37 @@ mod tests {
             play(&mut loaded, frame);
         }
         assert_eq!(encode(&loaded).unwrap(), encode(&game).unwrap());
+    }
+
+    #[test]
+    fn the_same_kills_give_the_same_loot_after_loading() {
+        // Ten of each kind, one after the other.
+        fn hunt(game: &mut Game) -> Vec<(Item, Point)> {
+            let mut loot = Vec::new();
+            for i in 0..10 * EnemyKind::ALL.len() {
+                let east = Point(game.player.0 + 1., game.player.1);
+                game.enemies
+                    .add(EnemyKind::ALL[i % EnemyKind::ALL.len()], east);
+                while !game.enemies.list.is_empty() {
+                    game.enemies.list[0].at = east;
+                    game.swing_at(east);
+                    game.update(SWING, Point::default());
+                    game.hurt = 0.;
+                }
+                loot.extend(game.drops.drain(..).map(|l| (l.item, l.at)));
+            }
+            loot
+        }
+        let mut game = Game::default();
+        game.hotbar.add(Item::BronzeSword, 1);
+        game.hotbar.equip(0);
+        let first = hunt(&mut game);
+        let mut loaded = decode(encode(&game).unwrap().as_bytes()).unwrap();
+        let next = hunt(&mut game);
+        assert_eq!(hunt(&mut loaded), next);
+        assert_ne!(first, next);
+        // It holds what does not always drop.
+        assert!(next.iter().any(|l| l.0 == Item::Hide));
     }
 
     #[test]
